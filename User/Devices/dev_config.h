@@ -56,6 +56,12 @@
 #define PHASE_CURRENT_VREF       (3.3f)    /* ADC 参考电压 */
 #define PHASE_CURRENT_RESOLUTION (4096.0f) /* 12-bit ADC */
 #define PHASE_CURRENT_LPF_ALPHA  (1.0f)    /* 相电流低通滤波系数 */
+/* 零位标定采样间隔(µs): 须≥1个PWM周期(注入组触发周期, 10kHz→100µs)。
+ * JDR仅在注入转换完成时刷新, 采样间隔小于PWM周期时紧循环重复读到同一转换值,
+ * 均值退化为单样本; ≥1周期才能保证N次样本跨越N个独立ADC转换 */
+#ifndef PHASE_CURRENT_CALIB_INTERVAL_US
+#define PHASE_CURRENT_CALIB_INTERVAL_US (150u)
+#endif
 /* INA199B1 REF 标称 1.65V (VREF/2), 对应 ADC = 1.65/3.3 * 4096 = 2048
  * 仅作为校准前的兜底默认值; 启动时 cur_loop_calibrate_offset 会用实测均值覆盖 */
 #ifndef PHASE_CURRENT_ZERO_ADC

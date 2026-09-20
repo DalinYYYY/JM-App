@@ -584,11 +584,13 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 	 * 只能返回单字节状态而丢失 session/点数/时长。 */
 	if (cmd == JM_CMD_TEST_SWEEP_FREQ)
 	{
+		uint8_t enable = (len > 0u) ? (payload[0] & JM_SWEEP_CONTROL_ENABLE) : 0u;
+		uint8_t length_ok = 0u;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 		uint8_t out[8];
 		uint16_t out_len = 0u;
 		jm_err_e e;
-		uint8_t enable = (len > 0u) ? (payload[0] & JM_SWEEP_CONTROL_ENABLE) : 0u;
-		uint8_t length_ok = 0u;
+#endif
 
 		if (len == JM_SWEEP_PAYLOAD_LEN)
 			length_ok = 1u;

@@ -1,5 +1,6 @@
 #include "motor_control.h"
 #include "motor_mode.h"
+#include "jm_cmd_def.h" /* JM_ENABLE_BODE_SWEEP 编译裁剪开关 */
 #include <string.h>
 
 /**
@@ -69,7 +70,9 @@ static const motor_mode_fn s_mode_table[RUN_STATE_MAX] = {
 
 	/* ===== 测试模式（扫频已拆分，其余走 legacy）===== */
 	[RUN_STATE_TEST_AGING] = motor_mode_legacy_run,
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	[RUN_STATE_TEST_SWEEP_FREQ] = motor_mode_test_sweep_run,
+#endif
 	[RUN_STATE_TEST_COGGING] = motor_mode_legacy_run,
 	[RUN_STATE_TEST_FRICTION] = motor_mode_legacy_run,
 	[RUN_STATE_TEST_INERTIA] = motor_mode_legacy_run,

@@ -20,6 +20,7 @@
 #if defined(USE_DEV_PHASE_CURRENT)
 
 #include "assert_report.h"
+#include "dev_dwt_counter.h" /* 零位标定采样间隔等待 */
 
 /* 一阶低通: y = alpha*x + (1-alpha)*y_prev */
 #define _lpfilter(alpha, cur_val, prev_val) ((alpha) * (cur_val) + (1.0f - (alpha)) * (prev_val))
@@ -128,7 +129,10 @@ static void dev_phase_current_set_offset(struct dev_adc_injected *pobj, dev_curr
 	pobj->offset = offset;
 }
 
-/* 多次采样取均值标定零位(须在电机不通电、相电流为0时调用) */
+/* 多次采样取均值标定零位(须在电机不通电、相电流为0时调用)
+ * 每次采样间隔≥1个PWM注入周期(PHASE_CURRENT_CALIB_INTERVAL_US):
+ * JDR仅在注入转换完成时刷新, 若间隔小于PWM周期, 紧循环只重复读到同1~2次
+ * 转换值, 均值无法消除采样噪声; ≥周期才能保证N次样本跨越N个独立转换 */
 static void dev_phase_current_calibrate_offset(struct dev_adc_injected *pobj, uint16_t samples)
 {
 	int64_t sum_a = 0, sum_b = 0, sum_c = 0;
@@ -144,6 +148,7 @@ static void dev_phase_current_calibrate_offset(struct dev_adc_injected *pobj, ui
 		sum_a += pobj->adc.a;
 		sum_b += pobj->adc.b;
 		sum_c += pobj->adc.c;
+		dev_dwt_counter_blocking_delay_us(PHASE_CURRENT_CALIB_INTERVAL_US);
 	}
 	pobj->offset.a = (int32_t)(sum_a / samples);
 	pobj->offset.b = (int32_t)(sum_b / samples);

@@ -241,6 +241,13 @@ BO_ 2147525121 PID_SOURCE_ACK: 3 Motor
  SG_ vel_src : 8|8@1+ (1,0) [0|255] "" Host
  SG_ pos_src : 16|8@1+ (1,0) [0|255] "" Host
 
+BO_ 2147525377 SMOOTH_CFG_SET: 5 Host
+ SG_ param_id : 0|8@1+ (1,0) [0|255] "" Motor
+ SG_ value : 8|32@1+ (1,0) [0|4294967295] "" Motor
+
+BO_ 2147525633 SMOOTH_CFG_GET: 1 Host
+ SG_ param_id : 0|8@1+ (1,0) [0|255] "" Motor
+
 BO_ 2147525889 PID_PARAM_WRITE: 6 Host
  SG_ ring : 0|8@1+ (1,0) [0|255] "" Motor
  SG_ param_type : 8|8@1+ (1,0) [0|255] "" Motor
@@ -464,6 +471,8 @@ CM_ BO_ 2147522561 "标定中止  CAN_ID=0x98<<8|MotorID";
 CM_ BO_ 2147524609 "[Multi] PID理论估计 多帧(13B): ring_mask/cur_bw/vel_bw/pos_bw  CAN_ID=0xA0<<8|MotorID";
 CM_ BO_ 2147524865 "PID来源切换 ring:0=电流 1=速度 2=位置 source:0=默认 1=Flash 2=理论估计 3=调试  CAN_ID=0xA1<<8|MotorID";
 CM_ BO_ 2147525121 "读PID来源应答 0=默认 1=Flash 2=理论估计 3=调试  CAN_ID=0xA2<<8|MotorID";
+CM_ BO_ 2147525377 "缓启动渐变配置写 id:0=enable 1=shape 2=duration 3~6=rate 7~12=thresh 13=模式切换兜底  CAN_ID=0xA3<<8|MotorID";
+CM_ BO_ 2147525633 "缓启动渐变配置读 应答4B单字段/0xFF多帧(52B整块)  CAN_ID=0xA4<<8|MotorID";
 CM_ BO_ 2147525889 "PID参数实时写 ring:0=D轴 1=Q轴 2=速度 3=位置 type:1=kp 2=ki 3=kd 4=output_limit 5=integral_limit 6=alpha 7=flags  CAN_ID=0xA5<<8|MotorID";
 CM_ BO_ 2147526145 "PID参数实时读 应答6B: ring/param_type/value(4B)  CAN_ID=0xA6<<8|MotorID";
 CM_ BO_ 2147528705 "清除故障 FAULT->IDLE  CAN_ID=0xB0<<8|MotorID";

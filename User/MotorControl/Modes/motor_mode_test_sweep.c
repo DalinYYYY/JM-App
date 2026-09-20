@@ -2,6 +2,9 @@
  * @file motor_mode_test_sweep.c
  * @brief 逐点正弦扫频：线性/对数/1Hz步进频点、32位NCO和测量段标记
  */
+#include "jm_cmd_def.h" /* JM_ENABLE_BODE_SWEEP 编译裁剪开关 */
+#if (JM_ENABLE_BODE_SWEEP == 1)
+
 #include "motor_mode.h"
 
 #include <math.h>
@@ -336,3 +339,5 @@ void motor_mode_test_sweep_run(motor_ctrl_t *ctrl)
 		}
 	}
 }
+
+#endif /* JM_ENABLE_BODE_SWEEP */

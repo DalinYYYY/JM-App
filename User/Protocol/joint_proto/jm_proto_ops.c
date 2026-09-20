@@ -263,6 +263,7 @@ static int app_mode_is_supported(uint8_t cmd)
 	}
 }
 
+#if (JM_ENABLE_BODE_SWEEP == 1)
 static uint16_t s_sweep_session_id;
 
 static jm_err_e app_test_sweep(const uint8_t *pl, uint16_t len,
@@ -413,6 +414,7 @@ static jm_err_e app_test_sweep(const uint8_t *pl, uint16_t len,
 	*out_len = 8u;
 	return JM_ERR_OK;
 }
+#endif /* JM_ENABLE_BODE_SWEEP */
 
 static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 {
@@ -423,8 +425,10 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 
 	if (!app_mode_is_supported(cmd))
 		return JM_ERR_NOT_SUPPORTED;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (cmd != JM_CMD_TEST_SWEEP_FREQ && motor_sweep_is_active(&motor_loop_get()->sys.motor))
 		motor_sweep_abort(&motor_loop_get()->sys.motor);
+#endif
 
 	/* 双通道临界区: 保护 motor_cmd 字段写入 + 状态机切换的原子性,
 	 * 防止 UART(通信线程) 和 CAN(ISR) 并发调用 app_set_mode 导致状态混乱。
@@ -1658,13 +1662,19 @@ static jm_err_e app_trace_config(uint8_t enable, uint16_t session_id,
 		return JM_ERR_STATE_DENY;
 	if (!enable)
 	{
+#if (JM_ENABLE_BODE_SWEEP == 1)
 		if (motor_sweep_is_active(&motor_loop_get()->sys.motor))
 			return JM_ERR_BUSY;
+#endif
 		motor_observer_trace_stop();
 		*out_len = 0u;
 		return JM_ERR_OK;
 	}
-	if (motor_observer_trace_is_busy() || motor_sweep_is_active(&motor_loop_get()->sys.motor))
+	if (motor_observer_trace_is_busy()
+#if (JM_ENABLE_BODE_SWEEP == 1)
+	    || motor_sweep_is_active(&motor_loop_get()->sys.motor)
+#endif
+	)
 		return JM_ERR_BUSY;
 	if (motor_observer_trace_start(channel_mask, rate_hz, packet_samples,
 	                               1.0f / loop->current.dt, session_id, &status)
@@ -2241,7 +2251,9 @@ void jm_app_soft_reset_poll(void)
  * ==========================================================================*/
 static const jm_proto_ops_t s_app_ops = {
 	.set_mode = app_set_mode,
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	.test_sweep = app_test_sweep,
+#endif
 	.get_feedback = app_get_feedback,
 	.param_read = app_param_read,
 	.param_write = app_param_write,

@@ -58,8 +58,15 @@ extern "C"
 #define JM_FEAT_LOAD_SIM       (1u << 6)
 #define JM_FEAT_FAULT_MGR      (1u << 7)
 
+/* 扫频(0x76)编译裁剪开关: 默认按板级裁剪(SFOC_V2 Flash 紧张, 其余板开启)。
+ * JM_BOARD_* 来自编译命令行, 全编译单元可见, 不受 include 顺序影响;
+ * 需为某板重开时在包含本头之前显式 #define JM_ENABLE_BODE_SWEEP 1。 */
 #ifndef JM_ENABLE_BODE_SWEEP
+#ifdef JM_BOARD_SFOC_V2
+#define JM_ENABLE_BODE_SWEEP 0
+#else
 #define JM_ENABLE_BODE_SWEEP 1
+#endif
 #endif
 #ifndef JM_SWEEP_LEGACY_FLOAT_COMPAT
 #define JM_SWEEP_LEGACY_FLOAT_COMPAT 1

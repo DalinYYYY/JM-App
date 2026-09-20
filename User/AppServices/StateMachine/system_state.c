@@ -23,6 +23,7 @@
 #include "calib_mgr.h"
 #include "fault_manager.h"
 #include "motor_mode.h" /* motor_load_sim_reset: 负载模拟模式进入复位 */
+#include "jm_cmd_def.h" /* JM_ENABLE_BODE_SWEEP 编译裁剪开关 */
 #include "dev_dwt_counter.h" /* ISR 分段耗时打点(调试期) */
 #include "runtime_param.h"   /* SYS_TIMER_RECORD_ 打点索引 */
 #include "cogging_comp.h" /* 齿槽表落盘互锁: 本文件包含链不经 dev_config.h,
@@ -323,11 +324,13 @@ void motor_control_loop(system_state_t *sys, bool fault_tick)
 
 	// 运行态：所有过渡策略收敛到 transition_mgr_step
 	transition_mgr_step(&sys->trans_mgr, sys);
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (sys->motor.run_state == RUN_STATE_TEST_SWEEP_FREQ && motor_sweep_is_complete(&sys->motor) && sys->motor.sweep_finish_pending == 0u)
 	{
 		sys->motor.ref.ctrl_type = REF_CTRL_IDLE;
 		top_fsm_switch(sys, TOP_FSM_READY);
 	}
+#endif
 }
 
 /**
@@ -359,7 +362,9 @@ void fault_check(system_state_t *sys, bool fault_tick)
 
 	if (sys->fault_code != 0u)
 	{
+#if (JM_ENABLE_BODE_SWEEP == 1)
 		motor_sweep_abort(&sys->motor);
+#endif
 		sys->motor.ref.ctrl_type = REF_CTRL_IDLE;
 		top_fsm_switch(sys, TOP_FSM_FAULT);
 	}
