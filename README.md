@@ -1,24 +1,22 @@
 # JointMotor
 
-基于 STM32G474 的关节电机控制器固件仓库，包含主控板固件、参考板工程、协议文档、参数生成工具，以及配套的 PyQt 上位机与虚拟电机调试工具。项目采用分层架构，支持双板级（V1 / SFOC）编译期切换、真实硬件与虚拟电机在环仿真两种模式切换。
+基于 STM32G474 的关节电机控制器固件仓库，包含主控板固件、协议文档与参数生成工具。项目采用分层架构，支持真实硬件与虚拟电机在环仿真两种模式切换。
 
 ## 仓库概览
 
-当前仓库不仅包含 MCU 固件，还同时维护了通信协议、参数表生成流程、电机标定体系与 PC 端调试工具：
+当前仓库不仅包含 MCU 固件，还同时维护了通信协议、参数表生成流程、电机标定体系与故障管理体系：
 
 - **主固件工程**：`Board/V1`，目标芯片为 `STM32G474CETx`
-- **参考板工程**：`Board/SFOC`（以 git 子模块管理），同样具备完整 CubeMX / HAL / Keil 工程
-- **用户代码主体**：`User/`，承载控制、算法、设备抽象、协议实现与标定体系
-- **上位机工具**：`User/Tools/pyqt_gui`（以子模块形式维护）
+- **参考板工程**：`Board/` 下以 git 子模块形式管理
+- **用户代码主体**：`User/`，承载控制、算法、设备抽象、协议实现、标定与故障体系
 - **协议文档与表格**：`User/Protocol/docs`
-- **参数生成工具**：`User/Tools/motor_param_gen`、`User/Tools/motor_info_gen`
+- **参数生成工具**：`User/Tools/motor_param_gen`、`User/Tools/motor_info_gen`、`User/Tools/fault_param_gen`
 
 ## 硬件平台
 
 | 项目 | 规格 |
 | --- | --- |
-| MCU | STM32G474CETx（Cortex-M4F，带 FPU / DSP） |
-| 主频 | 170 MHz |
+| MCU | STM32G474CETx（Cortex-M4F，带 FPU / DSP），主频 170 MHz |
 | Flash / RAM | 512 KB / 128 KB |
 | 编码器 | MT6701（14 bit）/ MT6835（21 bit）磁编码器 |
 | 功率级 | 三相半桥，互补 PWM + ADC 注入同步采样 |
@@ -28,10 +26,9 @@
 
 - **IDE / 工具链**：Keil MDK-ARM
   - 主工程：`Board/V1/MDK-ARM/JointMotorApp.uvprojx`
-  - 参考板：`Board/SFOC/MDK-ARM/sfoc.uvprojx`
 - **Keil Pack**：`Keil.STM32G4xx_DFP.2.2.0`
 - **编译器**：Arm Compiler 5（工程当前配置）
-- **配置工具**：STM32CubeMX（`Board/V1/JointMotorApp.ioc`、`Board/SFOC/sfoc.ioc`）
+- **配置工具**：STM32CubeMX（`Board/V1/JointMotorApp.ioc`）
 - **RTOS**：FreeRTOS（CMSIS-OS V1）
 - **代码格式**：项目根目录 `.clang-format`
 
@@ -39,16 +36,16 @@
 
 - **FOC 电流环**：Clarke / Park / 反 Park / SVPWM，面向 M4F 单精度优化
 - **级联控制结构**：位置环、速度环、电流环分层组织，统一中断入口分频执行
-- **模式化控制**：12 种运动模式一模式一文件（IDLE/HOLD/OPEN_LOOP/DUTY/CURRENT/TORQUE/MIT/VELOCITY/POSITION/PV/PT/TEST_SWEEP），由 `motor_control.c` 模式分发表查表派发
+- **模式化控制**：运动模式一模式一文件（IDLE/HOLD/OPEN_LOOP/DUTY/CURRENT/TORQUE/MIT/VELOCITY/POSITION/PV/PT/TEST_SWEEP 等），由 `motor_control.c` 模式分发表查表派发
 - **电机标定体系**：7 级 27 子模式独立模块，含 `calib_mgr` 调度器、`calib_hw` 硬件会话层、`calib_config.h` 集中可调参数；标定结果经 `calib_validate_*` 校验后写入 `motor_param`
+- **分级故障管理**：故障码表由 CSV 生成 `fault_def.c/h`，支持故障级/异常级/警告级三级使能掩码、降功率档位、快慢检测错峰调度
 - **虚拟电机在环仿真**：dq 物理模型复用真实 FOC 算法，无需硬件即可闭环验证
 - **多圈位置解算**：运动参数与绝对多圈计数解耦
-- **协议双通道**：统一命令空间，同时覆盖串口与 CAN（`joint_proto`），并兼容 VESC Tool（`vesc_proto`）
-- **双板级支持**：`board_select.h` 编译期二选一（V1 / SFOC），板级设备映射表隔离
+- **协议双通道**：统一命令空间，同时覆盖串口与 CAN（`joint_proto`）
+- **多板级支持**：`board_select.h` 编译期板级选择，板级设备映射表隔离
 - **电机型号档案**：`motor_profile.h` 作为唯一真相源，切换型号仅改一处宏
-- **参数表代码生成**：CSV 自动生成 `motor_param.c/h` 与 `motor_info.c/h` 访问层
+- **参数表代码生成**：CSV 自动生成 `motor_param.c/h`、`motor_info.c/h`、`fault_def.c/h` 访问层
 - **MotorInfo 持久化**：1024B Flash 整块布局（6 子块），含校验与整块读写
-- **调试工具完善**：配套 JM Studio 上位机、独立数字孪生工具、独立波形采集工具
 
 ## 系统架构与状态机
 
@@ -85,18 +82,15 @@ JointMotor/
 │   │   ├── Core/                   # CubeMX 生成：main / 外设初始化 / IT
 │   │   ├── Drivers/                # CMSIS / STM32G4xx HAL
 │   │   ├── Middlewares/            # FreeRTOS / ARM DSP
-│   │   ├── Config/                 # 板级设备映射：dev_config_board.h/.inc
+│   │   ├── Config/                 # 板级设备映射：dev_config_board.h/.inc + motor_config_board.h
 │   │   ├── MDK-ARM/                # JointMotorApp.uvprojx
 │   │   └── JointMotorApp.ioc
-│   └── SFOC/                       # 参考板工程（git 子模块）
-│       ├── Core/ Drivers/ Middlewares/
-│       ├── Config/
-│       ├── MDK-ARM/                # sfoc.uvprojx
-│       └── sfoc.ioc
+│   └── README.md                   # 板级目录管理规则
 ├── User/                           # 用户代码主体
 │   ├── AppEntry/                   # 入口层：初始化、调度、中断转发
-│   ├── AppServices/                # 系统服务：状态机、线程管理、上位机通信接入
+│   ├── AppServices/                # 系统服务：状态机、线程管理、故障管理、上位机通信接入
 │   │   ├── StateMachine/
+│   │   ├── FaultManager/           # 分级故障管理（fault_def 码表 + fault_mgr + fault_detect）
 │   │   ├── ThreadManager/
 │   │   └── ParamService/           # jm_host_commun / serialstudio_commun
 │   ├── Common/                     # 通用工具：PID、CRC16、CRC32C、断言、VOFA
@@ -106,26 +100,24 @@ JointMotor/
 │   ├── DataHub/                    # 全局数据中心：motor_param / motor_info / runtime / state_define / version
 │   ├── Devices/                    # 设备抽象：电机、编码器、半桥、采样、电源监控、通信设备
 │   ├── Driver/                     # HAL 之上的驱动封装
-│   ├── MotorAlgorithms/            # 纯算法：FOC、运动解算、多圈计数
+│   ├── MotorAlgorithms/            # 纯算法：FOC、运动解算、多圈计数、齿槽补偿
 │   ├── MotorCalibration/           # 电机标定：calib_mgr + 7 级模块 + calib_hw + calib_config
 │   ├── MotorControl/               # 控制业务
 │   │   ├── CascadeControl/         # 三环级联 + 虚拟电机
-│   │   ├── ControlProcess/        # 控制流程 + 过渡引擎 + 模式分发表
-│   │   └── Modes/                  # 12 种模式一模式一文件
-│   ├── Protocol/                   # joint_proto / vesc_proto / packer_parser / serial_studio
-│   ├── Tools/
-│   │   ├── motor_param_gen/        # motor_param.c/h 代码生成器
-│   │   ├── motor_info_gen/         # motor_info.c/h 代码生成器
-│   │   └── pyqt_gui/               # JM Studio 上位机（子模块）
-│   └── User文件结构说明.md         # User 层详细职责说明
+│   │   ├── ControlProcess/         # 控制流程 + 过渡引擎 + 模式分发表
+│   │   └── Modes/                  # 运动模式一模式一文件
+│   ├── Protocol/                   # joint_proto / packer_parser
+│   └── Tools/
+│       ├── motor_param_gen/        # motor_param.c/h 代码生成器
+│       ├── motor_info_gen/         # motor_info.c/h 代码生成器
+│       ├── fault_param_gen/        # fault_def.c/h 代码生成器
+│       └── scripts/                # gen_can_dbc（DBC 生成）/ incr_build（版本自增）/ verify_dbc
 ├── README.md
 ├── buildclean.bat                  # 清理 Keil 编译中间产物
 ├── .clang-format
 ├── .gitignore
 └── .gitmodules
 ```
-
-`User/` 各模块的详细职责与文件清单见 [User/User文件结构说明.md](User/User文件结构说明.md)。板级目录管理规则见 [Board/README.md](Board/README.md)。
 
 ## 克隆仓库
 
@@ -141,23 +133,19 @@ git clone --recursive <repo-url>
 git submodule update --init --recursive
 ```
 
-当前子模块包括：
-
-- `Board/SFOC`
-- `User/Tools/pyqt_gui`
+子模块为 `Board/` 下的参考板工程。
 
 ## 板级切换
 
-通过 `User/Config/board_select.h` 实现编译期板级二选一：
+通过 `User/Config/board_select.h` 实现编译期板级选择：
 
 | Keil 目标宏 | 板级工程 | 引入配置 |
 | --- | --- | --- |
-| `JM_BOARD_V1` | `Board/V1` | `Board/V1/Config/dev_config_board.h` |
-| `JM_BOARD_SFOC` | `Board/SFOC` | `Board/SFOC/Config/dev_config_board.h` |
+| `JM_BOARD_V1` | `Board/V1` | `dev_config_board.h` + `motor_config_board.h` |
 
-切换方式：
+其余参考板级宏见 `board_select.h` 头部说明。切换方式：
 
-1. 在 Keil 工程的「目标选项 -> C/C++ -> Define」中设置板宏（如 `JM_BOARD_V1`）
+1. 在 Keil 工程的「目标选项 -> C/C++ -> Define」中设置板级宏（如 `JM_BOARD_V1`）
 2. `board_select.h` 自动引入对应板级的 `dev_config_board.h`（板级设备使能宏 `USE_DEV_XXX`）与 `dev_config_board.inc`（硬件资源映射表）
 3. 重新编译工程
 
@@ -171,7 +159,7 @@ git submodule update --init --recursive
 - `User/DataHub/motor_info.c`（协议持久化参数默认值）
 - `User/MotorCalibration/calib_config.h`（标定结果合理性范围）
 
-切换电机型号：修改 `MOTOR_PROFILE` 宏为对应型号编号即可，新增型号追加 `#elif` 分支填写参数。
+切换电机型号：修改 `MOTOR_PROFILE` 宏为对应型号编号即可，新增型号追加 `#elif` 分支填写参数。板级出厂电机选型通过板级目录下的 `motor_config_board.h` 声明。
 
 ## 真实电机 / 虚拟电机切换
 
@@ -195,6 +183,87 @@ git submodule update --init --recursive
 ```
 
 虚拟电机实现复用真实 `foc_core.c` 的 FOC 数学逻辑，从而保证仿真与实机尽量运行同一套控制算法。
+
+## 原始 CSV 数据源管理
+
+仓库以四张原始 CSV 作为固件与上位机共享数据的**唯一人工编辑入口**，所有 C 代码码表与 CAN DBC 均由脚本生成。**直接修改生成产物（`*.c` / `*.h` / `*.dbc`）会在下次生成时被覆盖，禁止手改。**
+
+| 原始 CSV | 位置 | 生成器 | 生成产物 |
+| --- | --- | --- | --- |
+| `joint_motor_command_list.csv` | `User/Protocol/docs/` | `User/Tools/scripts/gen_can_dbc.py` | `User/Protocol/docs/joint_motor_can.dbc` |
+| `motor_info.csv` | `User/Tools/motor_info_gen/` | `motor_info_generate.py` | `User/DataHub/motor_info.c` / `motor_info.h` |
+| `fault_param.csv` | `User/Tools/fault_param_gen/` | `fault_param_generate.py` | `User/AppServices/FaultManager/fault_def.c` / `fault_def.h` |
+| `motor_param.csv` | `User/Tools/motor_param_gen/` | `motor_param_generate_v9.py` | `User/DataHub/motor_param.c` / `motor_param.h` |
+
+### joint_motor_command_list.csv（协议命令总表）
+
+协议命令空间的**单一真相源**（人读总表，当前 129 条命令，以 CSV 为准），覆盖串口与 CAN 双通道。命令码分配、载荷格式、应答格式、CAN 数据区排布均以本表为准。
+
+- **多端同步**：修改本表后需同步三处，缺一不可
+  1. 固件命令枚举 `User/Protocol/joint_proto/jm_cmd_def.h`（手工对照更新）
+  2. DBC 生成器 `User/Tools/scripts/gen_can_dbc.py` 的 `CMDS` 表（更新后运行脚本重新生成 `joint_motor_can.dbc`）
+  3. 上位机副本 `User/Tools/pyqt_gui/resources/joint_motor_command_list.csv`（UI 由 CSV 数据驱动渲染）
+- **码位管理**：已废弃命令不复用码位，保留枚举并由固件返回 NOT_SUPPORTED（先例：0xB5~0xB7 旧日志命令、0xAD/0xAE 调试屏蔽命令）
+- **版本规则**：协议不兼容变更做次版本升级；新增功能做下位版本变更，按功能记录
+- **CAN 帧约束**：单帧数据区 8 字节内；超长载荷在表中标记需分包（multi），生成器据此定义 DLC 与多帧策略
+
+### motor_info.csv（持久化配置参数）
+
+电机配置参数（1024B Flash 整块布局：ParamHeader + 6 子块 System/MotorCalib/Device/Control/ProtectComm/AdvancedAlgo）的真相源，生成带 get/set 接口与越界校验的 `motor_info.c/h`，经 0xE6/0xE7/0xEA 协议命令读写与固化。
+
+- **生成命令**：
+
+  ```bash
+  cd User/Tools/motor_info_gen
+  python motor_info_generate.py
+  ```
+
+- **值域约束**：`DefaultValue` 必须落在 `[Min, Max]` 内，否则 0xEA 固化时校验恒失败导致 EEPROM 无法更新（生成后需审计一遍）
+- **布局约束**：各块偏移/块大小由生成器断言合计 1024B；尾部预留由最后一个固定块结束地址自动派生；含 u64 成员的子块需 `__ALIGNED_8`
+- **版本约束**：`config_version` 升级会使 EEPROM 中旧版本数据判定失效并**全量重建**，编码器零位、PID 等关键配置丢失，必须重新下发并固化
+- **ID 稳定性**：参数 ID 与上位机显示绑定，新参数追加到所属块尾部，禁止在中间插入改变既有 ID
+- 双端同步：修改后同步 `User/Tools/pyqt_gui/resources/motor_info.csv`
+
+### fault_param.csv（故障码表）
+
+分级故障管理的**单一真相源**（12 列：故障码/来源/级别/名称/触发条件/处理方式/异常命名/处理动作/实现期/降功率档/信号源/参数Key），生成 `fault_def.c/h`（故障码枚举、元数据表、`fault_idx_e` 索引枚举）。
+
+- **生成命令**：
+
+  ```bash
+  cd User/Tools/fault_param_gen
+  python fault_param_generate.py            # 生成并自动 clang-format
+  python fault_param_generate.py --validate-only   # 仅校验
+  ```
+
+- **码值规则**：故障码 `0xSLNN`（S=来源，L=级别，NN=序号），表按码值升序排列
+- **位号绑定**：各级故障位图 bit 位号由行序决定，**中间插入行会使后续故障位号整体移位**，上位机故障位图解析需同步；每级位图 ≤64 位
+- **接入规范**：新增故障除维护 CSV 外，还需按 [故障保护模块设计及维护说明](User/AppServices/FaultManager/Doc/故障保护模块设计及维护说明.md) 选择接入路径（ISR 快检测 / 5ms 慢检测 / 事件上报）并使用标准代码模板补写检测器
+- **实现期语义**：`实现期=0` 表示预留（硬件缺失/未实现，永不触发）
+- 双端同步：修改后同步 `User/Tools/pyqt_gui/resources/fault_param.csv`
+
+### motor_param.csv（控制运行时参数）
+
+控制环运行时参数（`motor_param_t`）的真相源，生成带 get/set 接口、只读字段保护、数组字符串接口与边界校验的 `motor_param.c/h`。
+
+- **生成命令**：
+
+  ```bash
+  cd User/Tools/motor_param_gen
+  python motor_param_generate_v9.py
+  ```
+
+- **ID 规则**：参数 ID 从 1 连续递增，`group` 决定运行时结构体子块归属
+- **值域约束**：`default_value` 必须落在 `[min_value, max_value]` 内
+- **上位机索引**：上位机参数索引表 `User/Tools/pyqt_gui/resources/joint_motor_param_index.csv` 需与本表同步维护
+- 双端同步：修改后同步 `User/Tools/pyqt_gui/resources/motor_param.csv`
+
+### 通用规则
+
+1. **单一入口**：所有表数据只改 CSV，生成产物禁止手改
+2. **生成即编译**：每次重新生成后必须编译固件验证（Keil IDE 或命令行），确认 0 Error 再提交
+3. **双端同步提交**：主仓库 CSV 与上位机 `pyqt_gui/resources/` 副本属于同一次变更，但按惯例**上位机与下位机分开提交**（子模块内单独 commit）
+4. **版本联动**：涉及协议格式/存储布局的变更，同步更新协议文档与 `config_version` / 协议版本号，并评估旧数据兼容性
 
 ## 电机标定系统
 
@@ -226,21 +295,19 @@ git submodule update --init --recursive
 
 ### 固件构建
 
-1. 使用 Keil MDK-ARM 打开对应板级工程：
-   - V1 主板：`Board/V1/MDK-ARM/JointMotorApp.uvprojx`
-   - SFOC 参考板：`Board/SFOC/MDK-ARM/sfoc.uvprojx`
-2. 确认目标选项中已定义正确的板级宏（`JM_BOARD_V1` 或 `JM_BOARD_SFOC`）
-3. 执行编译
+1. 使用 Keil MDK-ARM 打开主工程：`Board/V1/MDK-ARM/JointMotorApp.uvprojx`
+2. 确认目标选项中已定义正确的板级宏（`JM_BOARD_V1`）
+3. 执行编译（工程内置 Before Build 钩子调用 `User/Tools/scripts/incr_build.py` 自动递增构建版本号）
 4. 通过 ST-Link 或 J-Link 下载到目标板
 
 ### CubeMX 重新生成
 
 当外设配置需要调整时：
 
-1. 打开对应板级的 `.ioc`（`Board/V1/JointMotorApp.ioc` 或 `Board/SFOC/sfoc.ioc`）
+1. 打开 `Board/V1/JointMotorApp.ioc`
 2. 在 STM32CubeMX 中修改外设
 3. 重新生成代码
-4. 回到 Keil 工程重新编译
+4. 回到 Keil 重新编译
 
 `Board/<板名>/Core`、`Drivers`、`Middlewares` 为 CubeMX / HAL 生成内容，用户业务代码主要位于 `User/`。
 
@@ -259,90 +326,10 @@ buildclean.bat
 协议实现与文档位于 `User/Protocol/`：
 
 - `docs/joint_motor_protocol_spec.md`：协议规范说明
-- `docs/joint_motor_command_list.csv`：命令总表（100 条）
-- `docs/joint_motor_param_index.csv`：参数索引表（83 个）
+- `docs/joint_motor_command_list.csv`：命令总表（协议命令单一真相源，管理要求见上文「原始 CSV 数据源管理」）
+- `docs/joint_motor_can.dbc`：CAN DBC（由 `gen_can_dbc.py` 生成，禁止手改）
 - `joint_proto/`：自研协议核心实现与串口 / CAN 封装（传输无关，业务经 `jm_proto_ops_t` 回调注入）
 - `packer_parser/`：串口打包与解析器
-- `serial_studio/`：Serial Studio 工具链与配置生成脚本
-- `vesc_proto/`：VESC 兼容协议（平台无关、可多实例，可伪装成 VESC 从机）
 
 协议命令空间统一覆盖串口与 CAN，便于固件、上位机与调试工具共享同一套命令定义。串口帧采用 STX + LEN + 头校验 + CMD/DATA + CRC16 格式，多字节数值小端编码，浮点为 IEEE-754 `f32`。
 
-## 参数表生成
-
-参数访问层由 CSV 自动生成，共两套生成器：
-
-### motor_param（控制参数）
-
-位于 `User/Tools/motor_param_gen/`：
-
-```bash
-cd User/Tools/motor_param_gen
-python motor_param_generate_v9.py
-```
-
-编辑 `motor_param.csv` 后重新执行脚本，将生成：
-
-- `User/DataHub/motor_param.c`
-- `User/DataHub/motor_param.h`
-
-生成结果包含参数 get / set 接口、只读字段保护、数组字符串接口、边界校验，并按 `.clang-format` 格式化。
-
-### motor_info（持久化配置参数）
-
-位于 `User/Tools/motor_info_gen/`：
-
-```bash
-cd User/Tools/motor_info_gen
-python motor_info_generate.py
-```
-
-编辑 `motor_info.csv` 后重新执行脚本，将生成：
-
-- `User/DataHub/motor_info.c`
-- `User/DataHub/motor_info.h`
-
-生成结果为 1024B Flash 整块布局（6 子块：SystemParam / MotorCalibParam / DeviceParam / ControlParam / ProtectCommParam / AdvancedAlgoParam），含整块 memcpy 读写、字段偏移常量、越界校验。详见 [User/Tools/motor_info_gen/MotorInfo_readme.md](User/Tools/motor_info_gen/MotorInfo_readme.md)。
-
-## PyQt 上位机
-
-配套上位机 **JM Studio** 位于 `User/Tools/pyqt_gui/`，用于串口 / CAN / 虚拟孪生调试。
-
-主要能力包括：
-
-- 协议/传输解耦：`jmproto` 零硬件依赖，`transport` 抽象基类可插拔串口 / CAN / 虚拟引擎
-- 数据驱动 UI：100 命令 + 83 参数由 CSV 渲染，新增协议项无需改 Python 代码
-- 数字孪生引擎：dq 电气方程 + 机械方程 + 热模型 + 关节负载 + FOC + 状态机
-- 遥测订阅：10 通道按位掩码，单帧多通道上报
-- 完整诊断：实时反馈 + 状态机 + 故障历史 + NACK 中文解码
-- 附属工具：独立数字孪生上位机、独立波形采集上位机（带 FFT / 触发 / 导出）
-
-快速启动：
-
-```bash
-cd User/Tools/pyqt_gui
-pip install -r requirements.txt
-python main.py
-```
-
-当前主要 Python 依赖：
-
-- `PyQt6`
-- `pyserial`
-- `pyqtgraph`
-- `numpy`
-
-更详细说明见 [User/Tools/pyqt_gui/README.md](User/Tools/pyqt_gui/README.md)。
-
-## 相关文档
-
-- [User/User文件结构说明.md](User/User文件结构说明.md)：User 层目录详细职责与文件清单
-- [Board/README.md](Board/README.md)：板级目录结构与新增板级流程
-- [User/Protocol/docs/joint_motor_protocol_spec.md](User/Protocol/docs/joint_motor_protocol_spec.md)：通信协议规范
-- [User/Protocol/docs/joint_motor_command_list.csv](User/Protocol/docs/joint_motor_command_list.csv)：命令总表
-- [User/Protocol/docs/joint_motor_param_index.csv](User/Protocol/docs/joint_motor_param_index.csv)：参数索引表
-- [User/Tools/pyqt_gui/README.md](User/Tools/pyqt_gui/README.md)：JM Studio 上位机说明
-- [User/Tools/motor_info_gen/MotorInfo_readme.md](User/Tools/motor_info_gen/MotorInfo_readme.md)：MotorInfo Flash 布局说明
-- [User/AppServices/StateMachine/system_state_fsm.md](User/AppServices/StateMachine/system_state_fsm.md)：主状态机说明
-- [User/MotorCalibration/docs/标定状态机说明.md](User/MotorCalibration/docs/标定状态机说明.md)：标定状态机说明
-- [User/Protocol/vesc_proto/README.md](User/Protocol/vesc_proto/README.md)：VESC 协议移植说明
