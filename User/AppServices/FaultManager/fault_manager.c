@@ -53,9 +53,8 @@ static const fault_cfg_t s_cfg_default = {
 	.derate_severe = 0.5f,
 	.vbus_invalid_ms = 200u,
 	.enable_mask = {0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL},
-	/* 调试验证期: 故障级/异常级一律仅记录告警, 不执行停机/降功率
-	 * (条件消失自动清除); 验证完成后改回 {0,0,0} 按码表动作执行 */
-	.action_policy = {2u, 2u, 0u},
+	/* 各级别按故障码表执行停机、降功率或记录动作 */
+	.action_policy = {0u, 0u, 0u},
 };
 
 /* 新故障码 -> 旧 SYSTEM_FAULT_* 位映射(低13位兼容旧上位机) */
@@ -156,7 +155,7 @@ static void fm_set_inactive_core(fault_mgr_t *fm, uint8_t idx)
 		act = (uint8_t)FAULT_META_ACTION(meta);
 
 	if (act != FAULT_ACTION_STOP_POWER && act != FAULT_ACTION_STOP_BRAKE &&
-		act != FAULT_ACTION_STOP_IDLE)
+		act != FAULT_ACTION_STOP_IDLE && act != FAULT_ACTION_STOP_RAMP)
 		rec->status = FAULT_STATUS_CLEARED;
 }
 
@@ -190,7 +189,7 @@ static void fm_eval(fault_mgr_t *fm)
 	uint16_t top = 0u;
 	uint16_t cnt = 0u;
 	float derate = 1.0f;
-	uint8_t clamp = 0u, deny = 0u;
+	uint8_t clamp = 0u, deny = 0u, ramp_stop = 0u, other_critical = 0u;
 
 	if (fm->active_cnt == 0u && fm->dirty == 0u)
 		return; /* 空闲快速路径: 状态已是清零, 无需重算 */
@@ -217,9 +216,16 @@ static void fm_eval(fault_mgr_t *fm)
 		action = fm->cfg.action_policy[lv - 1u];
 		if (action == 0u)
 			action = (uint8_t)FAULT_META_ACTION(meta);
+		if (lv == FAULT_LEVEL_CRITICAL && action != FAULT_ACTION_STOP_RAMP)
+			other_critical = 1u;
 
 		switch (action)
 		{
+		case FAULT_ACTION_STOP_RAMP:
+			/* 控制中断中的 fault_check 启动 STOP 渐变，其他立即停机故障可抢占 */
+			latched |= (1u << (lv - 1u));
+			ramp_stop = 1u;
+			break;
 		case FAULT_ACTION_STOP_POWER:
 		case FAULT_ACTION_STOP_BRAKE:
 		case FAULT_ACTION_STOP_IDLE:
@@ -277,6 +283,7 @@ static void fm_eval(fault_mgr_t *fm)
 	fm->derate = derate;
 	fm->clamp_active = clamp;
 	fm->deny_enable = deny;
+	fm->ramp_stop_active = (ramp_stop != 0u && other_critical == 0u) ? 1u : 0u;
 	fm->compat_mask = compat;
 	fm->warn_mask = warn;
 	/* 锁存语义由记录 status 承载(CLEARED 前 FAULT 态不离开),
@@ -370,6 +377,15 @@ void fault_mgr_clear(uint8_t flags)
 			fault_rec_t *rec = &fm->rec[i];
 			if (rec->status != FAULT_STATUS_ACTIVE)
 				continue;
+			/* 过温渐停故障须待温度回落且 NTC 采样恢复后才允许清障。 */
+			if (i == FAULT_IDX_MOTOR_OVER_TEMP &&
+				(usr.motor_state[M1].thermal.temp_motor > fm->cfg.temp_motor_over_d ||
+				 fm->ntc_motor_bad_cycles != 0u))
+				continue;
+			/* 温度采样仍无效时不能清除采样故障并短暂重新使能。 */
+			if ((i == FAULT_IDX_FET_TEMP_SAMPLE && fm->ntc_fet_bad_cycles != 0u) ||
+				(i == FAULT_IDX_MOTOR_TEMP_SAMPLE && fm->ntc_motor_bad_cycles != 0u))
+				continue;
 			/* 清障请求时条件是否仍存在由检测器下拍刷新,
 			 * 此处先全部放行: 下拍仍触发的会重新 ACTIVE */
 			rec->status = FAULT_STATUS_CLEARED;
@@ -416,6 +432,11 @@ uint32_t fault_mgr_get_warn_mask(void)
 uint8_t fault_mgr_deny_enable(void)
 {
 	return g_fault_mgr.deny_enable;
+}
+
+uint8_t fault_mgr_ramp_stop_active(void)
+{
+	return g_fault_mgr.ramp_stop_active;
 }
 
 fault_cfg_t *fault_mgr_get_cfg(void)
@@ -537,11 +558,11 @@ void fault_mgr_sync_compat(struct system_state_s *sys)
 {
 	fault_mgr_t *fm = &g_fault_mgr;
 
-	/* compat_mask 仅含停机类活动故障(条件消失但未清障期间记录保持
-	 * ACTIVE, 掩码随之保持), 与旧 fault_code/fault_latched 语义重合:
-	 * CLEAR 后条件已消失则掩码清零, 状态机允许离开 FAULT 态 */
-	sys->fault_code = fm->compat_mask;
-	sys->fault_latched = fm->compat_mask;
+	/* compat_mask 包含所有活动故障级；DENY 等非停机动作仍保留在故障
+	 * 记录中，但不应令状态机进 FAULT。旧字段仅呈现停机类故障。 */
+	uint32_t stop_mask = (fm->fault_latched != 0u) ? fm->compat_mask : 0u;
+	sys->fault_code = stop_mask;
+	sys->fault_latched = stop_mask;
 	sys->fault_count = fm->fault_count;
 	sys->last_fault_code = fm->last_fault_code;
 }

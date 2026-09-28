@@ -51,9 +51,8 @@ extern "C"
 
 /*****************************************************************************
  * @brief   异常检测项编译期启用开关(1=启用 0=禁用)
- * @note    当前仅保留: 受 protect_enable 总使能控制的电气类快速检测
- *          (0x3102/0x2102/0x2103/0x4106/0x3101)与慢速母线过流/堵转
- *          (0x2104/0x2203/0x4202); 其余检测项暂不启动, 需要时置 1 恢复
+ * @note    电气类快速检测、慢速母线过流/堵转与温度检测已启用;
+ *          其余检测项暂不启动, 需要时置 1 恢复
  *****************************************************************************/
 #define FAULT_DET_EN_ALGO_DIVERGE 0u /* 0x810A 算法发散(NaN/Inf) */
 #define FAULT_DET_EN_VBUS_SAMPLE  0u /* 0x2105 VBUS 采样异常 */
@@ -62,7 +61,7 @@ extern "C"
 #define FAULT_DET_EN_ENC_JUMP     0u /* 0x5104 位置跳变 */
 #define FAULT_DET_EN_FOLLOW_ERR   0u /* 0x8108 跟随误差 */
 #define FAULT_DET_EN_SOFT_LIMIT   0u /* 0x1201/0x1301 软限位触发/接近警告 */
-#define FAULT_DET_EN_THERMAL      0u /* 0x3205/0x4205 NTC采样 + 0x32xx/0x41xx/0x43xx 温度分级(慢速) */
+#define FAULT_DET_EN_THERMAL      1u /* 0x3205/0x4205 NTC采样 + 0x32xx/0x41xx/0x43xx 温度分级(慢速) */
 
 /* 快检测错峰分频: fault_mgr_poll_fast 全量电气检测每 N 个电流环拍执行一次
  * (N=FAULT_DET_FAST_DIV, 1=不分频每拍执行; NaN 发散检测不受分频, 见
@@ -161,6 +160,7 @@ extern "C"
 		float derate;          /* 当前降功率系数(1.0=正常) */
 		uint8_t clamp_active;  /* 软限位钳制激活(CLAMP_POS 动作) */
 		uint8_t deny_enable;   /* 禁止使能标志(DENY 动作: 未标定/低温) */
+		uint8_t ramp_stop_active; /* 仅电机过温要求渐停且无其他故障级阻断 */
 
 		/* 兼容旧状态机字段(system_state 派生映射源) */
 		uint32_t compat_mask;    /* 旧 fault_mask 语义(低13位=旧6故障映射) */
@@ -251,6 +251,7 @@ extern "C"
 	uint32_t fault_mgr_level_active(void);  /* bit0/1/2=故障/异常/警告级有活动 */
 	uint32_t fault_mgr_get_warn_mask(void); /* 警告掩码(异常级bit0-15/警告级bit16-31) */
 	uint8_t fault_mgr_deny_enable(void);    /* 1=禁止使能(DENY: 未标定/低温) */
+	uint8_t fault_mgr_ramp_stop_active(void); /* 1=电机过温需先走运行停机渐变 */
 	fault_cfg_t *fault_mgr_get_cfg(void);   /* 配置指针(FaultParam 加载用) */
 	uint8_t fault_mgr_is_enabled(uint16_t code); /* 检查故障是否使能(冷路径, 二分查索引; 热路径用 is_enabled_idx) */
 	uint8_t fault_mgr_is_enabled_idx(uint8_t idx); /* O(1) 索引版(热路径, idx=FAULT_IDX_*) */

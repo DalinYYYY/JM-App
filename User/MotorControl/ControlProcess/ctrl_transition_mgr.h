@@ -23,6 +23,7 @@ typedef struct
 	run_state_e target_run_state; /* 模式切换过渡的目标 run_state */
 	float dt;					/* 控制周期(s)，默认 100µs，供 rate 模式算 duration，运行期可改 */
 	bool stop_pending;			/* STOP 延迟过渡标志：过渡完成后才真正切 READY */
+	bool force_stop_ramp;       /* 故障 STOP 强制按缓启动速率渐停 */
 } transition_mgr_t;
 
 /**
@@ -66,6 +67,9 @@ void transition_mgr_on_mode_switch(transition_mgr_t *mgr,
  * @return true 已启动停机过渡（延迟切 READY）；false 模式不支持（调用方应直接切 READY）
  */
 bool transition_mgr_on_stop(transition_mgr_t *mgr, system_state_t *sys);
+
+/* 电机过温使用：复用 STOP 零目标，忽略同模式平滑开关/阈值，强制渐停。 */
+bool transition_mgr_on_fault_stop(transition_mgr_t *mgr, system_state_t *sys);
 
 /**
  * @brief 取消停机渐变（STOP 后、渐变完成前收到新运动指令时调用）

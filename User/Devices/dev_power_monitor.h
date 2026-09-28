@@ -172,6 +172,12 @@ extern "C"
 	int dev_power_monitor_has_channel(pm_channel_type_e type);
 
 	/**
+	 * @brief  检测板级温度通道是否接入有效 NTC 采样
+	 * @return 1=ADC 通道和分压电阻均已配置, 0=未配置或占位
+	 */
+	int dev_power_monitor_has_temp_sensor(pm_channel_type_e type);
+
+	/**
 	 * @brief 三相电流 + SVPWM 占空比合成母线电流 (SYNTH 源)
 	 * @details 功率守恒推导: P_in = Vbus*Ibus = Va*Ia + Vb*Ib + Vc*Ic
 	 *          中心对齐 SVPWM 下 Va = (2*da-1)*Vbus/2, 代入并利用 Ia+Ib+Ic=0 化简得:

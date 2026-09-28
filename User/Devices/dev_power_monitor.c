@@ -374,6 +374,20 @@ int dev_power_monitor_has_channel(pm_channel_type_e type)
 	return pm_find_channel(type) >= 0;
 }
 
+int dev_power_monitor_has_temp_sensor(pm_channel_type_e type)
+{
+	int idx;
+	const dev_power_monitor_config_t *cfg;
+
+	if (type != PM_CH_TEMP_DRIVER && type != PM_CH_TEMP_MOTOR && type != PM_CH_TEMP_MCU)
+		return 0;
+	idx = pm_find_channel(type);
+	if (idx < 0)
+		return 0;
+	cfg = &power_monitor_list[idx];
+	return cfg->scale > 0.0f && cfg->id > DRV_ADC_INIT && cfg->id < DRV_ADC_MAX;
+}
+
 /**
  * @brief 三相电流 + SVPWM 占空比合成母线电流 (SYNTH 源)
  * @details 功率守恒推导: P_in = Vbus*Ibus = Va*Ia + Vb*Ib + Vc*Ic

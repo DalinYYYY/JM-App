@@ -19,7 +19,8 @@ static float s_dt;
 /* ===================== L1.1 ADC 偏置标定 =====================
  * 阻塞式：调用 m->phase_current.calibrate_offset() 采样 N 次取均值。
  * 须在电机不通电、相电流为 0 时调用（L7 序列中 L1.1 排在所有施加电压的标定之前）。
- * 采样数 CALIB_CFG_L1_ADC_OFFSET_SAMPLES=1000，dt=100us，约耗时 100ms。
+ * 采样数 CALIB_CFG_L1_ADC_OFFSET_SAMPLES=1000，采样间隔
+ * PHASE_CURRENT_CALIB_INTERVAL_US=150µs(≥1个PWM注入周期)，约耗时 150ms。
  * ========================================================================= */
 static calib_state_e poll_adc_offset(void)
 {

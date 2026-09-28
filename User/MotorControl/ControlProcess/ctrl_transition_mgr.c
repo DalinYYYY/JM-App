@@ -18,6 +18,7 @@ void transition_mgr_on_top_fsm_change(transition_mgr_t *mgr, top_fsm_e new_state
 	/* 退出 RUN 或进入 FAULT/SAFETY：立即结束过渡，中止停机延迟 */
 	(void)new_state;
 	mgr->stop_pending = false;
+	mgr->force_stop_ramp = false;
 	transition_force_complete(&mgr->trans);
 }
 
@@ -99,6 +100,7 @@ bool transition_mgr_on_stop(transition_mgr_t *mgr, system_state_t *sys)
 	 * 一致（apply_stop_cmd 与停机渐变检测均依赖 run_state） */
 	if (mode_switching)
 		sys->motor.run_state = rs;
+	mgr->target_run_state = rs;
 
 	/* 过渡状态复位 IDLE（含进行中的模式切换/渐变与刚完成的 COMPLETED）：
 	 * 停机渐变从当前混合参考接管。若保持 COMPLETED，下一拍 ref_smooth
@@ -110,12 +112,28 @@ bool transition_mgr_on_stop(transition_mgr_t *mgr, system_state_t *sys)
 	apply_stop_cmd(sys);
 
 	mgr->stop_pending = true;
+	mgr->force_stop_ramp = false;
+	return true;
+}
+
+bool transition_mgr_on_fault_stop(transition_mgr_t *mgr, system_state_t *sys)
+{
+	/* 过温在用户 STOP 途中触发时接管已有渐变，不从头重启。 */
+	if (mgr->stop_pending)
+	{
+		mgr->force_stop_ramp = true;
+		return true;
+	}
+	if (!transition_mgr_on_stop(mgr, sys))
+		return false;
+	mgr->force_stop_ramp = true;
 	return true;
 }
 
 void transition_mgr_cancel_stop(transition_mgr_t *mgr)
 {
 	mgr->stop_pending = false;
+	mgr->force_stop_ramp = false;
 }
 
 /* motor_info → 运行时 smooth_cfg 全量应用（启动加载 / 0xA3 镜像写 / 0xE7 hook 共用）。
@@ -196,6 +214,10 @@ static void blend_restart(transition_mgr_t *mgr, const motor_ref_t *raw,
 /* 过渡管理器每拍处理：模式切换过渡/同模式渐变/STOP 停机过渡统一调度 */
 void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 {
+	/* 停机渐变进行中每拍锁定零目标，覆盖协议或其他路径对 cmd 的写入。 */
+	if (mgr->stop_pending)
+		apply_stop_cmd(sys);
+
 	if (mgr->trans.state == TRANSITION_IN_PROGRESS)
 	{
 		/* 模式切换过渡中：dispatch 目标模式生成 new_ref。
@@ -262,10 +284,6 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 	}
 	else
 	{
-		/* STOP 延迟过渡期间：每拍强制零目标，防止协议层写入 */
-		if (mgr->stop_pending)
-			apply_stop_cmd(sys);
-
 		/* 无模式切换过渡：dispatch + 同模式渐变检测 */
 		motor_ref_t prev_ref = sys->motor.ref;
 		motor_ctrl_dispatch(&sys->motor);
@@ -273,9 +291,26 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 		/* 同模式目标值渐变：突变超阈值时启动参考层 blend。
 		 * 判据用 sys->motor.run_state（白名单排除 MIT/HOLD/直控）。
 		 * dt 取自 mgr->dt（运行期可配），供 rate 模式算 duration。 */
-		transition_ref_smooth_check(&mgr->trans, sys->motor.run_state,
-									&sys->motor.ref, &prev_ref,
-									&mgr->smooth_cfg, mgr->dt);
+		if (mgr->force_stop_ramp && mgr->trans.state == TRANSITION_IDLE)
+		{
+			/* 过温需确实逐渐到零，仍采用缓启动速率/形状；关闭普通
+			 * 同模式平滑或阈值未超出时，也不产生目标阶跃。 */
+			uint32_t dur = transition_calc_duration_by_rate(&sys->motor.ref,
+											 &prev_ref, &mgr->smooth_cfg, mgr->dt);
+			if (dur == 0u)
+				dur = mgr->smooth_cfg.smooth_duration;
+			if (dur < 2u)
+				dur = 2u;
+			transition_start(&mgr->trans, dur, &prev_ref, mgr->smooth_cfg.shape);
+		}
+		else
+		{
+			transition_ref_smooth_check(&mgr->trans, sys->motor.run_state,
+										&sys->motor.ref, &prev_ref,
+										&mgr->smooth_cfg, mgr->dt);
+		}
+		if (mgr->trans.state == TRANSITION_IN_PROGRESS)
+			mgr->target_run_state = sys->motor.run_state;
 
 		/* 渐变进行中：对参考做线性混合，消除目标阶跃 */
 		if (mgr->trans.state == TRANSITION_IN_PROGRESS)
@@ -300,6 +335,7 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 			 mgr->trans.state == TRANSITION_IDLE))
 		{
 			mgr->stop_pending = false;
+			mgr->force_stop_ramp = false;
 			sys->motor.ref.ctrl_type = REF_CTRL_IDLE;
 			top_fsm_switch(sys, TOP_FSM_READY);
 		}

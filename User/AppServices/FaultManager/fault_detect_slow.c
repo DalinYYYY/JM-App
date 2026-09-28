@@ -48,40 +48,23 @@ static float fdet_absf(float v)
 
 #if defined(USE_DEV_POWER_MONITOR) && FAULT_DET_EN_THERMAL
 /* NTC 通道采样有效性检查: raw 越界持续 100ms 判异常
- * 返回: 1=通道健康或未配置(不检测), 0=采样异常(温度判据须跳过) */
+ * 返回: 1=采样健康, 0=采样异常或确认中(温度判据须跳过) */
 static uint8_t fdet_ntc_check(pm_channel_type_e ch, uint16_t code,
-                              uint8_t *bad_cycles, float temp)
+                              uint8_t *bad_cycles)
 {
-	/* 检查故障是否使能 */
-	if (!fault_mgr_is_enabled(code))
+	uint32_t raw = dev_power_monitor.get_channel_raw(&dev_power_monitor, ch);
+	if (raw < FDET_NTC_RAW_MIN || raw > FDET_NTC_RAW_MAX)
 	{
-		*bad_cycles = 0u;
-		fault_mgr_internal_clear(code);
-		return 1u;
-	}
-
-	if (temp != 0.0f && dev_power_monitor_has_channel(ch))
-	{
-		uint32_t raw = dev_power_monitor.get_channel_raw(&dev_power_monitor, ch);
-		if (raw < FDET_NTC_RAW_MIN || raw > FDET_NTC_RAW_MAX)
+		if (*bad_cycles < 0xFFu)
+			(*bad_cycles)++;
+		if (*bad_cycles >= FDET_NTC_BAD_CONFIRM)
 		{
-			if (*bad_cycles < 0xFFu)
-				(*bad_cycles)++;
-			if (*bad_cycles >= FDET_NTC_BAD_CONFIRM)
-			{
-				fault_mgr_internal_set(code, (float)raw);
-				return 0u;
-			}
-			return 1u; /* 消抖期: 温度值暂不可信但未确认, 先跳过判据 */
+			fault_mgr_internal_set(code, (float)raw);
 		}
-		*bad_cycles = 0u;
-		fault_mgr_internal_clear(code);
+		return 0u;
 	}
-	else
-	{
-		*bad_cycles = 0u;
-		fault_mgr_internal_clear(code);
-	}
+	*bad_cycles = 0u;
+	fault_mgr_internal_clear(code);
 	return 1u;
 }
 #endif /* USE_DEV_POWER_MONITOR && FAULT_DET_EN_THERMAL */
@@ -96,14 +79,16 @@ void fault_detect_slow(fault_mgr_t *fm)
 #if FAULT_DET_EN_THERMAL
 	const float temp_fet = st->thermal.temp_fet;
 	const float temp_motor = st->thermal.temp_motor;
-	uint8_t fet_sample_ok = 1u, motor_sample_ok = 1u;
+	uint8_t fet_sample_ok = 0u, motor_sample_ok = 0u;
 
-	/* ---- 0x3205/0x4205 NTC 采样异常(先于温度判据; 占位通道 temp=0 跳过) ---- */
+	/* ---- 0x3205/0x4205 NTC 采样异常(先于温度判据; 未接传感器不检测) ---- */
 #if defined(USE_DEV_POWER_MONITOR)
-	fet_sample_ok = fdet_ntc_check(PM_CH_TEMP_DRIVER, FAULT_FET_TEMP_SAMPLE,
-	                               &fm->ntc_fet_bad_cycles, temp_fet);
-	motor_sample_ok = fdet_ntc_check(PM_CH_TEMP_MOTOR, FAULT_MOTOR_TEMP_SAMPLE,
-	                                 &fm->ntc_motor_bad_cycles, temp_motor);
+	if (dev_power_monitor_has_temp_sensor(PM_CH_TEMP_DRIVER))
+		fet_sample_ok = fdet_ntc_check(PM_CH_TEMP_DRIVER, FAULT_FET_TEMP_SAMPLE,
+		                               &fm->ntc_fet_bad_cycles);
+	if (dev_power_monitor_has_temp_sensor(PM_CH_TEMP_MOTOR))
+		motor_sample_ok = fdet_ntc_check(PM_CH_TEMP_MOTOR, FAULT_MOTOR_TEMP_SAMPLE,
+		                                 &fm->ntc_motor_bad_cycles);
 #endif /* USE_DEV_POWER_MONITOR */
 
 	/* ---- 驱动器温度两级: 0x3303 预警 / 0x3201 过温降功率 ---- */

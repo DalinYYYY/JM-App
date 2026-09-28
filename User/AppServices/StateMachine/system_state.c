@@ -324,6 +324,10 @@ void motor_control_loop(system_state_t *sys, bool fault_tick)
 
 	// 运行态：所有过渡策略收敛到 transition_mgr_step
 	transition_mgr_step(&sys->trans_mgr, sys);
+	/* 电机过温在 RUN 态先按 STOP 渐变到零；完成切 READY 的本拍立即锁入
+	 * FAULT，避免 READY 态留下重新启动窗口。 */
+	if (sys->top_state == TOP_FSM_READY && fault_mgr_ramp_stop_active() != 0u)
+		top_fsm_switch(sys, TOP_FSM_FAULT);
 #if (JM_ENABLE_BODE_SWEEP == 1)
 	if (sys->motor.run_state == RUN_STATE_TEST_SWEEP_FREQ && motor_sweep_is_complete(&sys->motor) && sys->motor.sweep_finish_pending == 0u)
 	{
@@ -362,6 +366,14 @@ void fault_check(system_state_t *sys, bool fault_tick)
 
 	if (sys->fault_code != 0u)
 	{
+		/* 仅电机过温故障活动时，复用 CONTROL_MODE_STOP 的缓启动停机路径。
+		 * 其他故障级仍立即进入 FAULT；不支持渐停的运行模式安全回退为立即停机。 */
+		if (fault_mgr_ramp_stop_active() != 0u && sys->top_state == TOP_FSM_RUN)
+		{
+			sys->ctrl_mode = CONTROL_MODE_STOP;
+			if (transition_mgr_on_fault_stop(&sys->trans_mgr, sys))
+				return;
+		}
 #if (JM_ENABLE_BODE_SWEEP == 1)
 		motor_sweep_abort(&sys->motor);
 #endif

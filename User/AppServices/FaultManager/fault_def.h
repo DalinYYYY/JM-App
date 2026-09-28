@@ -4,21 +4,21 @@
  *
  * @author      fault_param_generate.py
  * @version     1.0
- * @date        2026-09-18
+ * @date        2026-09-24
  *
  * @copyright   Copyright (c) 2026 RuidiculousTech.co, Ltd. All rights reserved.
  *
  * @par 修改日志:
  * | 日期       | 版本 | 作者  | 修改内容   |
  * |------------|------|-------|------------|
- * | 2026-09-18 | 1.0  | auto  | 初始生成   |
+ * | 2026-09-24 | 1.0  | auto  | 初始生成   |
  *
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  *
  * @details 故障码编码 0xSLNN: S=故障来源(高4位, 数值越小优先级越高),
  *          L=故障级别(中4位), NN=编号(低8位)。
  *          优先级 = 码值数值比较(先来源后级别), 码值越小优先级越高。
- *          共 110 项: 一期 9 + 二期 0 + 预留 101(硬件缺失/未实现, 永不触发)。
+ *          共 110 项: 一期 17 + 二期 0 + 预留 93(硬件缺失/未实现, 永不触发)。
  *          阈值参数经 motor_info FaultParam 块配置, 字段名见 CSV 参数Key列。
  */
 
@@ -72,6 +72,7 @@ extern "C"
 		FAULT_ACTION_RECAL = 6,      /* 提示重新标定 */
 		FAULT_ACTION_LOG = 7,        /* 仅记录 */
 		FAULT_ACTION_RESET = 8,      /* 系统复位 */
+		FAULT_ACTION_STOP_RAMP = 9,  /* 缓启动停机，完成后进入故障态 */
 	} fault_action_e;
 
 	/* ===================== 故障记录状态 ===================== */
@@ -120,15 +121,15 @@ extern "C"
 		FAULT_IB_RANGE = 0x3106,          /* B相电流采样错误 */
 		FAULT_IC_RANGE = 0x3107,          /* C相电流采样错误 */
 		FAULT_MCU_SELFTEST = 0x3108,      /* MCU/FPGA故障 */
-		FAULT_FET_OVER_TEMP = 0x3201,     /* 驱动器过温 */
-		FAULT_FET_UNDER_TEMP = 0x3202,    /* 驱动器低温 */
+		FAULT_FET_OVER_TEMP = 0x3201,     /* 驱动器过温 P1 */
+		FAULT_FET_UNDER_TEMP = 0x3202,    /* 驱动器低温 P1 */
 		FAULT_DUTY_SATUR = 0x3203,        /* PWM占空比饱和 */
 		FAULT_REGEN_OVER = 0x3204,        /* 再生能量过载 */
-		FAULT_FET_TEMP_SAMPLE = 0x3205,   /* 驱动器温度采样异常 */
+		FAULT_FET_TEMP_SAMPLE = 0x3205,   /* 驱动器温度采样异常 P1 */
 		FAULT_I_RIPPLE = 0x3301,          /* 驱动波形畸变 */
 		FAULT_FAN_FAULT = 0x3302,         /* 风扇故障 */
-		FAULT_FET_TEMP_WARN = 0x3303,     /* 驱动器温度预警 */
-		FAULT_MOTOR_OVER_TEMP = 0x4101,   /* 电机过温熔断 */
+		FAULT_FET_TEMP_WARN = 0x3303,     /* 驱动器温度预警 P1 */
+		FAULT_MOTOR_OVER_TEMP = 0x4101,   /* 电机过温熔断 P1 */
 		FAULT_PHASE_SHORT = 0x4102,       /* 相间短路 */
 		FAULT_GND_SHORT = 0x4103,         /* 电机对地短路 */
 		FAULT_PHASE_OPEN = 0x4104,        /* 电机断路 */
@@ -137,10 +138,10 @@ extern "C"
 		FAULT_I_UNBALANCE = 0x4201,       /* 三相不平衡 */
 		FAULT_MOTOR_STALL = 0x4202,       /* 电机堵转 P1 */
 		FAULT_DEMAG = 0x4203,             /* 磁钢退磁 */
-		FAULT_WINDING_HOT = 0x4204,       /* 绕组过热 */
-		FAULT_MOTOR_TEMP_SAMPLE = 0x4205, /* 电机温度采样异常 */
+		FAULT_WINDING_HOT = 0x4204,       /* 绕组过热 P1 */
+		FAULT_MOTOR_TEMP_SAMPLE = 0x4205, /* 电机温度采样异常 P1 */
 		FAULT_MOTOR_EFF_LOW = 0x4301,     /* 电机效率下降 */
-		FAULT_MOTOR_TEMP_WARN = 0x4302,   /* 电机温度预警 */
+		FAULT_MOTOR_TEMP_WARN = 0x4302,   /* 电机温度预警 P1 */
 		FAULT_ENC_POS_LOST = 0x5101,      /* 绝对位置丢失 */
 		FAULT_ENC_DEMAG = 0x5102,         /* 磁编码器消磁 */
 		FAULT_HALL_ERR = 0x5103,          /* 霍尔传感器错误 */

@@ -4,14 +4,14 @@
  *
  * @author      fault_param_generate.py
  * @version     1.0
- * @date        2026-09-18
+ * @date        2026-09-24
  *
  * @copyright   Copyright (c) 2026 RuidiculousTech.co, Ltd. All rights reserved.
  *
  * @par 修改日志:
  * | 日期       | 版本 | 作者  | 修改内容   |
  * |------------|------|-------|------------|
- * | 2026-09-18 | 1.0  | auto  | 初始生成   |
+ * | 2026-09-24 | 1.0  | auto  | 初始生成   |
  *
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  */
@@ -45,15 +45,15 @@ const fault_meta_t fault_meta_table[FAULT_CODE_COUNT] = {
 	{FAULT_IB_RANGE,          0x0Cu, 0x01u}, /* B相电流采样错误 L1A0D0P0 BIT12 */
 	{FAULT_IC_RANGE,          0x0Du, 0x01u}, /* C相电流采样错误 L1A0D0P0 BIT13 */
 	{FAULT_MCU_SELFTEST,      0x0Eu, 0x01u}, /* MCU/FPGA故障 L1A0D0P0 BIT14 */
-	{FAULT_FET_OVER_TEMP,     0x36u, 0x0Au}, /* 驱动器过温 L2A3D2P0 BIT6 */
-	{FAULT_FET_UNDER_TEMP,    0x57u, 0x02u}, /* 驱动器低温 L2A5D0P0 BIT7 */
+	{FAULT_FET_OVER_TEMP,     0x36u, 0x1Au}, /* 驱动器过温 L2A3D2P1 BIT6 */
+	{FAULT_FET_UNDER_TEMP,    0x57u, 0x12u}, /* 驱动器低温 L2A5D0P1 BIT7 */
 	{FAULT_DUTY_SATUR,        0x38u, 0x06u}, /* PWM占空比饱和 L2A3D1P0 BIT8 */
 	{FAULT_REGEN_OVER,        0x39u, 0x06u}, /* 再生能量过载 L2A3D1P0 BIT9 */
-	{FAULT_FET_TEMP_SAMPLE,   0x2Au, 0x02u}, /* 驱动器温度采样异常 L2A2D0P0 BIT10 */
+	{FAULT_FET_TEMP_SAMPLE,   0x2Au, 0x12u}, /* 驱动器温度采样异常 L2A2D0P1 BIT10 */
 	{FAULT_I_RIPPLE,          0x74u, 0x03u}, /* 驱动波形畸变 L3A7D0P0 BIT4 */
 	{FAULT_FAN_FAULT,         0x75u, 0x03u}, /* 风扇故障 L3A7D0P0 BIT5 */
-	{FAULT_FET_TEMP_WARN,     0x76u, 0x03u}, /* 驱动器温度预警 L3A7D0P0 BIT6 */
-	{FAULT_MOTOR_OVER_TEMP,   0x1Fu, 0x01u}, /* 电机过温熔断 L1A1D0P0 BIT15 */
+	{FAULT_FET_TEMP_WARN,     0x76u, 0x13u}, /* 驱动器温度预警 L3A7D0P1 BIT6 */
+	{FAULT_MOTOR_OVER_TEMP,   0x9Fu, 0x11u}, /* 电机过温熔断 L1A9D0P1 BIT15 */
 	{FAULT_PHASE_SHORT,       0x00u, 0x41u}, /* 相间短路 L1A0D0P0 BIT16 */
 	{FAULT_GND_SHORT,         0x01u, 0x41u}, /* 电机对地短路 L1A0D0P0 BIT17 */
 	{FAULT_PHASE_OPEN,        0x02u, 0x41u}, /* 电机断路 L1A0D0P0 BIT18 */
@@ -62,10 +62,10 @@ const fault_meta_t fault_meta_table[FAULT_CODE_COUNT] = {
 	{FAULT_I_UNBALANCE,       0x3Bu, 0x0Au}, /* 三相不平衡 L2A3D2P0 BIT11 */
 	{FAULT_MOTOR_STALL,       0x2Cu, 0x12u}, /* 电机堵转 L2A2D0P1 BIT12 */
 	{FAULT_DEMAG,             0x3Du, 0x06u}, /* 磁钢退磁 L2A3D1P0 BIT13 */
-	{FAULT_WINDING_HOT,       0x3Eu, 0x0Au}, /* 绕组过热 L2A3D2P0 BIT14 */
-	{FAULT_MOTOR_TEMP_SAMPLE, 0x2Fu, 0x02u}, /* 电机温度采样异常 L2A2D0P0 BIT15 */
+	{FAULT_WINDING_HOT,       0x3Eu, 0x1Au}, /* 绕组过热 L2A3D2P1 BIT14 */
+	{FAULT_MOTOR_TEMP_SAMPLE, 0x2Fu, 0x12u}, /* 电机温度采样异常 L2A2D0P1 BIT15 */
 	{FAULT_MOTOR_EFF_LOW,     0x77u, 0x03u}, /* 电机效率下降 L3A7D0P0 BIT7 */
-	{FAULT_MOTOR_TEMP_WARN,   0x78u, 0x03u}, /* 电机温度预警 L3A7D0P0 BIT8 */
+	{FAULT_MOTOR_TEMP_WARN,   0x78u, 0x13u}, /* 电机温度预警 L3A7D0P1 BIT8 */
 	{FAULT_ENC_POS_LOST,      0x15u, 0x41u}, /* 绝对位置丢失 L1A1D0P0 BIT21 */
 	{FAULT_ENC_DEMAG,         0x06u, 0x41u}, /* 磁编码器消磁 L1A0D0P0 BIT22 */
 	{FAULT_HALL_ERR,          0x17u, 0x41u}, /* 霍尔传感器错误 L1A1D0P0 BIT23 */

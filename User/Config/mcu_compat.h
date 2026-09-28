@@ -22,28 +22,22 @@
  */
 
 /*=== MCU 系列判定 ===*/
-#if defined(STM32F103xB) || defined(STM32F103xC) || defined(STM32F103xD) || defined(STM32F103xE) || \
-    defined(STM32F102xB) || defined(STM32F102xC)
+#if defined(STM32F103xB) || defined(STM32F103xC) || defined(STM32F103xD) || defined(STM32F103xE) || defined(STM32F102xB) || defined(STM32F102xC)
 #define JM_MCU_F1
-#elif defined(STM32F302xC) || defined(STM32F302xE) || \
-      defined(STM32F303xC) || defined(STM32F303xE) || defined(STM32F334x8)
+#elif defined(STM32F302xC) || defined(STM32F302xE) || defined(STM32F303xC) || defined(STM32F303xE) || defined(STM32F334x8)
 #define JM_MCU_F3
-#elif defined(STM32F405xx) || defined(STM32F407xx) || defined(STM32F415xx) || defined(STM32F417xx) || \
-      defined(STM32F427xx) || defined(STM32F429xx) || defined(STM32F437xx) || defined(STM32F439xx) || \
-      defined(STM32F411xE) || defined(STM32F401xC) || defined(STM32F401xE)
+#elif defined(STM32F405xx) || defined(STM32F407xx) || defined(STM32F415xx) || defined(STM32F417xx) || defined(STM32F427xx) || defined(STM32F429xx) || defined(STM32F437xx) || defined(STM32F439xx)     \
+	|| defined(STM32F411xE) || defined(STM32F401xC) || defined(STM32F401xE)
 #define JM_MCU_F4
-#elif defined(STM32G474xx) || defined(STM32G473xx) || defined(STM32G484xx) || \
-      defined(STM32G431xx) || defined(STM32G441xx) || defined(STM32G491xx)
+#elif defined(STM32G474xx) || defined(STM32G473xx) || defined(STM32G484xx) || defined(STM32G431xx) || defined(STM32G441xx) || defined(STM32G491xx)
 #define JM_MCU_G4
-#elif defined(STM32L431xx) || defined(STM32L432xx) || defined(STM32L433xx) || \
-      defined(STM32L452xx) || defined(STM32L476xx) || defined(STM32L475xx)
+#elif defined(STM32L431xx) || defined(STM32L432xx) || defined(STM32L433xx) || defined(STM32L452xx) || defined(STM32L476xx) || defined(STM32L475xx)
 #define JM_MCU_L4
 #elif defined(STM32H745xx) || defined(STM32H747xx) || defined(STM32H743xx) || defined(STM32H750xx)
 #define JM_MCU_H7
 #endif
 
-#if !defined(JM_MCU_F1) && !defined(JM_MCU_F3) && !defined(JM_MCU_F4) && \
-    !defined(JM_MCU_G4) && !defined(JM_MCU_L4) && !defined(JM_MCU_H7)
+#if !defined(JM_MCU_F1) && !defined(JM_MCU_F3) && !defined(JM_MCU_F4) && !defined(JM_MCU_G4) && !defined(JM_MCU_L4) && !defined(JM_MCU_H7)
 #error "Unknown MCU. Define STM32F405xx / STM32G474xx / STM32F103xx etc. in Keil target options."
 #endif
 
