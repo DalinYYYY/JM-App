@@ -178,7 +178,10 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	st->setpoint.duty = ref->duty;
 	st->setpoint.mit_kp = ref->kp;
 	st->setpoint.mit_kd = ref->kd;
-	st->setpoint.mit_tff = ref->torque_ff;
+	/* MIT 的前馈已合入 ref->torque，ref->torque_ff 必须为 0，
+	 * 但参数遥测仍应显示协议下发的原始前馈值。 */
+	st->setpoint.mit_tff = (m->sys.motor.run_state == RUN_STATE_MIT) ?
+		m->sys.motor.cmd.torque_ff : ref->torque_ff;
 
 	snap = &s_live[next_index];
 	snap->sequence = next_sequence;

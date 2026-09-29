@@ -87,6 +87,9 @@ extern "C"
 		/* 设置控制模式并下发目标(CMD 0x00~0xB8)。payload/len 为该命令的原始载荷,
 		 * 协议层已用小端助手解析的责任留给应用; 也可在此直接按 cmd 解析。*/
 		jm_err_e (*set_mode)(uint8_t cmd, const uint8_t *payload, uint16_t len);
+		/* 0x5F 独立轮廓配置事务；应答最多 8B，可在经典 CAN 单帧返回。 */
+		jm_err_e (*profile_config)(const uint8_t *payload, uint16_t len,
+		                           uint8_t out[8], uint16_t *out_len);
 
 		/* Bode 扫频专用分发(CMD 0x76): 成功启动时写入 ACK{session:u16,
 		 * point_count:u16,duration_x100:u32}; 停止命令 ACK 为空。 */

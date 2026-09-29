@@ -137,8 +137,10 @@ BO_ 2147506177 ETHERCAT_CST: 4 Host
  SG_ torque : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
 
 BO_ 2147506433 PP: 8 Host
- SG_ pos : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
- SG_ vel : 32|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
+ SG_ flags : 0|8@1+ (1,0) [0|255] "" Motor
+ SG_ pos : 8|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
+ SG_ profile_rev : 40|16@1+ (1,0) [0|65535] "" Motor
+ SG_ seq : 56|8@1+ (1,0) [0|255] "" Motor
 
 BO_ 2147506689 PV: 8 Host
  SG_ vel : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
@@ -154,6 +156,12 @@ BO_ 2147507201 ELECTRONIC_GEAR: 8 Host
 
 BO_ 2147507457 ELECTRONIC_CAM: 2 Host
  SG_ cam_table_id : 0|16@1+ (1,0) [0|65535] "" Motor
+
+BO_ 2147507969 PROFILE_CONFIG: 8 Host
+ SG_ op : 0|8@1+ (1,0) [0|255] "" Motor
+ SG_ field : 8|8@1+ (1,0) [0|255] "" Motor
+ SG_ token : 16|16@1+ (1,0) [0|65535] "" Motor
+ SG_ value : 32|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
 
 BO_ 2147512321 STEP_DIR: 4 Host
  SG_ pulse_per_rev : 0|32@1+ (1,0) [0|4294967295] "" Motor
@@ -439,11 +447,12 @@ CM_ BO_ 2147505409 "CANopen同步 SYNC对象  CAN_ID=0x55<<8|MotorID";
 CM_ BO_ 2147505665 "EtherCAT CSP 周期同步位置  CAN_ID=0x56<<8|MotorID";
 CM_ BO_ 2147505921 "EtherCAT CSV  CAN_ID=0x57<<8|MotorID";
 CM_ BO_ 2147506177 "EtherCAT CST  CAN_ID=0x58<<8|MotorID";
-CM_ BO_ 2147506433 "轮廓位置  CAN_ID=0x59<<8|MotorID";
+CM_ BO_ 2147506433 "轮廓位置 单帧8B;速度/加减速/jerk由0x5F配置  CAN_ID=0x59<<8|MotorID";
 CM_ BO_ 2147506689 "轮廓速度  CAN_ID=0x5A<<8|MotorID";
 CM_ BO_ 2147506945 "轮廓力矩  CAN_ID=0x5B<<8|MotorID";
 CM_ BO_ 2147507201 "电子齿轮  CAN_ID=0x5C<<8|MotorID";
 CM_ BO_ 2147507457 "电子凸轮  CAN_ID=0x5D<<8|MotorID";
+CM_ BO_ 2147507969 "轮廓参数配置WRITE单帧8B;COMMIT/READ/STATUS/ABORT见协议文档  CAN_ID=0x5F<<8|MotorID";
 CM_ BO_ 2147512321 "脉冲方向  CAN_ID=0x70<<8|MotorID";
 CM_ BO_ 2147512577 "模拟量输入  CAN_ID=0x71<<8|MotorID";
 CM_ BO_ 2147512833 "PWM输入  CAN_ID=0x72<<8|MotorID";
@@ -554,11 +563,11 @@ SIG_VALTYPE_ 2147505665 pos : 1;
 SIG_VALTYPE_ 2147505921 vel : 1;
 SIG_VALTYPE_ 2147506177 torque : 1;
 SIG_VALTYPE_ 2147506433 pos : 1;
-SIG_VALTYPE_ 2147506433 vel : 1;
 SIG_VALTYPE_ 2147506689 vel : 1;
 SIG_VALTYPE_ 2147506689 acc : 1;
 SIG_VALTYPE_ 2147506945 torque : 1;
 SIG_VALTYPE_ 2147506945 slope : 1;
+SIG_VALTYPE_ 2147507969 value : 1;
 SIG_VALTYPE_ 2147512577 scale : 1;
 SIG_VALTYPE_ 2147513089 speed : 1;
 SIG_VALTYPE_ 2147514881 amp : 1;

@@ -20,6 +20,7 @@ void transition_mgr_on_top_fsm_change(transition_mgr_t *mgr, top_fsm_e new_state
 	mgr->stop_pending = false;
 	mgr->force_stop_ramp = false;
 	transition_force_complete(&mgr->trans);
+	transition_profile_reset(&mgr->profile);
 }
 
 void transition_mgr_on_mode_switch(transition_mgr_t *mgr,
@@ -30,6 +31,7 @@ void transition_mgr_on_mode_switch(transition_mgr_t *mgr,
 	if (new_state >= RUN_STATE_MAX)
 		return;
 	mgr->target_run_state = new_state;
+	transition_profile_reset(&mgr->profile);
 	transition_start(&mgr->trans, trans_count, cur_ref, mgr->smooth_cfg.shape);
 }
 
@@ -51,10 +53,18 @@ static void apply_stop_cmd(system_state_t *sys)
 			sys->motor.cmd.torque = 0.0f;
 			sys->motor.cmd.torque_ff = 0.0f;
 			break;
+		case RUN_STATE_PROFILE_POSITION:
+			sys->motor.cmd.pos = sys->motor.ref.pos;
+			sys->motor.cmd.pp_flags = 0u;
+			sys->motor.cmd.vel_ff = 0.0f;
+			break;
 		case RUN_STATE_VELOCITY:
+		case RUN_STATE_PROFILE_VELOCITY:
+		case RUN_STATE_JOG:
 			sys->motor.cmd.vel = 0.0f;
 			break;
 		case RUN_STATE_TORQUE:
+		case RUN_STATE_PROFILE_TORQUE:
 			sys->motor.cmd.torque = 0.0f;
 			break;
 		case RUN_STATE_CURRENT:
@@ -87,8 +97,12 @@ bool transition_mgr_on_stop(transition_mgr_t *mgr, system_state_t *sys)
 		case RUN_STATE_POSITION:
 		case RUN_STATE_POSITION_VELOCITY:
 		case RUN_STATE_POSITION_TORQUE:
+		case RUN_STATE_PROFILE_POSITION:
 		case RUN_STATE_VELOCITY:
+		case RUN_STATE_PROFILE_VELOCITY:
+		case RUN_STATE_JOG:
 		case RUN_STATE_TORQUE:
+		case RUN_STATE_PROFILE_TORQUE:
 		case RUN_STATE_CURRENT:
 		case RUN_STATE_PASSIVE_TORQUE: /* REF_CTRL_TORQUE 输出, 支持转矩渐减 */
 			break;
@@ -110,6 +124,8 @@ bool transition_mgr_on_stop(transition_mgr_t *mgr, system_state_t *sys)
 
 	/* 构造零目标 cmd */
 	apply_stop_cmd(sys);
+	if (rs == RUN_STATE_PROFILE_POSITION)
+		sys->motor.pp.active = 0u;
 
 	mgr->stop_pending = true;
 	mgr->force_stop_ramp = false;
@@ -193,22 +209,35 @@ static bool blend_target_changed(const transition_t *trans,
 /**
  * @brief 以 cur_out 为起点、朝 raw 目标重启渐变
  * @details 时长优先按速率模式计算（|Δ|/rate），回退 smooth_duration；
- *          两者都无效则强制完成（下拍透传目标）。
+ *          跨模式重定向保留原切换剩余时长作为下限。
+ *          全部无效则强制完成（下拍透传目标）。
  *          重启后 elapsed=0，transition_update 首拍重新登记 target_ref。
  */
 static void blend_restart(transition_mgr_t *mgr, const motor_ref_t *raw,
-						  const motor_ref_t *cur_out)
+						  const motor_ref_t *cur_out, uint32_t min_duration)
 {
 	uint32_t dur = transition_calc_duration_by_rate(raw, cur_out,
 													&mgr->smooth_cfg, mgr->dt);
 	if (dur == 0)
 		dur = mgr->smooth_cfg.smooth_duration;
+	if (dur < min_duration)
+		dur = min_duration;
 	if (dur == 0)
 	{
 		transition_force_complete(&mgr->trans);
 		return;
 	}
 	transition_start(&mgr->trans, dur, cur_out, mgr->smooth_cfg.shape);
+}
+
+/* 逐拍生成参考的模式在切换期间持续更新目标。它们的轨迹或实时控制律
+ * 本身会改变目标；若按静态目标的阈值重启，持续运动可能永远无法提交。
+ * 过渡器仍每拍将当前目标与源参考混合，并在既定时长内完成切换。 */
+static bool transition_target_is_dynamic(run_state_e mode)
+{
+	return mode == RUN_STATE_PROFILE_POSITION || mode == RUN_STATE_JOG ||
+	       mode == RUN_STATE_PROFILE_VELOCITY || mode == RUN_STATE_PROFILE_TORQUE ||
+	       mode == RUN_STATE_MIT;
 }
 
 /* 过渡管理器每拍处理：模式切换过渡/同模式渐变/STOP 停机过渡统一调度 */
@@ -227,6 +256,8 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 		sys->motor.run_state = mgr->target_run_state;
 		motor_ctrl_dispatch(&sys->motor);
 		motor_ref_t new_ref = sys->motor.ref;
+		transition_profile_step(&mgr->profile, &sys->motor,
+		                        mgr->target_run_state, &new_ref);
 		sys->motor.run_state = old;
 
 		/* 首拍处理：跨量纲锚定 + 按速率模式重算过渡时长 */
@@ -258,20 +289,25 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 				}
 			}
 
-			/* 按速率模式重算过渡时长：使能/切模式的目标阶跃也遵循
-			 * rate 斜坡（如 vel_rate=20 → 0→50rad/s 使能即 2.5s 缓起）。
-			 * rate 不适用（全<=0 或无差异）时保持固定 trans_count */
-			uint32_t dur = transition_calc_duration_by_rate(&new_ref,
-															 &mgr->trans.old_ref,
-															 &mgr->smooth_cfg,
-															 mgr->dt);
-			if (dur > 0)
-				mgr->trans.duration = dur;
+			/* 按速率计算所需时长，但不能短于配置的跨模式过渡时长。
+			 * 自带逐拍轨迹的模式首拍差异可能很小，直接覆盖 trans_count
+			 * 会令切换在一两拍内完成。零时长仅供扫频等专门策略使用。 */
+			if (mgr->trans.duration > 0u)
+			{
+				uint32_t dur = transition_calc_duration_by_rate(&new_ref,
+																 &mgr->trans.old_ref,
+																 &mgr->smooth_cfg,
+																 mgr->dt);
+				if (dur > mgr->trans.duration)
+					mgr->trans.duration = dur;
+			}
 		}
-		else if (blend_target_changed(&mgr->trans, &new_ref, &mgr->smooth_cfg))
+		else if (!transition_target_is_dynamic(mgr->target_run_state) &&
+		         blend_target_changed(&mgr->trans, &new_ref, &mgr->smooth_cfg))
 		{
-			/* 过渡中目标再变化：以当前混合输出为起点重启 */
-			blend_restart(mgr, &new_ref, &cur_out);
+			uint32_t remaining = (mgr->trans.duration > mgr->trans.elapsed)
+			                         ? mgr->trans.duration - mgr->trans.elapsed : 1u;
+			blend_restart(mgr, &new_ref, &cur_out, remaining);
 		}
 
 		/* blend */
@@ -287,6 +323,8 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 		/* 无模式切换过渡：dispatch + 同模式渐变检测 */
 		motor_ref_t prev_ref = sys->motor.ref;
 		motor_ctrl_dispatch(&sys->motor);
+		transition_profile_step(&mgr->profile, &sys->motor,
+		                        sys->motor.run_state, &sys->motor.ref);
 
 		/* 同模式目标值渐变：突变超阈值时启动参考层 blend。
 		 * 判据用 sys->motor.run_state（白名单排除 MIT/HOLD/直控）。
@@ -322,7 +360,7 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 			 * 登记（仍是上一次渐变的陈旧值），跳过检测 */
 			if (mgr->trans.elapsed > 0 &&
 				blend_target_changed(&mgr->trans, &sys->motor.ref, &mgr->smooth_cfg))
-				blend_restart(mgr, &sys->motor.ref, &prev_ref);
+				blend_restart(mgr, &sys->motor.ref, &prev_ref, 0u);
 
 			motor_ref_t mixed_ref;
 			transition_update(&mgr->trans, &sys->motor.ref, &mixed_ref, mgr->dt);
@@ -330,14 +368,30 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 		}
 
 		/* STOP 延迟过渡完成检测：渐变完成(COMPLETED)或无需渐变(IDLE) */
-		if (mgr->stop_pending &&
-			(mgr->trans.state == TRANSITION_COMPLETED ||
-			 mgr->trans.state == TRANSITION_IDLE))
+		if (mgr->stop_pending)
 		{
-			mgr->stop_pending = false;
-			mgr->force_stop_ramp = false;
-			sys->motor.ref.ctrl_type = REF_CTRL_IDLE;
-			top_fsm_switch(sys, TOP_FSM_READY);
+			bool done = (mgr->trans.state == TRANSITION_COMPLETED ||
+			             mgr->trans.state == TRANSITION_IDLE);
+			if (sys->motor.run_state == RUN_STATE_JOG)
+				done = done && mgr->profile.vel <= 0.5f &&
+				       mgr->profile.vel >= -0.5f;
+			else if (sys->motor.run_state == RUN_STATE_PROFILE_VELOCITY)
+				done = done && mgr->profile.vel <= 0.5f &&
+				       mgr->profile.vel >= -0.5f;
+			else if (sys->motor.run_state == RUN_STATE_PROFILE_TORQUE)
+				done = done && mgr->profile.torque <= 0.01f &&
+				       mgr->profile.torque >= -0.01f;
+			else if (sys->motor.run_state == RUN_STATE_PROFILE_POSITION)
+				done = done && sys->motor.pp.vel <= 0.5f &&
+				       sys->motor.pp.vel >= -0.5f &&
+				       mgr_absf(sys->motor.pp.target - sys->motor.pp.pos) <= 0.01f;
+			if (done)
+			{
+				mgr->stop_pending = false;
+				mgr->force_stop_ramp = false;
+				sys->motor.ref.ctrl_type = REF_CTRL_IDLE;
+				top_fsm_switch(sys, TOP_FSM_READY);
+			}
 		}
 	}
 }

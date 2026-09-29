@@ -60,10 +60,9 @@ typedef struct system_state_s
 } system_state_t;
 
 /**
- * @brief 运行模式平滑过渡的调用次数（可配置，rate 不适用时的兜底时长）
- * @details 过渡时长以 motor_control_loop（建议在电流环中调用）的调用次数计，
- *          而非软件定时器。配置值 = 期望过渡时长 / 电流环周期。
- *          smooth_cfg 任一 rate>0 时模式切换过渡按速率重算时长，覆盖此值。
+ * @brief 运行模式平滑过渡的最少调用次数（可配置）
+ * @details 过渡时长以 motor_control_loop 的调用次数计，而非软件定时器。
+ *          配置值 = 期望过渡时长 / 电流环周期；速率限制需要更长时间时延长。
  */
 extern uint32_t g_run_state_trans_count;
 
@@ -95,9 +94,9 @@ void top_fsm_switch(system_state_t *sys, top_fsm_e new_state);
  * @param[in] new_state 目标运行状态（如RUN_STATE_POSITION/RUN_STATE_TORQUE等）
  * @param[in] trans_count 过渡时长（以 motor_control_loop 的调用次数计，非毫秒）
  * @retval 无
- * @note 1. 若目标状态超出范围或与当前状态一致，不执行任何操作；
- *       2. 会启动参考层过渡器；同量纲模式做参考线性混合，异量纲模式
- *          直接切换并依赖下游三环预装载积分实现无扰切换
+ * @note 1. 若目标状态超出范围或与当前目标状态一致，不执行任何操作；
+ *       2. 跨模式切换统一进入过渡管理器；不同入环层级立即切换 ctrl_type，
+ *          参考数值仍在过渡期内混合，下游三环预装载积分。
  */
 void run_state_switch(system_state_t *sys, run_state_e new_state, uint32_t trans_count);
 

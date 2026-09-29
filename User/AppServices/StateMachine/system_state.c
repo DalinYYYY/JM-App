@@ -85,7 +85,7 @@ static const run_state_e s_ctrl_mode_to_run_state[CONTROL_MODE_MAX] = {
 	[CONTROL_MODE_ETHERCAT_CSP] = RUN_STATE_POSITION, /* CSP = Cyclic Sync Position */
 	[CONTROL_MODE_ETHERCAT_CSV] = RUN_STATE_VELOCITY, /* CSV = Cyclic Sync Velocity */
 	[CONTROL_MODE_ETHERCAT_CST] = RUN_STATE_TORQUE,   /* CST = Cyclic Sync Torque */
-	[CONTROL_MODE_PP] = RUN_STATE_POSITION,           /* Profile Position（前期复用 POSITION）*/
+	[CONTROL_MODE_PP] = RUN_STATE_PROFILE_POSITION,
 	[CONTROL_MODE_PV] = RUN_STATE_PROFILE_VELOCITY,   /* Profile Velocity → 独立模式文件 */
 	[CONTROL_MODE_PT] = RUN_STATE_PROFILE_TORQUE,     /* Profile Torque → 独立模式文件 */
 	[CONTROL_MODE_ELECTRONIC_GEAR] = RUN_STATE_ELECTRONIC_GEAR,
@@ -273,24 +273,16 @@ void run_state_switch(system_state_t *sys, run_state_e new_state, uint32_t trans
 	{
 		return;
 	}
-	/* 扫频带有内部时序和 TRACE 点边界，不能在普通参考平滑过渡期间  */
-	if (new_state == RUN_STATE_TEST_SWEEP_FREQ)
-	{
-		transition_force_complete(&sys->trans_mgr.trans);
-		sys->trans_mgr.target_run_state = new_state;
-		sys->motor.run_state = new_state;
-		return;
-	}
-
 	/* 负载模拟模式: 过渡启动前复位运行时状态(相位/计时/加速度估计) */
 	if (new_state >= RUN_STATE_PASSIVE_TORQUE && new_state <= RUN_STATE_IMPACT_LOAD)
 		motor_load_sim_reset(&sys->motor);
-
-	/* PV 速度轮廓: 复位斜坡状态, 下拍从实测速度无扰起步 */
-	if (new_state == RUN_STATE_PROFILE_VELOCITY)
-		motor_profile_vel_reset(&sys->motor);
-
-	transition_mgr_on_mode_switch(&sys->trans_mgr, new_state, trans_count, &sys->motor.ref);
+	if (new_state == RUN_STATE_PROFILE_POSITION)
+		sys->motor.pp.active = 0u;
+	/* 所有跨模式切换统一进入过渡管理器。扫频拥有内部时序，
+	 * 由过渡管理器以零时长策略提交，避免插值改变扫频点边界。 */
+	transition_mgr_on_mode_switch(&sys->trans_mgr, new_state,
+		(new_state == RUN_STATE_TEST_SWEEP_FREQ) ? 0u : trans_count,
+		&sys->motor.ref);
 }
 
 /**

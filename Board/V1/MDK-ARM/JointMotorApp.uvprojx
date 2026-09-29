@@ -539,6 +539,11 @@
               <FilePath>..\..\..\User\MotorControl\ControlProcess\ctrl_transition_mgr.c</FilePath>
             </File>
             <File>
+              <FileName>ctrl_transition_profile.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\User\MotorControl\ControlProcess\ctrl_transition_profile.c</FilePath>
+            </File>
+            <File>
               <FileName>motor_control.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\..\User\MotorControl\ControlProcess\motor_control.c</FilePath>
@@ -587,6 +592,11 @@
               <FileName>motor_mode_position.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\..\User\MotorControl\Modes\motor_mode_position.c</FilePath>
+            </File>
+            <File>
+              <FileName>motor_mode_jog.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\User\MotorControl\Modes\motor_mode_jog.c</FilePath>
             </File>
             <File>
               <FileName>motor_mode_profile_velocity.c</FileName>

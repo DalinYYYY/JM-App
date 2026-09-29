@@ -3,6 +3,7 @@
 
 #include "ctrl_transition.h"
 #include "motor_control.h"
+#include "ctrl_transition_profile.h"
 #include "motor_info.h" /* motor_info_t: softstart 持久化镜像 */
 
 /* 前向声明打破与 system_state.h 的循环依赖。
@@ -24,6 +25,7 @@ typedef struct
 	float dt;					/* 控制周期(s)，默认 100µs，供 rate 模式算 duration，运行期可改 */
 	bool stop_pending;			/* STOP 延迟过渡标志：过渡完成后才真正切 READY */
 	bool force_stop_ramp;       /* 故障 STOP 强制按缓启动速率渐停 */
+	transition_profile_state_t profile; /* JOG/PV/PT 参考变化状态 */
 } transition_mgr_t;
 
 /**
@@ -45,7 +47,7 @@ void transition_mgr_on_top_fsm_change(transition_mgr_t *mgr, top_fsm_e new_state
  * @brief 模式切换请求（替代 run_state_switch 内的 transition_start）
  * @param mgr 管理器指针
  * @param new_state 目标运行子状态
- * @param trans_count 过渡时长(调用次数)
+ * @param trans_count 跨模式最少过渡时长(调用次数)
  * @param cur_ref 当前参考（作为过渡起点 old_ref）
  */
 void transition_mgr_on_mode_switch(transition_mgr_t *mgr,

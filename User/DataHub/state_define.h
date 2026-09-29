@@ -195,6 +195,7 @@ typedef enum
 	RUN_STATE_DIAGNOSTIC,            // 诊断模式
 	RUN_STATE_HIGH_SPEED_DAQ,        // 高速数据采集
 	RUN_STATE_SINGLE_STEP,           // 单步调试
+	RUN_STATE_PROFILE_POSITION,     // 轮廓位置模式（PP），末尾追加保持既有枚举值
 
 	RUN_STATE_MAX
 } run_state_e;

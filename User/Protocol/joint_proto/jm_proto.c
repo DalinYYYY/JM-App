@@ -580,6 +580,22 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 			return reply_nack(proto, cmd, JM_ERR_LENGTH);
 		return handle_read_debug(proto, cmd);
 	}
+	/* 轮廓参数配置 0x5F：设定与运动分离，经典 CAN 请求/应答均单帧。 */
+	if (cmd == JM_CMD_PROFILE_CONFIG)
+	{
+		uint8_t out[8];
+		uint16_t out_len = 0u;
+		jm_err_e e;
+		if (proto->ops == NULL || proto->ops->profile_config == NULL)
+			return reply_nack(proto, cmd, JM_ERR_NOT_SUPPORTED);
+		e = proto->ops->profile_config(payload, len, out, &out_len);
+		if (e != JM_ERR_OK)
+			return reply_nack(proto, cmd, e);
+		if (out_len > sizeof(out))
+			return reply_nack(proto, cmd, JM_ERR_LENGTH);
+		reply_set(proto, cmd, out, out_len);
+		return JM_ERR_OK;
+	}
 	/* TEST_SWEEP_FREQ 0x76: 专用 ACK 与严格长度分支，避免通用 set_mode
 	 * 只能返回单字节状态而丢失 session/点数/时长。 */
 	if (cmd == JM_CMD_TEST_SWEEP_FREQ)

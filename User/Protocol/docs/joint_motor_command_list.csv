@@ -40,11 +40,12 @@
 39,EtherCAT CSP,0x56,Host->Motor,轨迹同步,{pos:f32},ACK,4,小端float,rad,0x5600|ID,pos[0:4],CONTROL_MODE_ETHERCAT_CSP 周期同步位置
 40,EtherCAT CSV,0x57,Host->Motor,轨迹同步,{vel:f32},ACK,4,小端float,rad/s,0x5700|ID,vel[0:4],CONTROL_MODE_ETHERCAT_CSV
 41,EtherCAT CST,0x58,Host->Motor,轨迹同步,{torque:f32},ACK,4,小端float,Nm,0x5800|ID,tq[0:4],CONTROL_MODE_ETHERCAT_CST
-42,轮廓位置PP,0x59,Host->Motor,轨迹同步,{pos:f32;vel:f32},ACK,8,小端float,rad/rad·s⁻¹,0x5900|ID,pos[0:4]vel[4:8],CONTROL_MODE_PP
-43,轮廓速度PV,0x5A,Host->Motor,轨迹同步,{vel:f32;acc:f32},ACK,8,小端float,rad·s⁻¹/rad·s⁻²,0x5A00|ID,vel[0:4]acc[4:8],CONTROL_MODE_PV
-44,轮廓力矩PT,0x5B,Host->Motor,轨迹同步,{torque:f32;slope:f32},ACK,8,小端float,Nm/Nm·s⁻¹,0x5B00|ID,tq[0:4]slp[4:8],CONTROL_MODE_PT
+42,轮廓位置PP,0x59,Host->Motor,轨迹同步,{flags:u8;pos:f32;profile_rev:u16;seq:u8},ACK,8,小端混合,rad,0x5900|ID,8B单帧;flags bit0相对 bit1 S曲线;配置由0x5F提交,CONTROL_MODE_PP
+43,轮廓速度PV,0x5A,Host->Motor,轨迹同步,{vel:f32;acc:f32;dec:f32;current_lim:f32},ACK,8/12/13/16,小端float,rad·s⁻¹/rad·s⁻²/A,0x5A00|ID,经典CAN可用8B短控制帧;旧12/13B兼容,CONTROL_MODE_PV 独立加减速与可选电流限幅
+44,轮廓力矩PT,0x5B,Host->Motor,轨迹同步,{torque:f32;slope:f32;current_lim:f32;vel_lim:f32},ACK,8/12/16,小端float,Nm/Nm·s⁻¹/A/rad·s⁻¹,0x5B00|ID,经典CAN可用8B短控制帧;监护上限0取电机默认,CONTROL_MODE_PT
 45,电子齿轮,0x5C,Host->Motor,轨迹同步,{ratio_num:i32;ratio_den:i32},ACK,8,小端i32,齿轮比,0x5C00|ID,num[0:4]den[4:8],CONTROL_MODE_ELECTRONIC_GEAR
 46,电子凸轮,0x5D,Host->Motor,轨迹同步,{cam_table_id:u16},ACK,2,小端u16,表索引,0x5D00|ID,id[0:2],CONTROL_MODE_ELECTRONIC_CAM
+130,轮廓参数配置,0x5F,Host->Motor,轨迹配置,{op:u8;field:u8;token:u16;value:f32},按op返回3/4/5/8B,1/2/3/8,小端混合,运行期参数,0x5F00|ID,经典CAN单帧;WRITE=8B COMMIT=3B READ=2B STATUS=1B ABORT=3B,配置不触发运动也不写入Flash
 47,被动恒转矩,0x60,Host->Motor,对拖台负载,{t_set:f32},ACK,4,小端float,Nm,0x6000|ID,t_set[0:4],CONTROL_MODE_PASSIVE_TORQUE 制动转矩设定 方向跟随转速 静止时输出0
 48,动态转矩,0x61,Host->Motor,对拖台负载,{waveform:u8;flags:u8;reserved:u16;amp:f32;freq:f32;bias:f32;duration:f32},ACK,20,小端混合,Nm/Hz/Nm/s,0x6100|ID,CAN需分包,CONTROL_MODE_DYNAMIC_TORQUE waveform:0=阶跃1=正弦2=方波3=单脉冲;flags.bit0=被动方向;duration=0连续
 49,平方转矩负载,0x62,Host->Motor,对拖台负载,{k:f32},ACK,4,小端float,N·m·s²/rad²,0x6200|ID,k[0:4],CONTROL_MODE_QUADRATIC_LOAD 风机水泵类 T=-sign(ω)·k·ω²
@@ -56,7 +57,7 @@
 55,脉冲方向,0x70,Host->Motor,特殊应用,{pulse_per_rev:u32},ACK,4,小端u32,脉冲/转,0x7000|ID,ppr[0:4],CONTROL_MODE_STEP_DIR
 56,模拟量输入,0x71,Host->Motor,特殊应用,{ch:u8;scale:f32},ACK,5,小端混合,通道/系数,0x7100|ID,ch[0]scale[1:5],CONTROL_MODE_ANALOG_INPUT
 57,PWM输入,0x72,Host->Motor,特殊应用,{min_us:u16;max_us:u16},ACK,4,小端u16,us,0x7200|ID,min[0:2]max[2:4],CONTROL_MODE_PWM_INPUT
-58,点动,0x73,Host->Motor,特殊应用,{dir:i8;speed:f32},ACK,5,小端混合,方向/rad·s⁻¹,0x7300|ID,dir[0]spd[1:5],CONTROL_MODE_JOG
+58,点动,0x73,Host->Motor,特殊应用,{dir:i8;speed:f32;acc:f32?;dec:f32?},ACK,5/13,小端混合,方向/rad·s⁻¹/rad·s⁻²,0x7300|ID,dir=0松开减速;扩展载荷可在线更新acc/dec,CONTROL_MODE_JOG
 59,安全示教,0x74,Host->Motor,特殊应用,无,ACK,0,-,-,0x7400|ID,无,CONTROL_MODE_SAFE_TEACH
 60,老化测试,0x75,Host->Motor,测试,{cycles:u32},ACK,4,小端u32,次数,0x7500|ID,cyc[0:4],CONTROL_MODE_TEST_AGING
 61,扫频测试,0x76,Host->Motor,测试,{control:u8;point_cfg:u8;f_start_x10:u16;f_end_x10:u16;amp_raw:u16;bias_raw:i16;format_tag:u16},{session_id:u16;point_count:u16;duration_x100:u32},12,小端整数,模式相关,0x7600|ID,12B整数格式;bias为直流偏置;UART优先;经典CAN走分包;8B格式兼容;可选旧12B浮点,CONTROL_MODE_TEST_SWEEP_FREQ

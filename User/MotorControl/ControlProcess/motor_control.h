@@ -23,7 +23,27 @@ typedef struct
 	float kd;
 	float torque_ff;
 	float vel_ff;
+	/* PP/PV/PT 专用命令参数；由协议在临界区一次性提交 */
+	float acc;
+	float dec;
+	float jerk;
+	float pv_current_lim;
+	float pt_slope;
+	float pt_current_lim;
+	float pt_vel_lim;
+	float jog_acc;
+	float jog_dec;
+	uint8_t pp_flags;
+	uint8_t pp_seq;
+	uint8_t pv_curve;
 } motor_cmd_t;
+
+typedef enum
+{
+	MOTOR_PV_CURVE_TRAPEZOID = 0,
+	MOTOR_PV_CURVE_QUADRATIC = 1, /* 预留 */
+} motor_pv_curve_e;
+
 
 /**
  * @brief 负载模拟 (0x60~0x67)
@@ -119,6 +139,7 @@ typedef struct
 	float pos;                 // 目标位置(rad)
 	float vel;                 // 目标速度(rad/s)
 	float accel;               // 参考加速度(rad/s²) 解析生成(PV斜坡/过渡导数/扫频)，速度环惯量前馈用
+	float current_lim;         // 可选运行期电流限幅(A)，0=电机峰值限幅
 	float torque;              // 目标力矩(N·m)
 	float id;                  // 目标d轴电流(A)
 	float iq;                  // 目标q轴电流(A)
@@ -157,17 +178,21 @@ typedef struct
 	uint16_t session_id;
 } motor_sweep_config_t;
 
-/**
- * @brief PV 速度轮廓运行时状态（斜坡发生器）
- * @details 斜坡输出与解析加速度同拍生成（accel=±rate 或 0），
- *          供速度环惯量前馈使用。模式进入时经 motor_profile_vel_reset
- *          复位，下次调用从实测速度无扰起步。
- */
+/* PP 模式内部轨迹状态，运行时实例化于 motor_ctrl_t。 */
 typedef struct
 {
-	float vel;      /* 当前斜坡输出(rad/s) */
-	uint8_t active; /* 模式激活标志：0=下次调用从 fb.vel 起步 */
-} motor_profile_vel_t;
+	uint8_t active;
+	uint8_t seq;
+	uint8_t s_curve;
+	float pos;
+	float vel;
+	float acc;
+	float target;
+	float vmax;
+	float acc_l;
+	float dec_l;
+	float jerk_l;
+} motor_pp_state_t;
 
 /**
  * @brief 电机控制核心
@@ -213,9 +238,9 @@ typedef struct
 
 	/* 负载模拟 (0x60~0x67): 指令参数 + 运行时状态内聚, 见 motor_load_sim_t */
 	motor_load_sim_t load_sim;
+	motor_pp_state_t pp;
+	uint32_t jog_keepalive_ticks; /* JOG 控制周期倒计数，失联自动减速停下 */
 
-	/* PV 速度轮廓斜坡状态（实例化，禁止文件级 static 运行态） */
-	motor_profile_vel_t profile_vel;
 } motor_ctrl_t;
 
 /**

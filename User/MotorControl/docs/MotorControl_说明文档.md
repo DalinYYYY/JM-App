@@ -4,6 +4,8 @@
 > 适用版本：当前主线（截至 2026-07-13）
 > 范围：仅描述本文件夹内的 4 个子模块（CascadeControl / ControlProcess / Modes / PidManager）及其与上下游的接口契约
 
+> 2026-09-28 交接模式适配及缓冲边界见 [交接模式对比与适配](交接模式对比与适配.md)。下文旧映射表的行号仅作历史参考。
+
 ---
 
 ## 1. 概述
@@ -304,8 +306,10 @@ RUN  --STOP---->  READY --DISABLE--> IDLE
 | `RUN_STATE_MIT` | `motor_mode_mit_run` | 18 |
 | `RUN_STATE_VELOCITY` / `VELOCITY_TORQUE` | `motor_mode_velocity_run` | 19, 23 |
 | `RUN_STATE_POSITION` / `POSITION_VELOCITY` / `POSITION_TORQUE` | `motor_mode_position_run` | 20, 21, 22 |
+| `RUN_STATE_PROFILE_POSITION` | `motor_mode_profile_position_run` | 见代码 |
 | `RUN_STATE_PROFILE_VELOCITY` | `motor_mode_profile_velocity_run` | 24 |
 | `RUN_STATE_PROFILE_TORQUE` | `motor_mode_profile_torque_run` | 25 |
+| `RUN_STATE_JOG` | `motor_mode_jog_run` | 见代码 |
 | `RUN_STATE_DUTY_CYCLE` | `motor_mode_duty_run` | 26 |
 | `RUN_STATE_TEST_SWEEP_FREQ` | `motor_mode_test_sweep_run` | 62 |
 | 轨迹/力控/特殊/其他测试模式 | `motor_mode_legacy_run` | 32-68 |
@@ -327,8 +331,8 @@ typedef enum {
 |---|---|
 | 非过渡态 | 直接透传 `new_ref` |
 | 计数到位 / `duration==0` | 标记 COMPLETED，`ratio=1.0`，透传 |
-| **异量纲切换**（`ctrl_type` 变化） | **不混合**，直接采用新参考；无扰切换交由下游三环预装载积分 |
-| **同量纲混合** | `ratio = elapsed / duration`，对 8 个标量字段线性 blend：`pos/vel/torque/id/iq/ud/voltage/duty` |
+| **异量纲切换**（`ctrl_type` 变化） | 新 `ctrl_type` 立即生效，参考数值仍混合；下游三环预装载积分 |
+| **参考混合** | 对 `pos/vel/torque/id/iq/ud/voltage/duty/vel_ff/torque_ff` 混合；速度轨迹的加速度按混合导数计算 |
 
 **关键约束**：PID profile 保留旧值直到过渡完成（`ctrl_transition.c:67-69`），避免增益突变叠加中间参考值导致力矩跳变。
 
@@ -336,16 +340,17 @@ typedef enum {
 
 `transition_ref_smooth_check`（`ctrl_transition.c:176-244`）处理同模式内目标值突变：
 
-**白名单**（仅以下模式启用）：POSITION / POSITION_VELOCITY / POSITION_TORQUE / VELOCITY / TORQUE / CURRENT
+**白名单**（仅以下模式启用）：POSITION / POSITION_VELOCITY / POSITION_TORQUE / VELOCITY / TORQUE / CURRENT / PASSIVE_TORQUE
 
 **排除原因**：
 - MIT：反馈型，`ctrl_type` 与 TORQUE 相同无法区分
 - HOLD：目标跟随 `fb.pos`
 - OPEN_LOOP / DUTY / VOLTAGE：直控
+- PP 的轨迹由模式推进；JOG/PV/PT 的同模式目标速率由过渡模块的专用 profile 处理
 
 **触发阈值**（默认）：
 - `pos_thresh=0.1rad`、`vel_thresh=1rad/s`、`torque_thresh=0.1Nm`、`current_thresh=0.5A`
-- 速率限制：`pos_rate=50rad/s`、`vel_rate=500rad/s²`、`torque_rate=20Nm/s`、`current_rate=100A/s`
+- 速率限制：`pos_rate=5rad/s`、`vel_rate=20rad/s²`、`torque_rate=2Nm/s`、`current_rate=20A/s`
 
 ### 4.7 过渡管理器（ctrl_transition_mgr）
 
@@ -356,7 +361,7 @@ typedef enum {
 | 过渡进行中 | 临时改 `run_state` 为 `target_run_state` 调 dispatch 生成 `new_ref`，再 `transition_update` 混合；完成后才真正提交 `run_state` |
 | 稳态 | 正常 dispatch + ref_smooth 检测 + 必要时混合 |
 
-**全局过渡时长**：`g_run_state_trans_count = 1000`（以 `motor_control_loop` 调用次数计，非毫秒）。
+**全局过渡时长**：`g_run_state_trans_count = 1000`（以 `motor_control_loop` 调用次数计，非毫秒），作为跨模式最短时长；速率约束需要更长时间时延长。跨运动模式切换均进入过渡管理器。同模式目标更新依模式语义决定是否进入通用缓冲。
 
 ---
 
@@ -388,8 +393,8 @@ typedef void (*motor_mode_fn)(motor_ctrl_t *ctrl);
 | `motor_mode_position.c` | position_run | POSITION | 位置环目标（3 分支） | POSITION_TORQUE: ±peak_t | 7 |
 | `motor_mode_mit.c` | mit_run | TORQUE | MIT 阻抗律 | ±peak_torque | 7 |
 | `motor_mode_open_loop.c` | open_loop_run | VOLTAGE | 开环电压 | ±rated_voltage | 7 |
-| `motor_mode_profile_velocity.c` | profile_velocity_run | VELOCITY | PV：速度+斜坡规划（TODO） | ±max_speed | 8 |
-| `motor_mode_profile_torque.c` | profile_torque_run | TORQUE | PT：力矩+斜坡规划（TODO） | ±peak_torque | 8 |
+| `motor_mode_profile_velocity.c` | profile_velocity_run | VELOCITY | PV 速度目标；斜率由过渡模块处理 | ±max_speed | 8 |
+| `motor_mode_profile_torque.c` | profile_torque_run | TORQUE | PT 转矩目标；斜率、限幅与监护由过渡模块处理 | 由过渡模块限幅 | 8 |
 | `motor_mode_test_sweep.c` | test_sweep_run | TORQUE | 扫频测试（正弦力矩） | ±0.5（硬编码振幅） | 9 |
 
 ### 5.3 各模式使用的控制环
@@ -407,8 +412,8 @@ typedef void (*motor_mode_fn)(motor_ctrl_t *ctrl);
 ### 5.4 模式差异点
 
 **PV/PT vs 普通 velocity/torque**：
-- 当前实现**完全相同**（前期透传），仅预留斜坡/轮廓规划接口（`motor_mode_profile_velocity.c:5,17` 标注 TODO）
-- 设计意图：PV/PT 在指令到达 ref 前先经过斜率限制器，平滑速度/力矩指令阶跃
+- PV/PT 的模式函数只给出目标；过渡模块分别按 acc/dec 与转矩斜率逐拍推进，同模式更新不叠加通用缓冲。
+- 普通 VELOCITY/TORQUE 的同模式目标阶跃按通用阈值和速率配置进入过渡。
 
 **velocity vs velocity_torque**：
 - `motor_mode_velocity.c:21-24`：VELOCITY_TORQUE 变体在普通速度模式基础上**额外设置 `ref->torque`**（用 peak_t 限幅）
@@ -602,7 +607,7 @@ integral_limit = 0
 | 3 | POSITION | 位置环 |
 | 4 | IMPEDANCE | 阻抗控制（legacy） |
 | 5 | HOMING | 回零模式（legacy） |
-| 6 | JOG | 点动模式（legacy） |
+| 6 | JOG | 点动模式专用速度环参数 |
 | 7 | TEST | 测试模式 |
 
 **`s_motor_pid_profiles[MOTOR_PID_PROFILE_MAX]`**（`motor_pid_profile.c:5`）：全局唯一的运行期 PID 参数表，ISR 直接读取此表执行 PID 计算。
@@ -711,7 +716,7 @@ integral_limit = 0
 
 ### 8.3 无扰切换（Bumpless Transfer）
 
-- 模式切换过渡：同量纲线性混合，异量纲直接切换（交由下游预装载积分）
+- 模式切换过渡：统一经管理器混合参考；入环层级变化时立即切换 `ctrl_type` 并由下游预装载积分
 - 同模式目标值渐变：ref_smooth 白名单模式启用，按速率限制计算时长
 - 下游三环检测 `ctrl_type` 变化后预装载积分
 

@@ -223,6 +223,9 @@ void motor_profile_sync_control_to_param(motor_param_t *param, const motor_info_
 		return;
 
 	const ControlParam_t *control = &info->blocks.control;
+	/* MIT 通过阻抗控制运行期上限传给参考层；配置参数 162 写入后
+	 * 与其他热更新控制参数一起同步。 */
+	param->impedance_ctrl.iq_max = info->blocks.advanced.mit_max_current;
 	param->current_loop.decoupling_gain = control->decoupling_gain;
 	param->current_loop.decouple_algo = (uint8_t)control->decouple_algo;
 	param->current_loop.bemf_ff_enable = (uint8_t)control->bemf_ff_enable;

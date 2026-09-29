@@ -77,11 +77,12 @@ CMDS = [
     (0x56, "ETHERCAT_CSP",    "Host", 4, [F("pos",0)], "EtherCAT CSP 周期同步位置", False),
     (0x57, "ETHERCAT_CSV",    "Host", 4, [F("vel",0)], "EtherCAT CSV", False),
     (0x58, "ETHERCAT_CST",    "Host", 4, [F("torque",0)], "EtherCAT CST", False),
-    (0x59, "PP",              "Host", 8, [F("pos",0), F("vel",32)], "轮廓位置", False),
+    (0x59, "PP",              "Host", 8, [U8("flags",0), F("pos",8), U16("profile_rev",40), U8("seq",56)], "轮廓位置 单帧8B;速度/加减速/jerk由0x5F配置", False),
     (0x5A, "PV",              "Host", 8, [F("vel",0), F("acc",32)], "轮廓速度", False),
     (0x5B, "PT",              "Host", 8, [F("torque",0), F("slope",32)], "轮廓力矩", False),
     (0x5C, "ELECTRONIC_GEAR", "Host", 8, [I32("ratio_num",0), I32("ratio_den",32)], "电子齿轮", False),
     (0x5D, "ELECTRONIC_CAM",  "Host", 2, [U16("cam_table_id",0)], "电子凸轮", False),
+    (0x5F, "PROFILE_CONFIG",  "Host", 8, [U8("op",0), U8("field",8), U16("token",16), F("value",32)], "轮廓参数配置WRITE单帧8B;COMMIT/READ/STATUS/ABORT见协议文档", False),
 
     # ---- 特殊应用与测试 0x70~0x7B ----
     (0x70, "STEP_DIR",        "Host", 4, [U32("pulse_per_rev",0)], "脉冲方向", False),

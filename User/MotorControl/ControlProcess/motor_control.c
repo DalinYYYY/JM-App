@@ -19,6 +19,7 @@ static const motor_mode_fn s_mode_table[RUN_STATE_MAX] = {
 	[RUN_STATE_MIT] = motor_mode_mit_run,
 	[RUN_STATE_VELOCITY] = motor_mode_velocity_run,
 	[RUN_STATE_POSITION] = motor_mode_position_run,
+	[RUN_STATE_PROFILE_POSITION] = motor_mode_profile_position_run,
 	[RUN_STATE_POSITION_VELOCITY] = motor_mode_position_run,
 	[RUN_STATE_POSITION_TORQUE] = motor_mode_position_run,
 	[RUN_STATE_VELOCITY_TORQUE] = motor_mode_velocity_run,
@@ -55,7 +56,7 @@ static const motor_mode_fn s_mode_table[RUN_STATE_MAX] = {
 	[RUN_STATE_STEP_DIR] = motor_mode_legacy_run,
 	[RUN_STATE_ANALOG_INPUT] = motor_mode_legacy_run,
 	[RUN_STATE_PWM_INPUT] = motor_mode_legacy_run,
-	[RUN_STATE_JOG] = motor_mode_legacy_run,
+	[RUN_STATE_JOG] = motor_mode_jog_run,
 	[RUN_STATE_SAFE_TEACH] = motor_mode_legacy_run,
 
 	/* ===== 负载模拟（0x60 已实现，0x61~0x67 扩展点）===== */
@@ -89,6 +90,7 @@ void motor_ctrl_dispatch(motor_ctrl_t *ctrl)
 	/* 加速度参考每拍清零，由模式显式生成（PV斜坡/扫频），防止跨模式残留
 	 * （过渡混合期间的加速度由 transition_update 解析覆盖）*/
 	ctrl->ref.accel = 0.0f;
+	ctrl->ref.current_lim = 0.0f;
 
 	motor_mode_fn handler = s_mode_table[ctrl->run_state];
 	if (handler != NULL)
@@ -161,14 +163,6 @@ void motor_mode_legacy_run(motor_ctrl_t *ctrl)
 			break;
 
 		/* ---- 特殊模式 ---- */
-		case RUN_STATE_JOG:
-			ref->ctrl_type = REF_CTRL_VELOCITY;
-			ref->vel_profile = MOTOR_PID_PROFILE_JOG;
-			ref->vel = motor_mode_clamp(ctrl->cmd.vel,
-			                            -(ctrl->param)->motor_base.max_speed,
-			                            (ctrl->param)->motor_base.max_speed);
-			break;
-
 		case RUN_STATE_STEP_DIR:
 		case RUN_STATE_ANALOG_INPUT:
 		case RUN_STATE_PWM_INPUT:

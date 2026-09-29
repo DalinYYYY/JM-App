@@ -40,7 +40,7 @@ extern "C"
 	/* 主版本: 不兼容变更(命令码重排/载荷语义改); 次版本: 兼容追加(新命令/新字段);
 	 * 补丁: bug 修复。0xD0 READ_DEV_INFO 应答(FD 模式)携带此版本号。 */
 #define JM_PROTO_VERSION_MAJOR 1
-#define JM_PROTO_VERSION_MINOR 12 /* 1.12: 新增 JM_PT_U64, 0xE6/0xE7 value 按类型定长(1/2/4/8B); FaultParam 块取消, 阈值/三级使能掩码(低/高32位对 PID148~153)融合进 ProtectComm; softstart 精简 */
+#define JM_PROTO_VERSION_MINOR 13 /* 1.13: 新增 0x5F 轮廓配置事务；PP 仅保留 8B 带配置版本/序号的控制帧 */
 #define JM_PROTO_VERSION_PATCH 0
 #define JM_PROTO_VERSION       ((uint16_t)(((JM_PROTO_VERSION_MAJOR) << 8) | (JM_PROTO_VERSION_MINOR)))
 
@@ -110,6 +110,32 @@ extern "C"
 #define JM_SWEEP_MODE_STEP                 2u /* 1Hz固定步进, 频点数由起止频率决定 */
 #define JM_SWEEP_MAX_POINTS                1024u
 
+/* 交接版运动模式载荷（小端 IEEE754 float） */
+#define JM_PP_PAYLOAD_LEN 8u /* flags:u8,pos:f32,profile_rev:u16,seq:u8 */
+#define JM_PP_FLAG_RELATIVE (1u << 0)
+#define JM_PP_FLAG_S_CURVE  (1u << 1)
+#define JM_PP_FLAG_MASK     (JM_PP_FLAG_RELATIVE | JM_PP_FLAG_S_CURVE)
+#define JM_JOG_PAYLOAD_LEN 5u
+#define JM_JOG_EXT_PAYLOAD_LEN 13u
+/* 0x5F 运行期轮廓参数配置: 不切模式、不触发运动、不固化 Flash。 */
+#define JM_PROFILE_CFG_WRITE  1u /* [op,field,token:u16,value:f32] 8B */
+#define JM_PROFILE_CFG_COMMIT 2u /* [op,token:u16] 3B */
+#define JM_PROFILE_CFG_READ   3u /* [op,field] 2B */
+#define JM_PROFILE_CFG_STATUS 4u /* [op] 1B */
+#define JM_PROFILE_CFG_ABORT  5u /* [op,token:u16] 3B */
+#define JM_PROFILE_PP_VEL       1u
+#define JM_PROFILE_PP_ACC       2u
+#define JM_PROFILE_PP_DEC       3u
+#define JM_PROFILE_PP_JERK      4u
+#define JM_PROFILE_PV_DEC       5u
+#define JM_PROFILE_PV_CURRENT   6u
+#define JM_PROFILE_PT_CURRENT   7u
+#define JM_PROFILE_PT_VEL       8u
+#define JM_PROFILE_JOG_ACC      9u
+#define JM_PROFILE_JOG_DEC      10u
+#define JM_PROFILE_FIELD_MAX    JM_PROFILE_JOG_DEC
+#define JM_JOG_WATCHDOG_MS 350u /* 连续点动需刷新，失联后由过渡模块减速 */
+
 	/* ===================== 命令码 CMD ===================== */
 	typedef enum
 	{
@@ -166,6 +192,7 @@ extern "C"
 		JM_CMD_PT = 0x5B,
 		JM_CMD_ELECTRONIC_GEAR = 0x5C,
 		JM_CMD_ELECTRONIC_CAM = 0x5D,
+		JM_CMD_PROFILE_CONFIG = 0x5F, /* 单帧运行期轮廓参数配置/查询 */
 
 		/* 负载模拟 0x60~0x6F (0x68~0x6F 预留扩展)
 		 * 码值顺序即实施顺序: 0x60 第一版 → 0x61~0x64 第二版 → 0x65~0x67 按需 */

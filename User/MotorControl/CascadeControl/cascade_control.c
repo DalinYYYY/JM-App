@@ -133,6 +133,10 @@ void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascad
 	float kt = (p)->motor_base.kt;
 	/* 峰值电流限幅 × 降功率系数(异常级故障降功率运行, 正常时 1.0) */
 	float peak_i = (p)->motor_base.peak_current * fault_mgr_get_derate();
+	if ((ref->ctrl_type == REF_CTRL_VELOCITY || ref->ctrl_type == REF_CTRL_TORQUE) &&
+	    ref->current_lim > 0.0f &&
+	    ref->current_lim < peak_i)
+		peak_i = ref->current_lim;
 
 	// 入环层级或配置文件变化：先做无扰预装载（仅闭环模式需要）
 	if ((ref->ctrl_type != c->last_ctrl_type || ref->pos_profile != c->last_pos_profile || ref->vel_profile != c->last_vel_profile) && ref->ctrl_type >= REF_CTRL_CURRENT)

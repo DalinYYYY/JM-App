@@ -43,14 +43,14 @@ static float shape_ratio(float linear, transition_shape_e shape)
  *          Δv 取当前拍 new_ref 与 old_ref 之差，目标中途变化仍然准确。
  */
 static float blend_vel_accel(const transition_t *t, const motor_ref_t *new_ref,
-                             float ratio, float dt)
+                             float linear, float dt)
 {
 	if (dt <= 0.0f || t->duration == 0u)
 		return 0.0f;
 	float dv = new_ref->vel - t->old_ref.vel;
 	float slope;
 	if (t->shape == TRANSITION_SHAPE_SCURVE)
-		slope = dv * (6.0f * ratio - 6.0f * ratio * ratio) / (float)t->duration;
+		slope = dv * (6.0f * linear - 6.0f * linear * linear) / (float)t->duration;
 	else
 		slope = dv / (float)t->duration;
 	return slope / dt;
@@ -80,7 +80,8 @@ bool transition_update(transition_t *trans, const motor_ref_t *new_ref, motor_re
 		return true;
 	}
 
-	trans->ratio = shape_ratio((float)trans->elapsed / (float)trans->duration, trans->shape);
+	float linear = (float)trans->elapsed / (float)trans->duration;
+	trans->ratio = shape_ratio(linear, trans->shape);
 
 	// 量纲不同（入环层级变化）：ctrl_type 立即切换（环路结构即时生效，
 	// 输出无扰由下游三环检测 ctrl_type 变化后预装载积分实现），
@@ -96,7 +97,10 @@ bool transition_update(transition_t *trans, const motor_ref_t *new_ref, motor_re
 		out_ref->ud = blend(trans->old_ref.ud, new_ref->ud, trans->ratio);
 		out_ref->voltage = blend(trans->old_ref.voltage, new_ref->voltage, trans->ratio);
 		out_ref->duty = blend(trans->old_ref.duty, new_ref->duty, trans->ratio);
-		out_ref->accel = blend_vel_accel(trans, new_ref, trans->ratio, dt);
+		out_ref->vel_ff = blend(trans->old_ref.vel_ff, new_ref->vel_ff, trans->ratio);
+		out_ref->torque_ff = blend(trans->old_ref.torque_ff, new_ref->torque_ff, trans->ratio);
+		out_ref->accel = blend_vel_accel(trans, new_ref, linear, dt) +
+		                 trans->ratio * new_ref->accel;
 		return false;
 	}
 
@@ -110,7 +114,10 @@ bool transition_update(transition_t *trans, const motor_ref_t *new_ref, motor_re
 	out_ref->ud = blend(trans->old_ref.ud, new_ref->ud, trans->ratio);
 	out_ref->voltage = blend(trans->old_ref.voltage, new_ref->voltage, trans->ratio);
 	out_ref->duty = blend(trans->old_ref.duty, new_ref->duty, trans->ratio);
-	out_ref->accel = blend_vel_accel(trans, new_ref, trans->ratio, dt);
+	out_ref->vel_ff = blend(trans->old_ref.vel_ff, new_ref->vel_ff, trans->ratio);
+	out_ref->torque_ff = blend(trans->old_ref.torque_ff, new_ref->torque_ff, trans->ratio);
+	out_ref->accel = blend_vel_accel(trans, new_ref, linear, dt) +
+	                 trans->ratio * new_ref->accel;
 
 	/* PID profile 保留旧值直到过渡完成，避免增益突变+中间参考值导致力矩跳变 */
 	out_ref->pos_profile = trans->old_ref.pos_profile;

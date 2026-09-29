@@ -244,6 +244,10 @@ static int app_mode_is_supported(uint8_t cmd)
 		case JM_CMD_POSITION_TORQUE:
 		case JM_CMD_VELOCITY_TORQUE:
 		case JM_CMD_DUTY_CYCLE:
+		case JM_CMD_PP:
+		case JM_CMD_PV:
+		case JM_CMD_PT:
+		case JM_CMD_JOG:
 		case JM_CMD_ZERO_FORCE:
 		case JM_CMD_PASSIVE_TORQUE:
 		case JM_CMD_CALIB_LEVEL1:
@@ -416,12 +420,187 @@ static jm_err_e app_test_sweep(const uint8_t *pl, uint16_t len,
 }
 #endif /* JM_ENABLE_BODE_SWEEP */
 
+/* 轮廓配置与运动目标分离。阶段写入不影响运行中的目标；COMMIT 原子发布。
+ * PP 短帧仅在四项参数齐备且版本匹配时执行。上电 revision=0 表示未配置。 */
+typedef struct
+{
+	float value[JM_PROFILE_FIELD_MAX + 1u];
+} app_profile_cfg_t;
+
+static app_profile_cfg_t s_profile_active;
+static app_profile_cfg_t s_profile_stage;
+static uint16_t s_profile_revision;
+static uint16_t s_profile_stage_token;
+static uint16_t s_profile_stage_mask;
+static uint8_t s_profile_stage_open;
+static uint8_t s_profile_pp_valid;
+static uint8_t s_pp_last_seq_valid;
+static uint8_t s_pp_last_seq;
+static uint8_t s_pp_last_flags;
+static float s_pp_last_pos;
+
+static uint8_t app_profile_field_valid(uint8_t field, float value)
+{
+	if (field < JM_PROFILE_PP_VEL || field > JM_PROFILE_FIELD_MAX ||
+	    !app_float_is_finite(value))
+		return 0u;
+	if (field == JM_PROFILE_PV_CURRENT || field == JM_PROFILE_PT_CURRENT ||
+	    field == JM_PROFILE_PT_VEL)
+		return (value >= 0.0f) ? 1u : 0u;
+	return (value > 0.0f) ? 1u : 0u;
+}
+
+static jm_err_e app_profile_config(const uint8_t *pl, uint16_t len,
+	                                uint8_t out[8], uint16_t *out_len)
+{
+	uint8_t op;
+	uint32_t primask;
+	if (pl == NULL || out == NULL || out_len == NULL || len == 0u)
+		return JM_ERR_LENGTH;
+	op = pl[0];
+	*out_len = 0u;
+	if (op == JM_PROFILE_CFG_WRITE)
+	{
+		uint8_t field;
+		uint16_t token;
+		float value;
+		if (len != 8u)
+			return JM_ERR_LENGTH;
+		field = pl[1];
+		token = jm_rd_u16(&pl[2]);
+		value = jm_rd_f32(&pl[4]);
+		if (token == 0u || !app_profile_field_valid(field, value))
+			return JM_ERR_OUT_OF_RANGE;
+		primask = __get_PRIMASK();
+		__disable_irq();
+		if (!s_profile_stage_open || s_profile_stage_token != token)
+		{
+			s_profile_stage = s_profile_active;
+			s_profile_stage_mask = 0u;
+			s_profile_stage_token = token;
+			s_profile_stage_open = 1u;
+		}
+		s_profile_stage.value[field] = value;
+		s_profile_stage_mask |= (uint16_t)(1u << (field - 1u));
+		__set_PRIMASK(primask);
+		out[0] = op;
+		out[1] = field;
+		jm_wr_u16(&out[2], token);
+		*out_len = 4u;
+		return JM_ERR_OK;
+	}
+	if (op == JM_PROFILE_CFG_COMMIT)
+	{
+		uint16_t token;
+		uint16_t rev;
+		if (len != 3u)
+			return JM_ERR_LENGTH;
+		token = jm_rd_u16(&pl[1]);
+		primask = __get_PRIMASK();
+		__disable_irq();
+		if (token == 0u || !s_profile_stage_open || token != s_profile_stage_token)
+		{
+			__set_PRIMASK(primask);
+			return JM_ERR_STATE_DENY;
+		}
+		if (!s_profile_pp_valid && (s_profile_stage_mask & 0x000Fu) != 0u &&
+		    (s_profile_stage_mask & 0x000Fu) != 0x000Fu)
+		{
+			__set_PRIMASK(primask);
+			return JM_ERR_OUT_OF_RANGE;
+		}
+		s_profile_active = s_profile_stage;
+		if ((s_profile_stage_mask & 0x000Fu) == 0x000Fu)
+			s_profile_pp_valid = 1u;
+		s_profile_revision++;
+		if (s_profile_revision == 0u)
+			s_profile_revision = 1u;
+		rev = s_profile_revision;
+		s_profile_stage_open = 0u;
+		s_profile_stage_mask = 0u;
+		s_pp_last_seq_valid = 0u;
+		__set_PRIMASK(primask);
+		out[0] = op;
+		jm_wr_u16(&out[1], rev);
+		jm_wr_u16(&out[3], token);
+		*out_len = 5u;
+		return JM_ERR_OK;
+	}
+	if (op == JM_PROFILE_CFG_READ)
+	{
+		uint8_t field;
+		float value;
+		uint16_t rev;
+		if (len != 2u)
+			return JM_ERR_LENGTH;
+		field = pl[1];
+		if (field < JM_PROFILE_PP_VEL || field > JM_PROFILE_FIELD_MAX)
+			return JM_ERR_BAD_PARAM_ID;
+		primask = __get_PRIMASK();
+		__disable_irq();
+		if (field <= JM_PROFILE_PP_JERK && !s_profile_pp_valid)
+		{
+			__set_PRIMASK(primask);
+			return JM_ERR_NOT_FOUND;
+		}
+		value = s_profile_active.value[field];
+		rev = s_profile_revision;
+		__set_PRIMASK(primask);
+		out[0] = op;
+		out[1] = field;
+		jm_wr_u16(&out[2], rev);
+		jm_wr_f32(&out[4], value);
+		*out_len = 8u;
+		return JM_ERR_OK;
+	}
+	if (op == JM_PROFILE_CFG_STATUS)
+	{
+		uint16_t rev;
+		uint8_t valid;
+		if (len != 1u)
+			return JM_ERR_LENGTH;
+		primask = __get_PRIMASK();
+		__disable_irq();
+		rev = s_profile_revision;
+		valid = s_profile_pp_valid;
+		__set_PRIMASK(primask);
+		out[0] = op;
+		jm_wr_u16(&out[1], rev);
+		out[3] = valid;
+		*out_len = 4u;
+		return JM_ERR_OK;
+	}
+	if (op == JM_PROFILE_CFG_ABORT)
+	{
+		uint16_t token;
+		if (len != 3u)
+			return JM_ERR_LENGTH;
+		token = jm_rd_u16(&pl[1]);
+		primask = __get_PRIMASK();
+		__disable_irq();
+		if (token != 0u && s_profile_stage_open && token == s_profile_stage_token)
+		{
+			s_profile_stage_open = 0u;
+			s_profile_stage_mask = 0u;
+		}
+		__set_PRIMASK(primask);
+		out[0] = op;
+		jm_wr_u16(&out[1], token);
+		out[3] = 0u;
+		*out_len = 4u;
+		return JM_ERR_OK;
+	}
+	return JM_ERR_OUT_OF_RANGE;
+}
+
 static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 {
 	motor_cmd_t *mc = app_motor_cmd();
 	motor_cmd_t next;
 	jm_err_e ret = JM_ERR_OK;
 	uint32_t primask;
+	uint8_t pp_short = 0u;
+	uint8_t pp_short_seq = 0u;
 
 	if (!app_mode_is_supported(cmd))
 		return JM_ERR_NOT_SUPPORTED;
@@ -595,6 +774,108 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 			next.torque = jm_rd_f32(&pl[4]);
 			break;
 
+		/* PP: 8B 控制帧引用已提交的 0x5F 配置，UART/CAN 语义一致。 */
+		case JM_CMD_PP:
+		{
+			uint8_t flags;
+			uint16_t rev;
+			if (len != JM_PP_PAYLOAD_LEN)
+			{ ret = JM_ERR_LENGTH; goto done; }
+			flags = pl[0];
+			next.pos = jm_rd_f32(&pl[1]);
+			rev = jm_rd_u16(&pl[5]);
+			pp_short_seq = pl[7];
+			if (!s_profile_pp_valid || rev == 0u || rev != s_profile_revision ||
+			    pp_short_seq == 0u)
+			{ ret = JM_ERR_STATE_DENY; goto done; }
+			if (s_pp_last_seq_valid && pp_short_seq == s_pp_last_seq)
+			{
+				ret = (flags == s_pp_last_flags && next.pos == s_pp_last_pos)
+				    ? JM_ERR_OK : JM_ERR_OUT_OF_RANGE;
+				goto done; /* 重试同一相对位移不可再次规划 */
+			}
+			next.vel = s_profile_active.value[JM_PROFILE_PP_VEL];
+			next.acc = s_profile_active.value[JM_PROFILE_PP_ACC];
+			next.dec = s_profile_active.value[JM_PROFILE_PP_DEC];
+			next.jerk = s_profile_active.value[JM_PROFILE_PP_JERK];
+			pp_short = 1u;
+			if ((flags & (uint8_t)~JM_PP_FLAG_MASK) != 0u ||
+			    !app_float_is_finite(next.pos) || !app_float_is_finite(next.vel) ||
+			    !app_float_is_finite(next.acc) || !app_float_is_finite(next.dec) ||
+			    !app_float_is_finite(next.jerk) || next.vel <= 0.0f ||
+			    next.acc <= 0.0f || next.dec <= 0.0f ||
+			    ((flags & JM_PP_FLAG_S_CURVE) != 0u && next.jerk <= 0.0f))
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			next.pp_flags = flags;
+			next.pp_seq++;
+			break;
+		}
+
+		/* PV: 8B 用已配置 dec/电流上限；12/13B 旧格式保持；16B 增限值。 */
+		case JM_CMD_PV:
+			if (len != 8u && len != 12u && len != 13u && len != 16u)
+			{ ret = JM_ERR_LENGTH; goto done; }
+			next.vel = jm_rd_f32(&pl[0]);
+			next.acc = jm_rd_f32(&pl[4]);
+			next.dec = (len >= 12u) ? jm_rd_f32(&pl[8]) :
+			           ((s_profile_active.value[JM_PROFILE_PV_DEC] > 0.0f) ?
+			             s_profile_active.value[JM_PROFILE_PV_DEC] : next.acc);
+			next.pv_current_lim = (len == 16u) ? jm_rd_f32(&pl[12]) :
+			                      ((len == 8u) ? s_profile_active.value[JM_PROFILE_PV_CURRENT] : 0.0f);
+			next.pv_curve = (len == 13u) ? pl[12] : MOTOR_PV_CURVE_TRAPEZOID;
+			if (!app_float_is_finite(next.vel) || !app_float_is_finite(next.acc) ||
+			    !app_float_is_finite(next.dec) || !app_float_is_finite(next.pv_current_lim) ||
+			    next.pv_current_lim < 0.0f || next.acc <= 0.0f ||
+			    next.dec <= 0.0f || next.pv_curve != MOTOR_PV_CURVE_TRAPEZOID)
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			break;
+
+		/* PT: 8B(torque,slope)、12B(+current_lim)、16B(+vel_lim) */
+		case JM_CMD_PT:
+			if (len != 8u && len != 12u && len != 16u)
+			{ ret = JM_ERR_LENGTH; goto done; }
+			next.torque = jm_rd_f32(&pl[0]);
+			next.pt_slope = jm_rd_f32(&pl[4]);
+			next.pt_current_lim = (len >= 12u) ? jm_rd_f32(&pl[8]) :
+			                          s_profile_active.value[JM_PROFILE_PT_CURRENT];
+			next.pt_vel_lim = (len == 16u) ? jm_rd_f32(&pl[12]) :
+			                      ((len == 8u) ? s_profile_active.value[JM_PROFILE_PT_VEL] : 0.0f);
+			if (!app_float_is_finite(next.torque) || !app_float_is_finite(next.pt_slope) ||
+			    !app_float_is_finite(next.pt_current_lim) || !app_float_is_finite(next.pt_vel_lim) ||
+			    next.pt_current_lim < 0.0f || next.pt_vel_lim < 0.0f || next.pt_slope <= 0.0f)
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			break;
+
+		/* JOG: dir:i8 + speed:f32，扩展可在线更新 acc/dec */
+		case JM_CMD_JOG:
+		{
+			int8_t dir;
+			float speed, acc = 0.0f, dec = 0.0f;
+			if (len != JM_JOG_PAYLOAD_LEN && len != JM_JOG_EXT_PAYLOAD_LEN)
+			{ ret = JM_ERR_LENGTH; goto done; }
+			dir = (int8_t)pl[0];
+			speed = jm_rd_f32(&pl[1]);
+			if (len == JM_JOG_EXT_PAYLOAD_LEN)
+			{
+				acc = jm_rd_f32(&pl[5]);
+				dec = jm_rd_f32(&pl[9]);
+			}
+			if (dir < -1 || dir > 1 || !app_float_is_finite(speed) ||
+			    !app_float_is_finite(acc) || !app_float_is_finite(dec) || speed < 0.0f)
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			next.vel = (float)dir * speed;
+			if (len == JM_JOG_PAYLOAD_LEN)
+			{
+				if (s_profile_active.value[JM_PROFILE_JOG_ACC] > 0.0f)
+					next.jog_acc = s_profile_active.value[JM_PROFILE_JOG_ACC];
+				if (s_profile_active.value[JM_PROFILE_JOG_DEC] > 0.0f)
+					next.jog_dec = s_profile_active.value[JM_PROFILE_JOG_DEC];
+			}
+			if (acc > 0.0f) next.jog_acc = acc;
+			if (dec > 0.0f) next.jog_dec = dec;
+			break;
+		}
+
 		/* ---- 占空比 {duty}: 下游用 cmd.torque 作占空比目标 ---- */
 		case JM_CMD_DUTY_CYCLE:
 			if (len < 4)
@@ -721,6 +1002,24 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 	}
 	*mc = next;
 	motor_loop_set_cmd((ctrl_mode_e)cmd);
+	if (cmd == JM_CMD_PP)
+	{
+		s_pp_last_seq_valid = pp_short;
+		if (pp_short)
+		{
+			s_pp_last_seq = pp_short_seq;
+			s_pp_last_flags = next.pp_flags;
+			s_pp_last_pos = next.pos;
+		}
+	}
+	if (cmd == JM_CMD_JOG)
+	{
+		motor_ctrl_t *ctrl = &motor_loop_get()->sys.motor;
+		float ticks = (ctrl->dt > 0.0f) ?
+		              ((float)JM_JOG_WATCHDOG_MS * 0.001f / ctrl->dt) : 0.0f;
+		ctrl->jog_keepalive_ticks = (next.vel != 0.0f && ticks >= 1.0f && ticks < 1000000.0f)
+		                            ? (uint32_t)ticks : 0u;
+	}
 	ret = JM_ERR_OK;
 
 done:
@@ -1913,6 +2212,7 @@ static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, u
 	/* 电流环 ISR 读取 motor_param；E7 修改 motor_info 后同步补偿字段，
 	 * 使上位机切换解耦/BEMF 开关无需重启即可生效。 */
 	if (param_id == MOTOR_INFO_PID_DECOUPLING_GAIN ||
+		param_id == MOTOR_INFO_PID_MIT_MAX_CURRENT ||
 		param_id == MOTOR_INFO_PID_COMP_DU_V ||
 		param_id == MOTOR_INFO_PID_DECOUPLE_ALGO ||
 		param_id == MOTOR_INFO_PID_BEMF_FF_ENABLE ||
@@ -2251,6 +2551,7 @@ void jm_app_soft_reset_poll(void)
  * ==========================================================================*/
 static const jm_proto_ops_t s_app_ops = {
 	.set_mode = app_set_mode,
+	.profile_config = app_profile_config,
 #if (JM_ENABLE_BODE_SWEEP == 1)
 	.test_sweep = app_test_sweep,
 #endif
