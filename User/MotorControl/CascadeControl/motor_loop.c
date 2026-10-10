@@ -23,6 +23,9 @@
 #include "cogging_comp.h"       /* cogging_comp_reload：齿槽补偿表上电加载 */
 #include "dev_dwt_counter.h"    /* ISR 分段耗时打点(调试期) */
 #include "fault_manager.h"      /* 仲裁结果同步到 usr.motor_state.fault */
+#include "motor_mode.h"
+#include "motor_observer.h"
+#include <math.h>
 /* 错峰调度假定: 故障检测分频周期==位置环超周期(消抖阈值换算依赖, 见 fault_manager.h);
  * FAULT_DET_FAST_DIV=1(每拍全量, 原始行为)除外 */
 #if (FAULT_DET_FAST_DIV != 1u) && (FAULT_DET_FAST_DIV != MOTOR_LOOP_POS_DIV)
@@ -103,12 +106,23 @@ void motor_loop_init(float current_freq_hz)
 	float dt_position = dt_current * MOTOR_LOOP_POS_DIV;
 
 	m->sched_cnt = 0;
+	m->position_config_busy = false;
 
 	// PID 参数管理器（位置/速度/电流环共用同一套 profile 体系）
 	motor_pid_profile_init(param);
 
 	// 底层电机设备（真实硬件 或 虚拟 dq 物理模型，由 select 头决定）
 	dev_motor_init(&m->motor, DEV_MOTOR_1, motor_loop_current_cb, motor_loop_ele_radian_cb);
+#if defined(USE_DEV_FLASH)
+	{
+		const motor_info_t *info = motor_info_storage_get();
+		motor_position_init(&m->position, param->gearbox_param.gear_ratio,
+			info->blocks.device.device_zero,
+			info->blocks.system.save_count != 0u);
+	}
+#else
+	motor_position_init(&m->position, param->gearbox_param.gear_ratio, 0.0f, false);
+#endif
 
 	// 速度解算频率必须等于速度环真实节拍(电流环/VEL_DIV)，否则 d(angle)/dt 标定错比例；
 	// dev_motor_init 内按默认 1kHz 初始化，这里用实际派生频率覆盖，并选用 PLL 观测器
@@ -137,6 +151,9 @@ void motor_loop_init(float current_freq_hz)
 	// (user_interface.c 已调整顺序, 此处为双重保险, 确保持久化配置生效)
 	motor_profile_sync_fault_cfg_reload(motor_info_storage_get());
 #endif
+	/* 将已有位置限位转换到保存零位下的关节坐标；不依赖断电圈数恢复。 */
+	fault_mgr_get_cfg()->soft_limit_min_rad -= m->position.zero;
+	fault_mgr_get_cfg()->soft_limit_max_rad -= m->position.zero;
 
 	motor_loop_sync_state(m);
 
@@ -174,6 +191,7 @@ void motor_loop_set_encoder_dir(int8_t dir)
 #if (MOTOR_LOOP_ENABLE_DEV_DRIVER)
 	motor_loop_t *m = &s_motor_loop;
 	dev_motor_set_encoder_dir(&m->motor, dir);
+	motor_loop_position_invalidate(true);
 #else
 	(void)dir; /* 虚拟电机模式: 无真实编码器, 空实现 */
 #endif
@@ -206,7 +224,18 @@ static void motor_loop_update_feedback(motor_loop_t *m, cascade_fb_t *fb, bool u
 		mp->update(mp, MOTION_TYPE_ELE_VEL_RADIAN, mp->mechanical_angle);
 
 	// 组织级联反馈：位置来自多圈解算，速度来自运动解算，电流来自 FOC park 结果
-	fb->pos = mt->get_position(mt);
+	{
+		bool settled = true;
+#if (MOTOR_LOOP_ENABLE_DEV_DRIVER)
+		uint16_t settle = mt->cfg.settle_ticks ? mt->cfg.settle_ticks : 1000u;
+		settled = mt->pos_settle_ticks >= settle;
+#endif
+		motor_position_update(&m->position, mt->get_position(mt),
+			m->motor.encoder.mechanical_angle * (3.14159265358979f / 180.0f),
+			mp->slide_rad_s, settled);
+	}
+	/* PID 反馈仍使用电机侧 rad，与关节反馈使用同一设备零位。 */
+	fb->pos = m->position.pos * m->position.gear_ratio;
 	fb->vel = mp->slide_rad_s;
 	fb->id = m->motor.foc.i_dq.d;
 	fb->iq = m->motor.foc.i_dq.q;
@@ -216,10 +245,13 @@ static void motor_loop_update_feedback(motor_loop_t *m, cascade_fb_t *fb, bool u
 	fb->mech_single_rad = m->motor.encoder.mechanical_angle * (3.14159265358979f / 180.0f);
 
 	// 同步到状态机反馈（供 IDLE 保持位置、MIT 等 handler 使用）
-	m->sys.motor.fb.pos = fb->pos;
-	m->sys.motor.fb.vel = fb->vel;
+	m->sys.motor.fb.pos = m->position.pos;
+	m->sys.motor.fb.vel = m->position.vel;
+	m->sys.motor.fb.position_valid = m->position.valid;
 	m->sys.motor.fb.id = fb->id;
 	m->sys.motor.fb.iq = fb->iq;
+	m->sys.motor.fb.torque = fb->iq * m->sys.motor.param->motor_base.kt *
+		motor_mode_torque_ratio(m->sys.motor.param);
 	m->sys.motor.fb.bus_voltage = st->power.v_bus;
 	/* 编码器健康信息(故障检测数据源; 虚拟模式方法为 NULL 恒健康) */
 	m->sys.motor.fb.mech_angle_deg = m->motor.encoder.mechanical_angle;
@@ -258,6 +290,7 @@ static void motor_loop_sync_state(motor_loop_t *m)
 
 void motor_loop_isr(void)
 {
+	motor_ref_t motor_ref;
 	motor_loop_t *m = &s_motor_loop;
 	cascade_fb_t fb;
 
@@ -334,11 +367,32 @@ void motor_loop_isr(void)
 		return;
 	}
 
+	/* Position-based control cannot run before a manual/mechanical turn reference. */
+	if (!m->position.valid && motor_loop_position_required(m->sys.ctrl_mode))
+	{
+		motor_loop_set_cmd(CONTROL_MODE_IDLE);
+		cascade_control_reset(&m->cascade);
+		cur_loop_reset(&m->current);
+		m->out.id_ref = m->out.iq_ref = 0.0f;
+		cur_loop_run(&m->current, &m->sys.motor.ref, &m->out);
+		return;
+	}
+	/* Clamp mechanical boundaries in joint coordinates, then convert for unchanged PID. */
+	motor_ref = m->sys.motor.ref;
+	if (motor_ref.ctrl_type == REF_CTRL_POSITION)
+		fault_mgr_clamp_pos(&motor_ref.pos);
+	motor_ref.pos *= m->position.gear_ratio;
+	motor_ref.vel *= m->position.gear_ratio;
+	motor_ref.vel_ff *= m->position.gear_ratio;
+	motor_ref.accel *= m->position.gear_ratio;
+	motor_ref.torque /= motor_mode_torque_ratio(m->sys.motor.param);
+	motor_ref.torque_ff /= motor_mode_torque_ratio(m->sys.motor.param);
+
 	// step3: 位置环（分频）——仅 POSITION 模式需要
 	if (pos_tick && m->sys.motor.ref.ctrl_type == REF_CTRL_POSITION)
 	{
 		dev_dwt_counter_start(SYS_TIMER_RECORD_POS_LOOP); /* step3: 位置环 */
-		cascade_control_run_position(&m->cascade, &m->sys.motor.ref, &fb);
+		cascade_control_run_position(&m->cascade, &motor_ref, &fb);
 		dev_dwt_counter_stop(SYS_TIMER_RECORD_POS_LOOP);
 	}
 
@@ -346,7 +400,7 @@ void motor_loop_isr(void)
 	if (vel_tick && m->sys.motor.ref.ctrl_type >= REF_CTRL_CURRENT)
 	{
 		dev_dwt_counter_start(SYS_TIMER_RECORD_VEL_LOOP); /* step4: 速度环 */
-		cascade_control_run(&m->cascade, &m->sys.motor.ref, &fb, &m->out);
+		cascade_control_run(&m->cascade, &motor_ref, &fb, &m->out);
 		dev_dwt_counter_stop(SYS_TIMER_RECORD_VEL_LOOP);
 	}
 
@@ -374,6 +428,78 @@ void motor_loop_isr(void)
 
 void motor_loop_set_cmd(ctrl_mode_e cmd)
 {
+	if (s_motor_loop.position_config_busy && cmd != CONTROL_MODE_IDLE &&
+		cmd != CONTROL_MODE_ESTOP && cmd != CONTROL_MODE_DISABLE && cmd != CONTROL_MODE_STOP)
+		return;
+	if (!s_motor_loop.position.valid && motor_loop_position_required(cmd))
+		return;
 	process_ctrl_cmd(&s_motor_loop.sys, cmd);
 	motor_loop_sync_state(&s_motor_loop);
+}
+
+/** @brief 汇总依赖位置的控制模式，保持协议入口和直接控制入口的检查一致。 */
+bool motor_loop_position_required(ctrl_mode_e cmd)
+{
+	return cmd == CONTROL_MODE_HOLD || cmd == CONTROL_MODE_MIT ||
+		(cmd >= CONTROL_MODE_POSITION && cmd <= CONTROL_MODE_POSITION_TORQUE) ||
+		(cmd >= CONTROL_MODE_IMPEDANCE && cmd <= CONTROL_MODE_LANDING_BUFFER &&
+		 cmd != CONTROL_MODE_ZERO_FORCE && cmd != CONTROL_MODE_COLLISION_DETECTION) ||
+		(cmd >= CONTROL_MODE_PVT && cmd <= CONTROL_MODE_HOMING) ||
+		cmd == CONTROL_MODE_ETHERCAT_CSP || cmd == CONTROL_MODE_PP ||
+		cmd == CONTROL_MODE_ELECTRONIC_GEAR || cmd == CONTROL_MODE_ELECTRONIC_CAM ||
+		cmd == CONTROL_MODE_STEP_DIR || cmd == CONTROL_MODE_ANALOG_INPUT ||
+		cmd == CONTROL_MODE_PWM_INPUT || cmd == CONTROL_MODE_SAFE_TEACH ||
+		(cmd == CONTROL_MODE_TEST_SWEEP_FREQ && s_motor_loop.sys.motor.sweep_test_mode == 5u);
+}
+
+/** @brief 坐标变化后清除旧位置目标、PP 轨迹和控制状态，防止使用旧坐标运动。 */
+void motor_loop_position_resync(void)
+{
+	motor_loop_t *m = &s_motor_loop;
+	motor_ctrl_t *ctrl = &m->sys.motor;
+	ctrl->fb.pos = m->position.pos;
+	ctrl->fb.vel = m->position.vel;
+	ctrl->fb.position_valid = m->position.valid;
+	ctrl->cmd.pos = m->position.pos;
+	ctrl->cmd.vel = ctrl->cmd.vel_ff = 0.0f;
+	ctrl->ref.pos = m->position.pos;
+	ctrl->ref.vel = ctrl->ref.vel_ff = 0.0f;
+	ctrl->pp.active = 0u;
+	transition_mgr_on_top_fsm_change(&m->sys.trans_mgr, TOP_FSM_IDLE);
+	cascade_control_reset(&m->cascade);
+	usr.motor_state[M1].motion.position_rad = m->position.pos;
+	usr.motor_state[M1].setpoint.pos_rad = m->position.pos;
+	motor_observer_position_resync(m);
+}
+
+/** @brief 按新减速比和零位重新投影累计角，平移已有位置限位并同步控制快照。 */
+void motor_loop_position_reload(float ratio, float zero, bool saved)
+{
+	motor_position_t *p = &s_motor_loop.position;
+	float shift = zero - p->zero;
+	fault_mgr_get_cfg()->soft_limit_min_rad -= shift;
+	fault_mgr_get_cfg()->soft_limit_max_rad -= shift;
+	p->gear_ratio = ratio;
+	p->inv_ratio = 1.0f / ratio;
+	p->zero = zero;
+	p->configured = isfinite(zero) != 0;
+	p->saved = p->configured && saved;
+	p->pos = p->raw_motor * p->inv_ratio - zero;
+	p->vel = s_motor_loop.motor.motor_param.slide_rad_s * p->inv_ratio;
+	p->valid = p->ready && p->configured && isfinite(p->pos) && isfinite(p->vel);
+	motor_loop_position_resync();
+}
+
+/** @brief 几何参数变化后暂停旧坐标，下一次稳定采样自动重建，保留配置零位。 */
+void motor_loop_position_invalidate(bool reanchor)
+{
+	motor_loop_t *m = &s_motor_loop;
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	/* 几何参数变化后重新采样建立原点，保留配置零位；稳定后自动恢复计算坐标。 */
+	m->position.valid = false;
+	if (reanchor)
+		m->position.ready = false;
+	motor_loop_position_resync();
+	__set_PRIMASK(primask);
 }

@@ -30,6 +30,7 @@
 #include "current_loop.h"
 #include "motor_loop_config.h"
 #include "state_define.h"
+#include "motor_position.h"
 
 /**
  * @brief 电机三环控制运行上下文
@@ -41,6 +42,8 @@ typedef struct motor_loop_s
 	cascade_ctrl_t cascade; // 三环级联外环（位置 + 速度）
 	cur_loop_t current;		// 电流环
 	cascade_out_t out;		// 级联输出（dq电流参考）
+	motor_position_t position; /* Output-shaft coordinates, independent of electrical angle. */
+	volatile bool position_config_busy; /* NVM transaction: keep PWM disabled. */
 
 	uint32_t sched_cnt; /* 超周期错峰调度计数器(0..POS_DIV-1): 速度拍0/VEL_DIV, 故障拍2, 位置拍4, 遥测拍7, 见 motor_loop_config.h */
 } motor_loop_t;
@@ -79,5 +82,30 @@ motor_loop_t *motor_loop_get(void);
  *        切换后原 enc_offset 失效, 需重新做编码器零位标定。
  */
 void motor_loop_set_encoder_dir(int8_t dir);
+
+/** @brief 判断模式是否依赖有效位置；编码器未稳定时用于拒绝对应模式。 */
+bool motor_loop_position_required(ctrl_mode_e cmd);
+
+/**
+ * @brief 同步关节位置到目标、反馈和遥测，并清除旧轨迹与位置环积分。
+ * @note 调用方须在停机状态(IDLE/READY)并持有短中断临界区，避免与控制 ISR 并发。
+ */
+void motor_loop_position_resync(void);
+
+/**
+ * @brief 热更新减速比与设备零位，按当前原始累计角重新计算关节坐标。
+ * @param ratio 减速比，无量纲，由参数入口保证有限且 >=1。
+ * @param zero 输出轴零位偏移，rad。
+ * @param saved 当前零位的保存状态，不决定坐标是否可用于控制。
+ * @note 调用约束同 motor_loop_position_resync；位置限位随零位差值平移。
+ */
+void motor_loop_position_reload(float ratio, float zero, bool saved);
+
+/**
+ * @brief 暂停使用旧采样坐标，保留配置零位，下次稳定更新后自动恢复。
+ * @param reanchor true=同时重新建立电机单圈原点；false=只暂停当前坐标状态。
+ * @note 用于编码器方向/偏移等几何参数变化，内部保护短中断临界区。
+ */
+void motor_loop_position_invalidate(bool reanchor);
 
 #endif /* __MOTOR_LOOP_H__ */

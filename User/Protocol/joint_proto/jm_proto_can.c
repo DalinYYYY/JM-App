@@ -308,6 +308,9 @@ uint8_t jm_proto_can_broadcast_allowed(uint8_t cmd)
 uint8_t jm_proto_can_is_peer_response(uint32_t id, const uint8_t *data, uint8_t len)
 {
 	uint8_t cmd = JM_CAN_GET_CMD(id);
+	/* Coordinate-management requests are 1/5B; its 8B reply must not be re-executed. */
+	if (cmd == JM_CMD_POSITION_CONFIG && !JM_CAN_IS_MULTI_ID(id))
+		return (len == 8u) ? 1u : 0u;
 
 	/* 主动上行数据只允许Motor->Host，任何载荷长度都不能作为设备请求。 */
 	if (cmd == JM_CMD_TELEMETRY || cmd == JM_CMD_TRACE_DATA || cmd == JM_CMD_NACK)

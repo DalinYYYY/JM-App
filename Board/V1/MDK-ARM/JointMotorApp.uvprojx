@@ -654,6 +654,11 @@
               <FilePath>..\..\..\User\MotorControl\CascadeControl\motor_loop.c</FilePath>
             </File>
             <File>
+              <FileName>motor_position.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\User\MotorControl\ControlProcess\motor_position.c</FilePath>
+            </File>
+            <File>
               <FileName>motor_observer.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\..\User\MotorControl\CascadeControl\motor_observer.c</FilePath>

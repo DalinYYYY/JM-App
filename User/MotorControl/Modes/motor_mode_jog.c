@@ -7,7 +7,7 @@
 void motor_mode_jog_run(motor_ctrl_t *ctrl)
 {
 	motor_ref_t *ref = &ctrl->ref;
-	float max_spd = ctrl->param->motor_base.max_speed;
+	float max_spd = motor_mode_output_max_speed(ctrl->param);
 	ref->pos_profile = MOTOR_PID_PROFILE_POSITION;
 	ref->vel_profile = MOTOR_PID_PROFILE_JOG;
 	ref->ctrl_type = REF_CTRL_VELOCITY;

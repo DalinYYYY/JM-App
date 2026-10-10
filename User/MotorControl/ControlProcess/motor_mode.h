@@ -12,6 +12,40 @@
  */
 typedef void (*motor_mode_fn)(motor_ctrl_t *ctrl);
 
+/**
+ * @brief 取得电机转角/输出轴转角的减速比，无量纲；小于 1 时回退到 1。
+ * @param p 电机参数，调用方保证非空且参数已通过入口校验。
+ * @note 电机额定值与 PID 保持电机侧单位，协议运动量使用输出轴单位。
+ */
+static inline float motor_mode_gear_ratio(const motor_param_t *p)
+{
+	return p->gearbox_param.gear_ratio >= 1.0f ? p->gearbox_param.gear_ratio : 1.0f;
+}
+
+/**
+ * @brief 取得输出轴/电机轴力矩换算系数 G*效率，无量纲。
+ * @param p 电机参数，调用方保证非空。
+ * @return 力矩换算系数；效率不在 (0,1] 时按 1 计算。
+ * @note 输出轴 Nm 除以此系数得到电机轴 Nm，电机轴反馈乘以此系数。
+ */
+static inline float motor_mode_torque_ratio(const motor_param_t *p)
+{
+	float eff = p->gearbox_param.gear_efficiency;
+	return motor_mode_gear_ratio(p) * ((eff > 0.0f && eff <= 1.0f) ? eff : 1.0f);
+}
+
+/** @brief 将电机额定最高速度除以减速比，返回输出轴速度上限(rad/s)，p 非空。 */
+static inline float motor_mode_output_max_speed(const motor_param_t *p)
+{
+	return p->motor_base.max_speed / motor_mode_gear_ratio(p);
+}
+
+/** @brief 将电机峰值力矩乘以减速比和效率，返回输出轴力矩上限(Nm)，p 非空。 */
+static inline float motor_mode_output_peak_torque(const motor_param_t *p)
+{
+	return p->motor_base.peak_torque * motor_mode_torque_ratio(p);
+}
+
 /* 限幅辅助（公共，供各模式文件复用）*/
 static inline float motor_mode_clamp(float v, float lo, float hi)
 {

@@ -85,9 +85,8 @@ void cascade_control_run_position(cascade_ctrl_t *c, const motor_ref_t *ref, con
 	if (ref->ctrl_type != REF_CTRL_POSITION)
 		return;
 
-	/* 软限位钳制(0x1201): 位置参考超界截断到边界, 允许反向运动 */
+	/* Joint-coordinate soft limits have already been applied by motor_loop. */
 	float pos_ref = ref->pos;
-	fault_mgr_clamp_pos(&pos_ref);
 
 #if (MOTOR_LOOP_POS_DEADBAND_EN)
 	/* 位置误差死区（带迟滞）: 带内不推（vel_sp=0）, 速度环以 0 为目标主动

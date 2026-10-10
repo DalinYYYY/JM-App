@@ -169,7 +169,7 @@ static void load_passive_torque_run(motor_ctrl_t *ctrl)
 	motor_param_t *p = ctrl->param;
 	motor_ref_t *ref = &ctrl->ref;
 	motor_load_sim_t *ls = &ctrl->load_sim;
-	float peak_t = p->motor_base.peak_torque;
+	float peak_t = motor_mode_output_peak_torque(p);
 	float dead = p->load_sim_param.load_sim_dead_zone_rad_s;
 	float vel;
 	float vel_abs;
@@ -178,6 +178,8 @@ static void load_passive_torque_run(motor_ctrl_t *ctrl)
 
 	if (!isfinite(dead) || dead <= 0.0f)
 		dead = 0.5f;
+	/* Existing motor-parameter dead zone is motor-side; feedback is joint-side. */
+	dead /= motor_mode_gear_ratio(p);
 
 	/* Filter the measured speed before any sign decision. */
 	vel = ctrl->fb.vel;

@@ -37,6 +37,8 @@ CMDS = [
     (0x06, "STOP",            "Host", 0, [], "停止运行 RUN->READY", False),
     (0x07, "SOFT_RESET",      "Host", 4, [U32("magic",0)], "软件复位 magic=0x5E7E7E5E ACK后延迟约200ms复位 广播不开放", False),
 
+    (0x08, "POSITION_CONFIG", "Host", 5, [U8("op",0), F("value",8)], "关节坐标管理 op0/1请求1B op2/3请求5B;应答8B op/flags/reserved/value", False),
+
     # ---- 运动控制 0x10~0x1C ----
     (0x10, "OPEN_LOOP",       "Host", 8, [F("ud",0), F("uq",32)], "开环电压", False),
     (0x11, "CURRENT",         "Host", 8, [F("id_ref",0), F("iq_ref",32)], "电流环", False),
@@ -152,7 +154,7 @@ CMDS = [
      "读电机状态应答", False),
     (0xC2, "PHASE_CURRENT_ACK","Motor",8, [], "读相电流应答 多帧(12B): ia/ib/ic f32", True),
     (0xC3, "DQ_CURRENT_ACK",  "Motor",8, [F("id",0), F("iq",32)], "读DQ电流应答", False),
-    (0xC4, "BUS_INFO_ACK",    "Motor",8, [], "读母线信息应答 多帧(12B): vbus/ibus/power", True),
+    (0xC4, "BUS_INFO_ACK",    "Motor",8, [F("vbus",0), F("ibus",32)], "读母线信息应答8B单帧 上位机计算功率", False),
     (0xC5, "TEMP_ACK",        "Motor",8, [F("temp_fet",0), F("temp_motor",32)], "读温度应答", False),
     (0xC6, "POS_VEL_ACK",     "Motor",8, [F("pos",0), F("vel",32)], "读位置速度应答", False),
     (0xC7, "MULTITURN_ACK",   "Motor",8, [I32("multiturn",0), F("single",32)], "读多圈位置应答", False),

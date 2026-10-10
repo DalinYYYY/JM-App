@@ -11,7 +11,7 @@ void motor_mode_position_run(motor_ctrl_t *ctrl)
 {
 	motor_param_t *p = ctrl->param;
 	motor_ref_t *ref = &ctrl->ref;
-	float peak_t = (p)->motor_base.peak_torque;
+	float peak_t = motor_mode_output_peak_torque(p);
 
 	ref->pos_profile = MOTOR_PID_PROFILE_POSITION;
 	ref->vel_profile = MOTOR_PID_PROFILE_VELOCITY;
@@ -54,7 +54,7 @@ static void motor_pp_plan(motor_ctrl_t *ctrl)
 {
 	motor_pp_state_t *pp = &ctrl->pp;
 	const motor_cmd_t *cmd = &ctrl->cmd;
-	float max_spd = (ctrl->param)->motor_base.max_speed;
+	float max_spd = motor_mode_output_max_speed(ctrl->param);
 
 	pp->seq = cmd->pp_seq;
 	pp->active = 1u;

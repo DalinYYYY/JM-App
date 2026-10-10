@@ -216,7 +216,7 @@ void fault_detect_fast(fault_mgr_t *fm)
 	    (sys->top_state == TOP_FSM_READY || sys->top_state == TOP_FSM_RUN) &&
 	    enable != 0u &&
 	    fault_mgr_is_enabled_idx(FAULT_IDX_MOTOR_OVER_SPEED) &&
-	    fdet_is_finite(fb->vel) && fdet_absf(fb->vel) > pp->protect_over_speed)
+	    fdet_is_finite(fb->vel) && fdet_absf(fb->vel) * sys->motor.param->gearbox_param.gear_ratio > pp->protect_over_speed)
 	{
 		if (fm->over_speed_cycles < fm->over_speed_confirm_cyc)
 			fm->over_speed_cycles++;
@@ -226,7 +226,7 @@ void fault_detect_fast(fault_mgr_t *fm)
 		fm->over_speed_cycles = 0u;
 	}
 	if (fm->speed_guard_cycles == 0u && fm->over_speed_cycles >= fm->over_speed_confirm_cyc)
-		fault_mgr_internal_set_idx(FAULT_IDX_MOTOR_OVER_SPEED, fb->vel);
+		fault_mgr_internal_set_idx(FAULT_IDX_MOTOR_OVER_SPEED, fb->vel * sys->motor.param->gearbox_param.gear_ratio);
 	else
 		fault_mgr_internal_clear_idx(FAULT_IDX_MOTOR_OVER_SPEED);
 
@@ -290,7 +290,7 @@ void fault_detect_fast(fault_mgr_t *fm)
 
 	/* ---- 0x8108 跟随误差(仅 RUN 态位置类模式) ---- */
 #if FAULT_DET_EN_FOLLOW_ERR
-	if (sys->top_state == TOP_FSM_RUN && sys->motor.ref.ctrl_type == REF_CTRL_POSITION)
+	if (sys->top_state == TOP_FSM_RUN && fb->position_valid && sys->motor.ref.ctrl_type == REF_CTRL_POSITION)
 	{
 		float err = fdet_absf(sys->motor.ref.pos - fb->pos);
 		if (err > cfg->follow_err_rad)
@@ -306,7 +306,7 @@ void fault_detect_fast(fault_mgr_t *fm)
 
 	/* ---- 0x1201 软限位触发 / 0x1301 接近警告(仅 RUN 态) ---- */
 #if FAULT_DET_EN_SOFT_LIMIT
-	if (sys->top_state == TOP_FSM_RUN)
+	if (sys->top_state == TOP_FSM_RUN && fb->position_valid)
 	{
 		float warn_rad = cfg->soft_limit_warn_deg * 0.01745329f;
 		if (fb->pos > cfg->soft_limit_max_rad || fb->pos < cfg->soft_limit_min_rad)

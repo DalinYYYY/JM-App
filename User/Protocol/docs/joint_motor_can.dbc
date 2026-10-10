@@ -30,6 +30,10 @@ BO_ 2147485185 STOP: 0 Host
 BO_ 2147485441 SOFT_RESET: 4 Host
  SG_ magic : 0|32@1+ (1,0) [0|4294967295] "" Motor
 
+BO_ 2147485697 POSITION_CONFIG: 5 Host
+ SG_ op : 0|8@1+ (1,0) [0|255] "" Motor
+ SG_ value : 8|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
+
 BO_ 2147487745 OPEN_LOOP: 8 Host
  SG_ ud : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
  SG_ uq : 32|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
@@ -309,6 +313,8 @@ BO_ 2147533569 DQ_CURRENT_ACK: 8 Motor
  SG_ iq : 32|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Host
 
 BO_ 2147533825 BUS_INFO_ACK: 8 Motor
+ SG_ vbus : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Host
+ SG_ ibus : 32|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Host
 
 BO_ 2147534081 TEMP_ACK: 8 Motor
  SG_ temp_fet : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Host
@@ -414,6 +420,7 @@ CM_ BO_ 2147484673 "上使能 IDLE->READY  CAN_ID=0x04<<8|MotorID";
 CM_ BO_ 2147484929 "下使能 READY/RUN->IDLE  CAN_ID=0x05<<8|MotorID";
 CM_ BO_ 2147485185 "停止运行 RUN->READY  CAN_ID=0x06<<8|MotorID";
 CM_ BO_ 2147485441 "软件复位 magic=0x5E7E7E5E ACK后延迟约200ms复位 广播不开放  CAN_ID=0x07<<8|MotorID";
+CM_ BO_ 2147485697 "关节坐标管理 op0/1请求1B op2/3请求5B;应答8B op/flags/reserved/value  CAN_ID=0x08<<8|MotorID";
 CM_ BO_ 2147487745 "开环电压  CAN_ID=0x10<<8|MotorID";
 CM_ BO_ 2147488001 "电流环  CAN_ID=0x11<<8|MotorID";
 CM_ BO_ 2147488257 "力矩环 Nm  CAN_ID=0x12<<8|MotorID";
@@ -497,7 +504,7 @@ CM_ BO_ 2147532801 "读实时反馈应答 CAN压缩: pos16+vel16+tq16+tmp8+err8 
 CM_ BO_ 2147533057 "读电机状态应答  CAN_ID=0xC1<<8|MotorID";
 CM_ BO_ 2147533313 "[Multi] 读相电流应答 多帧(12B): ia/ib/ic f32  CAN_ID=0xC2<<8|MotorID";
 CM_ BO_ 2147533569 "读DQ电流应答  CAN_ID=0xC3<<8|MotorID";
-CM_ BO_ 2147533825 "[Multi] 读母线信息应答 多帧(12B): vbus/ibus/power  CAN_ID=0xC4<<8|MotorID";
+CM_ BO_ 2147533825 "读母线信息应答8B单帧 上位机计算功率  CAN_ID=0xC4<<8|MotorID";
 CM_ BO_ 2147534081 "读温度应答  CAN_ID=0xC5<<8|MotorID";
 CM_ BO_ 2147534337 "读位置速度应答  CAN_ID=0xC6<<8|MotorID";
 CM_ BO_ 2147534593 "读多圈位置应答  CAN_ID=0xC7<<8|MotorID";
@@ -534,6 +541,7 @@ CM_ BO_ 2147546369 "按CAN-DI定向设置节点ID  CAN_ID=0xF5<<8|MotorID";
 CM_ BO_ 2147546625 "按CAN-DI触发物理设备指示  CAN_ID=0xF6<<8|MotorID";
 CM_ BO_ 2147548673 "错误应答 err_code见协议文档  CAN_ID=0xFE<<8|MotorID";
 
+SIG_VALTYPE_ 2147485697 value : 1;
 SIG_VALTYPE_ 2147487745 ud : 1;
 SIG_VALTYPE_ 2147487745 uq : 1;
 SIG_VALTYPE_ 2147488001 id_ref : 1;
@@ -576,6 +584,8 @@ SIG_VALTYPE_ 2147515137 amp : 1;
 SIG_VALTYPE_ 2147515137 freq : 1;
 SIG_VALTYPE_ 2147533569 id : 1;
 SIG_VALTYPE_ 2147533569 iq : 1;
+SIG_VALTYPE_ 2147533825 vbus : 1;
+SIG_VALTYPE_ 2147533825 ibus : 1;
 SIG_VALTYPE_ 2147534081 temp_fet : 1;
 SIG_VALTYPE_ 2147534081 temp_motor : 1;
 SIG_VALTYPE_ 2147534337 pos : 1;

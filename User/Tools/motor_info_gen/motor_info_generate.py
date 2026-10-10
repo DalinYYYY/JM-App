@@ -41,10 +41,11 @@ for _stream in (sys.stdout, sys.stderr):
 PARAM_AREA_SIZE = 1024
 MAX_BLOCK_COUNT = 6
 HEADER_SIZE = 64
-TAIL_RESERVED_SIZE = 256  # FaultParam 块取消后 0x0400~0x04FF 预留
+TAIL_RESERVED_OFFSET = 0x0380  # AdvancedAlgoParam ends at 0x0300 + 128
+TAIL_RESERVED_SIZE = PARAM_AREA_SIZE - TAIL_RESERVED_OFFSET
 
 # Category -> (结构体类型名, 成员名, 块大小B, 块偏移)
-# 块偏移/块大小必须让自然累加 = 1024：64+64+128+64+320+128+256 = 1024
+# 头部 + 六块 + 尾部 = 1024：64+64+128+64+320+128+128+128
 CATEGORY_MAP = {
     'SystemParam':       ('SystemParam_t',       'system',       64,  0x0040),
     'MotorCalibParam':  ('MotorCalibParam_t',  'motor_calib', 128, 0x0080),
@@ -407,9 +408,10 @@ def generate_h(params, grouped, layout, output_h, module_name, config_type):
         struct_name, member_name, block_size, block_offset = CATEGORY_MAP[cat]
         L.append(f'        {struct_name:<20} {member_name:<14}; /* 0x{block_offset:04X}  {block_size}B  {CATEGORY_COMMENTS[cat]} */')
     if TAIL_RESERVED_SIZE > 0:
-        L.append(f'        uint8_t reserved[{TAIL_RESERVED_SIZE}];            /* 0x0340  {TAIL_RESERVED_SIZE}B  末尾预留 */')
+        L.append(f'        uint8_t reserved[{TAIL_RESERVED_SIZE}];            /* 0x{TAIL_RESERVED_OFFSET:04X}  {TAIL_RESERVED_SIZE}B  末尾预留 */')
     L.append(f'    }} blocks;')
     L.append(f'}} {config_type};  /* {PARAM_AREA_SIZE}B */')
+    L.append(f'typedef char {module_name}_area_size_check[(sizeof({config_type}) == PARAM_AREA_SIZE) ? 1 : -1];')
     L.append('')
 
     # Parameter ID macros: keep call sites off hard-coded CSV indexes.

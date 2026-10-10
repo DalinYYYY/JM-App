@@ -2,6 +2,7 @@
 #define __MOTOR_CONTROL_H__
 
 #include <stdint.h>
+#include <stdbool.h>
 #include "motor_param.h"
 #include "motor_pid_profile.h"
 #include "state_define.h"
@@ -109,6 +110,7 @@ typedef struct
 	float mech_angle_deg;      /*!< 单圈机械角度 ° [0,360) */
 	uint16_t enc_err_cnt;      /*!< 连续坏帧计数(CRC 失败累计, 有效帧清零) */
 	uint8_t enc_health;        /*!< 健康位图: bit0=位置无效 bit1=磁场过弱 bit2=磁场过强 */
+	bool position_valid;      /*!< Output-shaft turn reference has been established. */
 } motor_fb_t;
 
 /**

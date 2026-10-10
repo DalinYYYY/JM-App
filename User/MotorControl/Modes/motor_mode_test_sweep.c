@@ -94,14 +94,14 @@ static int sweep_amp_valid(const motor_ctrl_t *ctrl, uint8_t test_mode,
 	if (ctrl->param == NULL || amp <= 0.0f)
 		return 0;
 	if (test_mode == 0u)
-		return amp <= ctrl->param->motor_base.peak_torque;
+		return amp <= motor_mode_output_peak_torque(ctrl->param);
 	if (test_mode == 1u || test_mode == 2u || test_mode == 6u)
 		return amp <= ctrl->param->motor_base.peak_current;
 	/* mode 3~5(速度/位置参考)统一按最大转速数值限幅:
 	 * 位置正弦幅值(rad)换算速度峰值 2*pi*f*A 才受真实约束,
 	 * 数值上限只是粗防呆, 行程安全由用户保证 */
 	if (test_mode >= 3u && test_mode <= 5u)
-		return amp <= ctrl->param->motor_base.max_speed;
+		return amp <= motor_mode_output_max_speed(ctrl->param);
 	return 0;
 }
 
@@ -133,10 +133,10 @@ int motor_sweep_configure(motor_ctrl_t *ctrl, const motor_sweep_config_t *cfg,
 	f_end = (float)cfg->f_end_x10 * 0.1f;
 	amp = sweep_amp_from_raw(cfg->test_mode, cfg->amp_raw);
 	bias = sweep_bias_from_raw(cfg->test_mode, cfg->bias_raw);
-	limit = (cfg->test_mode == 0u) ? ctrl->param->motor_base.peak_torque :
+	limit = (cfg->test_mode == 0u) ? motor_mode_output_peak_torque(ctrl->param) :
 		((cfg->test_mode <= 2u || cfg->test_mode == 6u) ?
 		ctrl->param->motor_base.peak_current :
-		ctrl->param->motor_base.max_speed);
+		motor_mode_output_max_speed(ctrl->param));
 	if (f_end > control_hz * 0.1f ||
 		!sweep_amp_valid(ctrl, cfg->test_mode, amp) ||
 		fabsf(bias) + amp > limit)

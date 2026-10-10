@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "motor_loop.h"
+#include "motor_mode.h"
 #include "motor_loop_config.h"
 #include "runtime_param.h"
 
@@ -111,7 +112,7 @@ static uint8_t observer_popcount(uint32_t mask)
 static float observer_velocity_ref(const motor_loop_t *m)
 {
 	return (m->sys.motor.ref.ctrl_type == REF_CTRL_POSITION) ?
-		m->cascade.vel_setpoint : m->sys.motor.ref.vel;
+		m->cascade.vel_setpoint * m->position.inv_ratio : m->sys.motor.ref.vel;
 }
 
 static void observer_wr_u16(uint8_t *p, uint16_t value)
@@ -161,13 +162,13 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	st->motion.elec_angle_rad = motion->ele_radian;
 	st->motion.single_turn_rad = multiturn->last_single_rad;
 	st->motion.multiturn = multiturn->turns;
-	st->motion.position_rad = multiturn->position;
-	st->motion.velocity_rad_s = motion->rad_s;
-	st->motion.velocity_filt = motion->slide_rad_s;
-	st->motion.accel_rad_s2 = motion->acceleration;
+	st->motion.position_rad = m->position.pos;
+	st->motion.velocity_rad_s = motion->rad_s * m->position.inv_ratio;
+	st->motion.velocity_filt = m->position.vel;
+	st->motion.accel_rad_s2 = motion->acceleration * m->position.inv_ratio;
 	st->power.torque_est = foc->i_dq.q * param->motor_base.kt *
-		param->gearbox_param.gear_ratio;
-	st->power.power_mech_w = st->power.torque_est * motion->slide_rad_s;
+		motor_mode_torque_ratio(param);
+	st->power.power_mech_w = st->power.torque_est * st->motion.velocity_filt;
 	st->setpoint.pos_rad = ref->pos;
 	st->setpoint.velocity_rad_s = observer_velocity_ref(m);
 	st->setpoint.torque_nm = ref->torque;
@@ -196,7 +197,7 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	snap->iq_ref = m->out.iq_ref;
 	snap->iq = foc->i_dq.q;
 	snap->vel_ref = observer_velocity_ref(m);
-	snap->vel = motion->rad_s;
+	snap->vel = st->motion.velocity_rad_s;
 	snap->pos_ref = ref->pos;
 	snap->pos = m->sys.motor.fb.pos;
 	__DMB();
@@ -308,6 +309,12 @@ void motor_observer_on_control_isr(const struct motor_loop_s *loop)
 		s_live_div_count = 0u;
 		s_live_publish_pending = 1u;
 	}
+}
+
+/** @brief 立即发布新坐标快照；调用方保护与控制 ISR 的并发访问。 */
+void motor_observer_position_resync(const struct motor_loop_s *loop)
+{
+	observer_publish_runtime((const motor_loop_t *)loop);
 }
 
 /* 读取最新快照：用序列号校验避免读写竞争读到不一致的半帧数据 */

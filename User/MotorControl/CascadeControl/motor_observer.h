@@ -52,6 +52,12 @@ void motor_observer_on_control_isr(const struct motor_loop_s *loop);
 
 /* 供遥测、绘图与 PID 观测读取的同步、降采样实时快照。 */
 int motor_observer_snapshot_read(motor_observer_snapshot_t *out);
+/**
+ * @brief 坐标变化后立即发布运行期与遥测快照，避免继续显示旧坐标。
+ * @param loop 电机控制上下文，调用方保证非空。
+ * @note 调用方须持有短中断临界区；位置/速度使用输出轴 rad、rad/s。
+ */
+void motor_observer_position_resync(const struct motor_loop_s *loop);
 
 /* 连续波形(TRACE)后端；行数据按通道位顺序紧凑排列。 */
 #ifndef MOTOR_OBSERVER_TRACE_BUFFER_SAMPLES

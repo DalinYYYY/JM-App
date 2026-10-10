@@ -38,7 +38,7 @@ void transition_profile_step(transition_profile_state_t *state,
 	float dt = ctrl->dt;
 	if (mode == RUN_STATE_JOG || mode == RUN_STATE_PROFILE_VELOCITY)
 	{
-		float max_spd = ctrl->param->motor_base.max_speed;
+		float max_spd = motor_mode_output_max_speed(ctrl->param);
 		float target = ref->vel;
 		float old;
 		float acc, dec, rate;
@@ -75,11 +75,11 @@ void transition_profile_step(transition_profile_state_t *state,
 
 	if (mode == RUN_STATE_PROFILE_TORQUE)
 	{
-		float limit = ctrl->param->motor_base.peak_torque;
-		float kt = ctrl->param->motor_base.kt;
+		float limit = motor_mode_output_peak_torque(ctrl->param);
+		float kt = ctrl->param->motor_base.kt * motor_mode_torque_ratio(ctrl->param);
 		float cl = ctrl->cmd.pt_current_lim;
 		float vl = (ctrl->cmd.pt_vel_lim > 0.0f) ? ctrl->cmd.pt_vel_lim
-		                                                 : ctrl->param->motor_base.max_speed;
+		                                                 : motor_mode_output_max_speed(ctrl->param);
 		float target;
 		float guard_band;
 		float speed_in_torque_dir;

@@ -1,7 +1,7 @@
 /**
  * @file    motor_info.h
  * @brief   MotorInfo 配置参数 API 接口（1024B 整块空间）
- * @date    2026-09-11
+ * @date    2026-10-09
  *
  * @warning 【自动生成文件，请勿手动修改】
  *          本文件由脚本 motor_info_generate.py 根据 motor_info.csv 自动生成，
@@ -40,7 +40,7 @@ extern "C"
 #endif
 
 /* ===== 自动生成元信息 ===== */
-#define MOTOR_INFO_GEN_DATE      "2026-09-11"
+#define MOTOR_INFO_GEN_DATE      "2026-10-09"
 #define MOTOR_INFO_PARAM_COUNT   113
 #define MOTOR_INFO_VERSION_MAJOR 1
 #define MOTOR_INFO_VERSION_MINOR 0
@@ -139,7 +139,7 @@ extern "C"
  */
 	typedef struct __ALIGNED_8
 	{
-		float device_zero;        /* 设备零度 (rad)  [设备机械零点位置] */
+		float device_zero;        /* 关节零位偏移 (rad)  [输出轴零位偏移 0为合法默认值 上电角度除以减速比后减去此值] */
 		uint32_t device_time;     /* 设备生产日期  [设备生产日期 YYYYMMDD格式] */
 		uint32_t can_id;          /* CAN节点ID  [CAN节点ID 0保留为广播] */
 		uint32_t can_baudrate;    /* CAN波特率 (bps)  [CAN经典帧波特率] */
@@ -261,9 +261,10 @@ extern "C"
 			ControlParam_t control;          /* 0x0140  320B  控制参数（三环PID+前馈+滤波） */
 			ProtectCommParam_t protect_comm; /* 0x0280  128B  保护与通信参数（含故障分级阈值/三级使能掩码） */
 			AdvancedAlgoParam_t advanced;    /* 0x0300  128B  高级算法参数（MIT/力控/回零/缓启动） */
-			uint8_t reserved[256];           /* 0x0340  256B  末尾预留 */
+			uint8_t reserved[128];           /* 0x0380  128B  末尾预留 */
 		} blocks;
 	} motor_info_t;                          /* 1024B */
+	typedef char motor_info_area_size_check[(sizeof(motor_info_t) == PARAM_AREA_SIZE) ? 1 : -1];
 
 /* ===== Parameter IDs (CSV Index) ===== */
 #define MOTOR_INFO_PID_CONFIG_VERSION               0u

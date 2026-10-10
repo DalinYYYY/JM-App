@@ -179,8 +179,7 @@ static jm_err_e handle_read(jm_proto_t *p, uint8_t cmd)
 		case JM_CMD_READ_BUS:
 			jm_wr_f32(&o[0], fb.vbus);
 			jm_wr_f32(&o[4], fb.ibus);
-			jm_wr_f32(&o[8], fb.vbus * fb.ibus);
-			n = 12;
+			n = 8; /* Classic CAN single frame; host computes signed Vbus * Ibus. */
 			break;
 		case JM_CMD_READ_TEMPERATURE:
 			jm_wr_f32(&o[0], fb.temp_fet);
@@ -579,6 +578,18 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 		if (len != 0u)
 			return reply_nack(proto, cmd, JM_ERR_LENGTH);
 		return handle_read_debug(proto, cmd);
+	}
+	if (cmd == JM_CMD_POSITION_CONFIG)
+	{
+		uint8_t out[8];
+		jm_err_e e;
+		if (proto->ops == NULL || proto->ops->position_config == NULL)
+			return reply_nack(proto, cmd, JM_ERR_NOT_SUPPORTED);
+		e = proto->ops->position_config(payload, len, out);
+		if (e != JM_ERR_OK)
+			return reply_nack(proto, cmd, e);
+		reply_set(proto, cmd, out, sizeof(out));
+		return JM_ERR_OK;
 	}
 	/* 轮廓参数配置 0x5F：设定与运动分离，经典 CAN 请求/应答均单帧。 */
 	if (cmd == JM_CMD_PROFILE_CONFIG)

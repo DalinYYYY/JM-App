@@ -40,7 +40,7 @@ extern "C"
 	/* 主版本: 不兼容变更(命令码重排/载荷语义改); 次版本: 兼容追加(新命令/新字段);
 	 * 补丁: bug 修复。0xD0 READ_DEV_INFO 应答(FD 模式)携带此版本号。 */
 #define JM_PROTO_VERSION_MAJOR 1
-#define JM_PROTO_VERSION_MINOR 13 /* 1.13: 新增 0x5F 轮廓配置事务；PP 仅保留 8B 带配置版本/序号的控制帧 */
+#define JM_PROTO_VERSION_MINOR 14 /* 1.14: 0x08关节零位/坐标管理；运动量按输出轴；0xC4应答8B */
 #define JM_PROTO_VERSION_PATCH 0
 #define JM_PROTO_VERSION       ((uint16_t)(((JM_PROTO_VERSION_MAJOR) << 8) | (JM_PROTO_VERSION_MINOR)))
 
@@ -148,6 +148,7 @@ extern "C"
 		JM_CMD_DISABLE = 0x05, /* 下使能 */
 		JM_CMD_STOP = 0x06,    /* 停止运行 */
 		JM_CMD_SOFT_RESET = 0x07, /* 软件复位: {magic:u32} 应答ACK后延迟复位(防误触魔数) */
+		JM_CMD_POSITION_CONFIG = 0x08, /* 关节零位/坐标管理，配置命令，不触发运动 */
 
 		/* 运动控制 0x10~0x2F */
 		JM_CMD_OPEN_LOOP = 0x10,         /* 开环电压 ud,uq */

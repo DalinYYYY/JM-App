@@ -8,6 +8,7 @@
  */
 #include "motor_info_calib.h"
 #include "motor_info_storage.h"
+#include "motor_loop.h"
 
 #if defined(USE_DEV_FLASH)
 
@@ -106,6 +107,8 @@ int motor_info_calib_submit_enc_zero(float elec_angle_bias, float enc_offset, in
 	if (rc != 0)
 		return rc;
 	rc = motor_info_write_i32(p, MOTOR_INFO_PID_ENC_DIRECTION, enc_direction);
+	if (rc == 0)
+		motor_loop_position_invalidate(true);
 	return rc;
 }
 
@@ -115,7 +118,10 @@ int motor_info_calib_submit_enc_direction(int32_t enc_direction)
 	motor_info_t *p = get_info_checked();
 	if (p == NULL)
 		return -1;
-	return motor_info_write_i32(p, MOTOR_INFO_PID_ENC_DIRECTION, enc_direction);
+	int rc = motor_info_write_i32(p, MOTOR_INFO_PID_ENC_DIRECTION, enc_direction);
+	if (rc == 0)
+		motor_loop_position_invalidate(true);
+	return rc;
 }
 
 /* ===== L7 置位 is_calibrated ===== */
@@ -142,6 +148,7 @@ int motor_info_calib_reset(void)
 	(void)motor_info_write_f32(p, MOTOR_INFO_PID_ELEC_ANGLE_BIAS, 0.0f);
 	(void)motor_info_write_f32(p, MOTOR_INFO_PID_ENC_OFFSET, 0.0f);
 	(void)motor_info_write_i32(p, MOTOR_INFO_PID_ENC_DIRECTION, 0);
+	motor_loop_position_invalidate(true);
 
 	return 0;
 }
@@ -160,6 +167,7 @@ int motor_info_calib_reset_for_recalibration(void)
 	(void)motor_info_write_f32(p, MOTOR_INFO_PID_ELEC_ANGLE_BIAS, 0.0f);
 	(void)motor_info_write_f32(p, MOTOR_INFO_PID_ENC_OFFSET, 0.0f);
 	(void)motor_info_write_i32(p, MOTOR_INFO_PID_ENC_DIRECTION, 0);  /* 0 视为未标定，apply_info 会 fallback=1 */
+	motor_loop_position_invalidate(true);
 
 	/* 保留：R/Ld/Lq/flux/pole_pairs/kt/inertia（电机本体参数）
 	 *      peak_current/max_speed（运行时限幅参数）

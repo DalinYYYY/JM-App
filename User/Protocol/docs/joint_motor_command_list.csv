@@ -7,6 +7,7 @@
 6,下使能,0x05,Host->Motor,系统控制,无,ACK{state:u8},0,-,-,0x0500|ID,无,CONTROL_MODE_DISABLE  READY/RUN->IDLE伺服失能
 7,停止运行,0x06,Host->Motor,系统控制,无,ACK{state:u8},0,-,-,0x0600|ID,无,CONTROL_MODE_STOP  RUN->READY停运动保持使能
 8,软件复位,0x07,Host->Motor,系统控制,{magic:u32=0x5E7E7E5E},ACK{state:u8},4,小端u32,魔数,0x0700|ID,magic[0:4],应答ACK后安全停机 延迟约200ms执行复位 CAN广播不开放
+131,关节零位坐标管理,0x08,Host->Motor,设备坐标,{op:u8;value:f32?},{op:u8;flags:u8;reserved:u16;value:f32},1/5,小端混合,输出轴rad,0x0800|ID,请求1或5B应答8B单帧,op0查询1当前位置设零并保存2指定旧坐标设零并保存3已知位置恢复圈号 当前位置设零允许IDLE或READY静止 其余修改仅IDLE静止
 9,开环电压,0x10,Host->Motor,运动控制,{ud:f32;uq:f32},ACK,8,小端float,V,0x1000|ID,ud[0:4]uq[4:8],CONTROL_MODE_OPEN_LOOP
 10,电流环,0x11,Host->Motor,运动控制,{id_ref:f32;iq_ref:f32},ACK,8,小端float,A,0x1100|ID,id[0:4]iq[4:8],CONTROL_MODE_CURRENT
 11,力矩环,0x12,Host->Motor,运动控制,{torque:f32},ACK,4,小端float,Nm,0x1200|ID,torque[0:4],CONTROL_MODE_TORQUE 输出端力矩
@@ -97,7 +98,7 @@
 95,读电机状态,0xC1,Host->Motor,反馈查询,无,{top_fsm:u8;run_state:u8;ctrl_mode:u8;enable:u8},0,-,-,0xC100|ID,fsm[0]run[1]mode[2]en[3],对应top_fsm_e/run_state_e
 96,读相电流,0xC2,Host->Motor,反馈查询,无,{ia:f32;ib:f32;ic:f32},0,-,-,0xC200|ID,CAN需分包(12B)或i16压缩(6B)由编译宏决定,三相电流
 97,读DQ电流,0xC3,Host->Motor,反馈查询,无,{id:f32;iq:f32},0,-,-,0xC300|ID,id[0:4]iq[4:8],dq轴电流反馈
-98,读母线信息,0xC4,Host->Motor,反馈查询,无,{vbus:f32;ibus:f32;power:f32},0,-,-,0xC400|ID,CAN分包,母线电压电流功率
+98,读母线信息,0xC4,Host->Motor,反馈查询,无,{vbus:f32;ibus:f32},0,-,-,0xC400|ID,vbus[0:4]ibus[4:8],8B单帧 上位机计算功率Vbus乘Ibus
 99,读温度,0xC5,Host->Motor,反馈查询,无,{temp_fet:f32;temp_motor:f32},0,-,-,0xC500|ID,fet[0:4]mot[4:8],功率管/电机温度
 100,读位置速度,0xC6,Host->Motor,反馈查询,无,{pos:f32;vel:f32},0,-,-,0xC600|ID,pos[0:4]vel[4:8],输出端位置速度
 101,读多圈位置,0xC7,Host->Motor,反馈查询,无,{multiturn:i32;single:f32},0,-,-,0xC700|ID,mt[0:4]sg[4:8],多圈计数+单圈

@@ -54,8 +54,8 @@ extern "C"
 	/* ---------------- 实时反馈数据(读命令的数据源) ---------------- */
 	typedef struct
 	{
-		float pos;           /* 电机端多圈位置 θ_m rad (带符号, ±∞) */
-		float vel;           /* 电机端机械角速度 rad/s */
+		float pos;           /* 关节位置 rad，相对设备零位；有效性查询 0x08 */
+		float vel;           /* 关节角速度 rad/s */
 		float pos_ref;       /* 位置目标 rad */
 		float vel_ref;       /* 速度目标 rad/s */
 		float torque;        /* 输出端力矩 Nm */
@@ -90,6 +90,10 @@ extern "C"
 		/* 0x5F 独立轮廓配置事务；应答最多 8B，可在经典 CAN 单帧返回。 */
 		jm_err_e (*profile_config)(const uint8_t *payload, uint16_t len,
 		                           uint8_t out[8], uint16_t *out_len);
+		/* 0x08: op=0 status, 1 save current zero, 2 save old-coordinate zero,
+		 * 3 restore from known joint position. Reply is always 8B. */
+		jm_err_e (*position_config)(const uint8_t *payload, uint16_t len,
+		                           uint8_t out[8]);
 
 		/* Bode 扫频专用分发(CMD 0x76): 成功启动时写入 ACK{session:u16,
 		 * point_count:u16,duration_x100:u32}; 停止命令 ACK 为空。 */

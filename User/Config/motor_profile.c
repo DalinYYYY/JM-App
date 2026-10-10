@@ -162,6 +162,8 @@ void motor_profile_sync_to_param(motor_param_t *param, const motor_info_t *info)
 	const MotorCalibParam_t *c = &info->blocks.motor_calib;
 	const ProtectCommParam_t *pc = &info->blocks.protect_comm;
 	uint32_t can_id = info->blocks.device.can_id;
+	param->gearbox_param.gear_ratio = c->gear_ratio;
+	param->gearbox_param.gear_efficiency = c->gear_efficiency;
 
 	/* 节点地址由 motor_info 持久化配置统一提供, motor_param 仅保留运行期镜像。 */
 	if (can_id >= 1u && can_id <= 127u)

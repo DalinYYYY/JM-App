@@ -224,7 +224,7 @@ void fault_detect_slow(fault_mgr_t *fm)
 	{
 		if (fault_mgr_is_enabled(FAULT_MOTOR_STALL))
 		{
-			if (fdet_absf(st->motion.velocity_rad_s) < cfg->stall_vel && fdet_absf(st->electrical.iq_meas) > cfg->stall_current_A)
+			if (fdet_absf(st->motion.velocity_rad_s) * sys->motor.param->gearbox_param.gear_ratio < cfg->stall_vel && fdet_absf(st->electrical.iq_meas) > cfg->stall_current_A)
 			{
 				if (fm->stall_cycles < 0xFFFFFFFFu)
 					fm->stall_cycles++;
