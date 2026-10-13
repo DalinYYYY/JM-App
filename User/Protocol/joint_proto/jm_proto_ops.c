@@ -274,6 +274,7 @@ static int app_mode_is_supported(uint8_t cmd)
 		case JM_CMD_PV:
 		case JM_CMD_PT:
 		case JM_CMD_JOG:
+		case JM_CMD_HOMING:
 		case JM_CMD_ZERO_FORCE:
 		case JM_CMD_PASSIVE_TORQUE:
 		case JM_CMD_CALIB_LEVEL1:
@@ -632,6 +633,13 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 
 	if (!app_mode_is_supported(cmd))
 		return JM_ERR_NOT_SUPPORTED;
+	if (cmd == JM_CMD_HOMING)
+	{
+		if (pl == NULL || len != 1u)
+			return JM_ERR_LENGTH;
+		if (pl[0] != 0u)
+			return JM_ERR_NOT_SUPPORTED;
+	}
 	if (motor_loop_get()->position_config_busy && cmd != JM_CMD_IDLE &&
 		cmd != JM_CMD_ESTOP && cmd != JM_CMD_DISABLE && cmd != JM_CMD_STOP)
 		return JM_ERR_BUSY;
@@ -817,6 +825,34 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 			next.vel = jm_rd_f32(&pl[0]);
 			next.torque = jm_rd_f32(&pl[4]);
 			break;
+
+		/* 回零 {method:u8}: method=0 返回已有输出轴坐标 0，不改变 device_zero。
+		 * 复用 PP 轨迹；速度取 motor_info PID169，加减速取已提交 PP 配置，
+		 * 尚未配置 PP 时默认 1 rad/s²。索引/限位/硬停止找原点暂不支持。 */
+		case JM_CMD_HOMING:
+		{
+			const motor_info_t *info = motor_info_storage_get();
+			float speed, max_speed;
+			if (info == NULL)
+			{ ret = JM_ERR_STORAGE_NOT_INIT; goto done; }
+			speed = info->blocks.advanced.homing_speed;
+			max_speed = motor_mode_output_max_speed(motor_loop_get()->sys.motor.param);
+			if (!app_float_is_finite(speed) || speed <= 0.0f ||
+			    !app_float_is_finite(max_speed) || max_speed <= 0.0f)
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			next.pos = 0.0f;
+			next.vel = (speed < max_speed) ? speed : max_speed;
+			next.acc = s_profile_pp_valid ? s_profile_active.value[JM_PROFILE_PP_ACC] : 1.0f;
+			next.dec = s_profile_pp_valid ? s_profile_active.value[JM_PROFILE_PP_DEC] : 1.0f;
+			if (!app_float_is_finite(next.acc) || next.acc <= 0.0f ||
+			    !app_float_is_finite(next.dec) || next.dec <= 0.0f)
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			next.jerk = 0.0f;
+			next.pp_flags = 0u; /* 固定绝对零点 + 梯形，不能继承旧相对位移标志 */
+			next.pp_seq++;
+			next.vel_ff = next.torque = next.torque_ff = 0.0f;
+			break;
+		}
 
 		/* PP: 8B 控制帧引用已提交的 0x5F 配置，UART/CAN 语义一致。 */
 		case JM_CMD_PP:
@@ -1046,6 +1082,8 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 	}
 	*mc = next;
 	motor_loop_set_cmd((ctrl_mode_e)cmd);
+	if (cmd == JM_CMD_HOMING)
+		s_pp_last_seq_valid = 0u; /* 回零占用 PP 规划器后，旧 PP 重发不能吞掉模式接管 */
 	if (cmd == JM_CMD_PP)
 	{
 		s_pp_last_seq_valid = pp_short;

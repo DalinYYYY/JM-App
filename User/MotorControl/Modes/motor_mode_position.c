@@ -1,7 +1,7 @@
 /**
  * @file motor_mode_position.c
  * @brief 位置模式：POSITION / POSITION_VELOCITY / POSITION_TORQUE
- *        轮廓位置模式：PP（梯形/S型速度曲线, 在线轨迹生成）
+ *        轮廓位置模式：PP（梯形/S型速度曲线, 在线轨迹生成）及回到设备零点
  */
 #include "motor_mode.h"
 #include "jm_cmd_def.h"
@@ -186,4 +186,14 @@ void motor_mode_profile_position_run(motor_ctrl_t *ctrl)
 	ref->pos = pp->pos;		/* 目标位置 = 规划位置 */
 	ref->vel_ff = pp->vel;	/* 速度前馈 = 规划速度 */
 	ref->accel = pp->acc;
+}
+
+/** @brief 回到已有设备零点：复用 PP 规划和已调好的位置 PID，到达后保持目标。 */
+void motor_mode_homing_run(motor_ctrl_t *ctrl)
+{
+	motor_mode_profile_position_run(ctrl);
+	/* 清除上一个力控模式的参考，避免 MIT 等遗留前馈叠加到回零位置环。 */
+	ctrl->ref.vel = 0.0f;
+	ctrl->ref.torque = 0.0f;
+	ctrl->ref.torque_ff = 0.0f;
 }

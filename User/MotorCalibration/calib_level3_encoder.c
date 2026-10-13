@@ -44,6 +44,12 @@ static calib_state_e poll_zero_offset(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
 	dev_motor_t *m = io->motor;
+	float align_voltage = calib_cfg_l3_align_voltage_v();
+	if (calib_is_low_r())
+	{
+		const calib_motor_ident_t *ident = calib_motor_ident_get();
+		align_voltage += fminf(CALIB_CFG_L3_ZERO_CURRENT_BOOST_A, ident->peak_current * 0.05f) * ident->r;
+	}
 
 	switch (s_l3.step.cur)
 	{
@@ -55,14 +61,14 @@ static calib_state_e poll_zero_offset(void)
 			 * offset 标错(仅重复标定时触发，首次上电默认 running_dir=1 不触发)。
 			 * case 3 会显式重置为 CW(1)，方向由后续方向标定确定。*/
 			m->encoder.set_dir(&m->encoder, 1);
-			calib_hw_apply_voltage(&s_l3.session, calib_cfg_l3_align_voltage_v(), 0.0f, 0.0f);
+			calib_hw_apply_voltage(&s_l3.session, align_voltage, 0.0f, 0.0f);
 			calib_mgr_set_step(0);
 			calib_step_next(&s_l3.step, 1);
 			calib_mgr_set_step(1);
 			return CALIB_STATE_RUNNING;
 
 		case 1: /* 等待转子稳定对齐 */
-			calib_hw_apply_voltage(&s_l3.session, calib_cfg_l3_align_voltage_v(), 0.0f, 0.0f);
+			calib_hw_apply_voltage(&s_l3.session, align_voltage, 0.0f, 0.0f);
 			if (calib_step_wait(&s_l3.step, calib_cfg_l3_align_ticks()))
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l3.step, 2);
@@ -70,7 +76,7 @@ static calib_state_e poll_zero_offset(void)
 			return CALIB_STATE_RUNNING;
 
 		case 2: /* 多次采样编码器原始角度 */
-			calib_hw_apply_voltage(&s_l3.session, calib_cfg_l3_align_voltage_v(), 0.0f, 0.0f);
+			calib_hw_apply_voltage(&s_l3.session, align_voltage, 0.0f, 0.0f);
 			calib_step_accumulate(&s_l3.step, calib_hw_get_encoder_raw_deg(m));
 			if (s_l3.step.sample_cnt < calib_cfg_l3_sample_count())
 				return CALIB_STATE_RUNNING;

@@ -99,7 +99,7 @@ force_kp,力控比例增益,AdvancedAlgoParam,RW,float,1,0,10000,A/Nm,0x0300,164
 force_ki,力控积分增益,AdvancedAlgoParam,RW,float,0.1,0,10000,A/(Nm·s),0x0300,165,力控积分增益 消除稳态力矩误差
 force_limit,力控力矩限制,AdvancedAlgoParam,RW,float,10,0,1000,Nm,0x0300,166,力控输出力矩上限
 force_control_enable,力控使能,AdvancedAlgoParam,RW,u32_bool,0,0,1,,0x0300,167,力控使能 0禁1启
-homing_method,回零方法,AdvancedAlgoParam,RW,uint32_t,0,0,10,,0x0300,168,回零方式 0当前位置回零 1限位回零
+homing_method,回零方法,AdvancedAlgoParam,RW,uint32_t,0,0,10,,0x0300,168,回零方式 0回到已有设备零点 1~10预留未实现
 homing_speed,回零速度,AdvancedAlgoParam,RW,float,10,0.001,500,rad/s,0x0300,169,回零运动速度
 homing_offset,回零偏移,AdvancedAlgoParam,RW,float,0,-6.283,6.283,rad,0x0300,170,回零后位置偏移补偿
 softstart_valid,缓启动配置有效标志,AdvancedAlgoParam,RW,u32_bool,0,0,1,,0x0300,176,缓启动配置迁移标志 0未配置(用编译期默认) 首次0xA3写入置1

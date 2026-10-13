@@ -766,7 +766,7 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 	}
 
 	/* 标定进度查询 0x97: 直接返回 8 字节详细状态 ACK, 不走 ops->set_mode。
-	 * 字段: state/fail_reason/progress/level/submode/step/step_total/reserved。
+	 * 字段: state/fail_reason/progress/level/submode/step/step_total/detail（原 reserved）。
 	 * 无论 state 为何(空闲/进行/完成/失败)都回 ACK, 由上位机解读。*/
 	if (cmd == JM_CMD_CALIB_QUERY)
 	{
@@ -783,7 +783,7 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 			st.submode,
 			st.step,
 			st.step_total,
-			0u /* reserved */
+			st.detail
 		};
 		reply_set(proto, cmd, body, sizeof(body));
 		return JM_ERR_OK;

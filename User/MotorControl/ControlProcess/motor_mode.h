@@ -64,6 +64,7 @@ void motor_mode_mit_run(motor_ctrl_t *ctrl);              /* MIT */
 void motor_mode_velocity_run(motor_ctrl_t *ctrl);         /* VELOCITY / VELOCITY_TORQUE */
 void motor_mode_position_run(motor_ctrl_t *ctrl);         /* POSITION / POSITION_VELOCITY / POSITION_TORQUE */
 void motor_mode_profile_position_run(motor_ctrl_t *ctrl); /* PP */
+void motor_mode_homing_run(motor_ctrl_t *ctrl);           /* HOMING: 返回已有设备零点 */
 void motor_mode_jog_run(motor_ctrl_t *ctrl);              /* JOG */
 void motor_mode_profile_velocity_run(motor_ctrl_t *ctrl); /* PV */
 void motor_mode_profile_torque_run(motor_ctrl_t *ctrl);   /* PT */

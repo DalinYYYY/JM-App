@@ -15,7 +15,7 @@
  *   错误语义：0=成功，<0=系统错误(未初始化/句柄空)，>0=字段范围越界(透传 motor_info_set_*)。
  *
  * @note        L1 相电流 ADC offset 不入 motor_info（属驱动层运行时校准）。
- *              L4 力矩常数当前是桩实现，无数据可提交，本期不提供 submit API。
+ *              L4 力矩常数由极对数与磁链推算，只提交电机轴 Kt，不乘减速比。
  *
  * @par 三大场景操作手册（启用 USE_DEV_FLASH 的板）
  *
@@ -106,6 +106,16 @@ extern "C"
 	 * @param  pole_pairs  极对数
 	 */
 	int motor_info_calib_submit_pole_pairs(uint32_t pole_pairs);
+
+	/* ===== L4 子模式提交 ===== */
+
+	/**
+	 * @brief  提交 L4.1 电机轴转矩常数，Kt = 1.5*p*flux
+	 * @param  kt  峰值 iq 对应的转矩常数(Nm/A)
+	 * @note   只写 motor_info RAM，需随后 0xEA 固化才能持久化
+	 * @return 0=成功，否则透传 motor_info_dispatch_write 错误码
+	 */
+	int motor_info_calib_submit_kt(float kt);
 
 	/**
 	 * @brief  提交 L6.1 rotor_inertia（轴系转动惯量）标定结果

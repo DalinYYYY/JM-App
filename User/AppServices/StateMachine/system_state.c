@@ -276,7 +276,7 @@ void run_state_switch(system_state_t *sys, run_state_e new_state, uint32_t trans
 	/* 负载模拟模式: 过渡启动前复位运行时状态(相位/计时/加速度估计) */
 	if (new_state >= RUN_STATE_PASSIVE_TORQUE && new_state <= RUN_STATE_IMPACT_LOAD)
 		motor_load_sim_reset(&sys->motor);
-	if (new_state == RUN_STATE_PROFILE_POSITION)
+	if (new_state == RUN_STATE_PROFILE_POSITION || new_state == RUN_STATE_HOMING)
 		sys->motor.pp.active = 0u;
 	/* 所有跨模式切换统一进入过渡管理器。扫频拥有内部时序，
 	 * 由过渡管理器以零时长策略提交，避免插值改变扫频点边界。 */

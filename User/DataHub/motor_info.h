@@ -231,7 +231,7 @@ extern "C"
 		float force_ki;                /* 力控积分增益 (A/(Nm·s))  [力控积分增益 消除稳态力矩误差] */
 		float force_limit;             /* 力控力矩限制 (Nm)  [力控输出力矩上限] */
 		uint32_t force_control_enable; /* 力控使能  [力控使能 0禁1启] */
-		uint32_t homing_method;        /* 回零方法  [回零方式 0当前位置回零 1限位回零] */
+		uint32_t homing_method;        /* 回零方法  [0回到已有设备零点，1~10预留未实现] */
 		float homing_speed;            /* 回零速度 (rad/s)  [回零运动速度] */
 		float homing_offset;           /* 回零偏移 (rad)  [回零后位置偏移补偿] */
 		uint32_t softstart_valid;      /* 缓启动配置有效标志  [缓启动配置迁移标志 0未配置(用编译期默认) 首次0xA3写入置1] */

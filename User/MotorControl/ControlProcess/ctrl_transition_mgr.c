@@ -54,6 +54,7 @@ static void apply_stop_cmd(system_state_t *sys)
 			sys->motor.cmd.torque_ff = 0.0f;
 			break;
 		case RUN_STATE_PROFILE_POSITION:
+		case RUN_STATE_HOMING:
 			sys->motor.cmd.pos = sys->motor.ref.pos;
 			sys->motor.cmd.pp_flags = 0u;
 			sys->motor.cmd.vel_ff = 0.0f;
@@ -98,6 +99,7 @@ bool transition_mgr_on_stop(transition_mgr_t *mgr, system_state_t *sys)
 		case RUN_STATE_POSITION_VELOCITY:
 		case RUN_STATE_POSITION_TORQUE:
 		case RUN_STATE_PROFILE_POSITION:
+		case RUN_STATE_HOMING:
 		case RUN_STATE_VELOCITY:
 		case RUN_STATE_PROFILE_VELOCITY:
 		case RUN_STATE_JOG:
@@ -124,7 +126,7 @@ bool transition_mgr_on_stop(transition_mgr_t *mgr, system_state_t *sys)
 
 	/* 构造零目标 cmd */
 	apply_stop_cmd(sys);
-	if (rs == RUN_STATE_PROFILE_POSITION)
+	if (rs == RUN_STATE_PROFILE_POSITION || rs == RUN_STATE_HOMING)
 		sys->motor.pp.active = 0u;
 
 	mgr->stop_pending = true;
@@ -235,7 +237,8 @@ static void blend_restart(transition_mgr_t *mgr, const motor_ref_t *raw,
  * 过渡器仍每拍将当前目标与源参考混合，并在既定时长内完成切换。 */
 static bool transition_target_is_dynamic(run_state_e mode)
 {
-	return mode == RUN_STATE_PROFILE_POSITION || mode == RUN_STATE_JOG ||
+	return mode == RUN_STATE_PROFILE_POSITION || mode == RUN_STATE_HOMING ||
+	       mode == RUN_STATE_JOG ||
 	       mode == RUN_STATE_PROFILE_VELOCITY || mode == RUN_STATE_PROFILE_TORQUE ||
 	       mode == RUN_STATE_MIT;
 }
@@ -381,7 +384,8 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 			else if (sys->motor.run_state == RUN_STATE_PROFILE_TORQUE)
 				done = done && mgr->profile.torque <= 0.01f &&
 				       mgr->profile.torque >= -0.01f;
-			else if (sys->motor.run_state == RUN_STATE_PROFILE_POSITION)
+			else if (sys->motor.run_state == RUN_STATE_PROFILE_POSITION ||
+			         sys->motor.run_state == RUN_STATE_HOMING)
 				done = done && sys->motor.pp.vel <= 0.5f &&
 				       sys->motor.pp.vel >= -0.5f &&
 				       mgr_absf(sys->motor.pp.target - sys->motor.pp.pos) <= 0.01f;

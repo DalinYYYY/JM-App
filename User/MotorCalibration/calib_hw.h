@@ -28,6 +28,12 @@ void calib_hw_apply_voltage(calib_hw_session_t *s, float ud, float uq, float the
 /* 撤销电压输出（PWM 三相置零）*/
 void calib_hw_apply_zero(struct dev_motor *m);
 
+/* 从已提交的 CCR 占空比重建端电压，按本拍 Park 角度返回 dq 电压(V)。
+ * deadtime_v 是每相死区压降估计(V)，按实际三相电流方向补偿；并非端电压实测。
+ * 虚拟电机直接读取模型电压，不扣死区。母线/时基/角度无效返回 false。 */
+bool calib_hw_get_voltage_dq(const struct dev_motor *m, float deadtime_v,
+                             float *ud, float *uq);
+
 /* 获取编码器原始角度(°) [0,360)，不含 offset/dir 补偿（通过抽象层访问）*/
 float calib_hw_get_encoder_raw_deg(struct dev_motor *m);
 

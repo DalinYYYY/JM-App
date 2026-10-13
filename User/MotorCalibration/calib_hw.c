@@ -96,6 +96,42 @@ void calib_hw_apply_zero(struct dev_motor *m)
 	m->half_bridge.set_3pwm(&m->half_bridge, 0, 0, 0);
 }
 
+bool calib_hw_get_voltage_dq(const struct dev_motor *m, float deadtime_v,
+                             float *ud, float *uq)
+{
+	if (m == NULL || ud == NULL || uq == NULL)
+		return false;
+#if MOTOR_LOOP_ENABLE_DEV_DRIVER
+	float vbus = dev_power_monitor.vbus;
+	float arr = (float)m->half_bridge.autoreload;
+	float c = m->foc.foc_cos;
+	float s = m->foc.foc_sin;
+	if (!isfinite(vbus) || vbus < 1.0f || arr <= 0.0f ||
+	    !isfinite(c) || !isfinite(s) || !isfinite(deadtime_v) || deadtime_v < 0.0f)
+		return false;
+	float va = vbus * (float)m->half_bridge.ccr[0] / arr;
+	float vb = vbus * (float)m->half_bridge.ccr[1] / arr;
+	float vc = vbus * (float)m->half_bridge.ccr[2] / arr;
+	/* 死区损失是三相电流符号的函数，不能把一个标量恒定从 uq 扣除。
+	 * 先在相电压中扣除，再 Clarke/Park；公共中性点项会自然消除。 */
+	va -= (m->foc.current.ia > 0.0f ? deadtime_v :
+	       m->foc.current.ia < 0.0f ? -deadtime_v : 0.0f);
+	vb -= (m->foc.current.ib > 0.0f ? deadtime_v :
+	       m->foc.current.ib < 0.0f ? -deadtime_v : 0.0f);
+	vc -= (m->foc.current.ic > 0.0f ? deadtime_v :
+	       m->foc.current.ic < 0.0f ? -deadtime_v : 0.0f);
+	float alpha = (2.0f / 3.0f) * (va - 0.5f * (vb + vc));
+	float beta = (vb - vc) * (1.0f / 1.732050808f);
+	*ud = alpha * c + beta * s;
+	*uq = beta * c - alpha * s;
+#else
+	(void)deadtime_v;
+	*ud = m->foc.u_dq.d;
+	*uq = m->foc.u_dq.q;
+#endif
+	return isfinite(*ud) && isfinite(*uq);
+}
+
 void calib_hw_apply_voltage_comp(calib_hw_session_t *s, float ud_cmd, float uq_cmd,
                                  float theta, float *ud_act, float *uq_act)
 {

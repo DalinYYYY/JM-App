@@ -67,6 +67,7 @@ bool calib_mgr_start(uint8_t level, uint8_t submode)
 		{
 			s_mgr.status.state = CALIB_STATE_FAILED;
 			s_mgr.status.fail_reason = CALIB_FAIL_DEP_NOT_MET;
+			s_mgr.status.detail = CALIB_DETAIL_NONE;
 			return false;
 		}
 	}
@@ -86,6 +87,7 @@ bool calib_mgr_start(uint8_t level, uint8_t submode)
 	s_mgr.status.submode = submode;
 	s_mgr.status.step = 0;
 	s_mgr.status.fail_reason = CALIB_FAIL_NONE; /* 启动成功，清失败原因 */
+	s_mgr.status.detail = CALIB_DETAIL_NONE;
 	s_global_tick = 0;                          /* 重置全局超时计数 */
 	return true;
 }
@@ -113,6 +115,7 @@ calib_state_e calib_mgr_poll(void)
 	{
 		s_mgr.status.progress = 100;
 		s_mgr.status.fail_reason = CALIB_FAIL_NONE;
+		s_mgr.status.detail = CALIB_DETAIL_NONE;
 		calib_mgr_mark_done(s_mgr.status.level, s_mgr.status.submode);
 	}
 	else if (st == CALIB_STATE_FAILED)
@@ -141,6 +144,11 @@ void calib_mgr_set_fail_reason(calib_fail_reason_e reason)
 	s_mgr.status.fail_reason = reason;
 }
 
+void calib_mgr_set_detail(calib_detail_e detail)
+{
+	s_mgr.status.detail = (uint8_t)detail;
+}
+
 void calib_mgr_set_l7_progress(uint8_t step, uint8_t step_total)
 {
 	s_mgr.status.step = step;
@@ -158,6 +166,7 @@ void calib_mgr_abort(void)
 	s_mgr.status.state = CALIB_STATE_IDLE;
 	s_mgr.status.progress = 0;
 	s_mgr.active_ops = NULL;
+	s_mgr.status.detail = CALIB_DETAIL_NONE;
 }
 
 /* ---- 标定完成标志管理 ---- */

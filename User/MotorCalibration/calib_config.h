@@ -37,16 +37,25 @@
 #define CALIB_CFG_L2_LD_SKIP_TICKS     2u
 #define CALIB_CFG_L2_LQ_SAMPLE_COUNT   30
 #define CALIB_CFG_L2_LQ_SKIP_TICKS     2u
-#define CALIB_CFG_L2_FLUX_SAMPLE_COUNT 200
+#define CALIB_CFG_L2_FLUX_SAMPLE_COUNT 5000 /* 10kHz 下至少 0.5s，避免仅取 20ms 局部波形 */
 
 /* ===================== L2 死区压降估计（与电机无关的保守值）===================== */
 #define CALIB_CFG_L2_R_V_DT_ESTIMATE_V 0.5f
 
 /* ===================== L2 flux 稳速判断（与电机无关）===================== */
-#define CALIB_CFG_L2_FLUX_SPEED_STABLE_WINDOW 50u
+#define CALIB_CFG_L2_FLUX_SPEED_STABLE_WINDOW 1000u /* 10kHz 下连续稳速 100ms */
 #define CALIB_CFG_L2_FLUX_SPEED_STABLE_RATIO  0.05f
 #define CALIB_CFG_L2_FLUX_OMEGA_E_MIN_RAD_S   5.0f
 #define CALIB_CFG_L2_FLUX_SPIN_TIME_S         2.0f
+#define CALIB_CFG_L2_FLUX_MAX_TIME_S          8.0f
+#define CALIB_CFG_L2_FLUX_MIN_ELE_CYCLES      2.0f
+#define CALIB_CFG_L2_FLUX_STD_RATIO_MAX       0.10f
+#define CALIB_CFG_L2_FLUX_D_AXIS_RATIO_MAX    0.25f /* 大 d 轴反电势提示电角度/零位不一致 */
+#define CALIB_CFG_L2_FLUX_SALIENCY_ERR_MAX    0.01f /* |Ld-Lq|*Ipeak / flux 的保守误差界 */
+#define CALIB_CFG_L2_FLUX_CURLOOP_BW_HZ      500.0f
+#define CALIB_CFG_L2_FLUX_SPEEDLOOP_BW_HZ    10.0f
+#define CALIB_CFG_L2_FLUX_SPEED_RAMP_S       0.75f
+#define CALIB_CFG_L2_FLUX_CURRENT_RAMP_S     0.05f
 
 /* ===================== 交流注入采样次数（与电机无关）===================== */
 /* 平均周期数: 噪声按 √N 压缩。5 周期(旧值)对 Ld 小信号方差抑制不足,
@@ -79,6 +88,8 @@
 #define CALIB_CFG_L3_ALIGN_TIME_S 2.0f
 #define CALIB_CFG_L3_SAMPLE_COUNT 100
 #define CALIB_CFG_L3_DIR_TIME_S   1.0f
+/* 仅 L3.1 低阻电机：按 R 增加等效电流，不放大原死区电压裕量。 */
+#define CALIB_CFG_L3_ZERO_CURRENT_BOOST_A 1.0f /* 另限峰值电流的 5% */
 
 /* ===================== 极对数通用范围（与电机型号无关）===================== */
 #define CALIB_CFG_R_MIN_OHM_SAFE 0.01f

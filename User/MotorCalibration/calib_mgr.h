@@ -45,6 +45,9 @@ void calib_mgr_set_step(uint8_t step);
  */
 void calib_mgr_set_fail_reason(calib_fail_reason_e reason);
 
+/* 设置 0x97 细节码，用于区分同一个 fail_reason 下的具体分支。 */
+void calib_mgr_set_detail(calib_detail_e detail);
+
 /**
  * @brief L7 上报序列进度（当前步骤索引 + 总步数）
  * @param step     当前步骤索引（0-based）

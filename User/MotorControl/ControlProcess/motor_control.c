@@ -20,6 +20,7 @@ static const motor_mode_fn s_mode_table[RUN_STATE_MAX] = {
 	[RUN_STATE_VELOCITY] = motor_mode_velocity_run,
 	[RUN_STATE_POSITION] = motor_mode_position_run,
 	[RUN_STATE_PROFILE_POSITION] = motor_mode_profile_position_run,
+	[RUN_STATE_HOMING] = motor_mode_homing_run,
 	[RUN_STATE_POSITION_VELOCITY] = motor_mode_position_run,
 	[RUN_STATE_POSITION_TORQUE] = motor_mode_position_run,
 	[RUN_STATE_VELOCITY_TORQUE] = motor_mode_velocity_run,
@@ -35,7 +36,6 @@ static const motor_mode_fn s_mode_table[RUN_STATE_MAX] = {
 	[RUN_STATE_CUBIC_SPLINE] = motor_mode_legacy_run,
 	[RUN_STATE_TRAPEZOIDAL_TRAJ] = motor_mode_legacy_run,
 	[RUN_STATE_S_CURVE_TRAJ] = motor_mode_legacy_run,
-	[RUN_STATE_HOMING] = motor_mode_legacy_run,
 	[RUN_STATE_ELECTRONIC_GEAR] = motor_mode_legacy_run,
 	[RUN_STATE_ELECTRONIC_CAM] = motor_mode_legacy_run,
 
@@ -134,13 +134,6 @@ void motor_mode_legacy_run(motor_ctrl_t *ctrl)
 		case RUN_STATE_ELECTRONIC_GEAR:
 		case RUN_STATE_ELECTRONIC_CAM:
 			ref->ctrl_type = REF_CTRL_POSITION;
-			ref->pos = ctrl->cmd.pos;
-			ref->vel_ff = ctrl->cmd.vel_ff;
-			break;
-
-		case RUN_STATE_HOMING:
-			ref->ctrl_type = REF_CTRL_POSITION;
-			ref->pos_profile = MOTOR_PID_PROFILE_HOMING;
 			ref->pos = ctrl->cmd.pos;
 			ref->vel_ff = ctrl->cmd.vel_ff;
 			break;

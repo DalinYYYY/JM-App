@@ -34,6 +34,26 @@ typedef enum
 	CALIB_FAIL_ABORTED,         /* 被中止 */
 } calib_fail_reason_e;
 
+/* 0x97 第 8 字节（原 reserved）的细节码，帧长度与主失败码保持不变。
+ * RUNNING 时可描述重采样原因，FAILED 时定位具体失败分支；0=无细节。 */
+typedef enum
+{
+	CALIB_DETAIL_NONE = 0,
+	CALIB_DETAIL_FLUX_SPEED_UNSTABLE = 1,
+	CALIB_DETAIL_FLUX_SPEED_LOW = 2,
+	CALIB_DETAIL_FLUX_NONFINITE = 3,
+	CALIB_DETAIL_FLUX_VOLTAGE_INVALID = 4,
+	CALIB_DETAIL_FLUX_EMF_NONPOSITIVE = 5,
+	CALIB_DETAIL_FLUX_VARIANCE_HIGH = 6,
+	CALIB_DETAIL_FLUX_D_AXIS_MISMATCH = 7,
+	CALIB_DETAIL_FLUX_PARAM_INVALID = 8,
+	CALIB_DETAIL_FLUX_POLE_PAIRS_MISMATCH = 9,
+	CALIB_DETAIL_FLUX_RESULT_INVALID = 10,
+	CALIB_DETAIL_FLUX_SUBMIT_FAILED = 11,
+	CALIB_DETAIL_FLUX_NOT_STABLE = 12,
+	CALIB_DETAIL_FLUX_DRIVE_LIMIT = 13, /* 限流/限压下无法达到目标转速 */
+} calib_detail_e;
+
 /* ===================== 标定级别常量 ===================== */
 #define CALIB_LEVEL1_DRIVER    1 /* 驱动硬件底层 */
 #define CALIB_LEVEL2_MOTOR     2 /* 电机电气身份 */
@@ -98,6 +118,7 @@ typedef struct
 	uint8_t submode;                 /* 当前子模式 */
 	uint8_t step;                    /* 当前步骤（L7 全自动用，单步标定为 0） */
 	uint8_t step_total;              /* L7 全自动序列总步数（其他 level=0）*/
+	uint8_t detail;                  /* 辅助细节码，见 calib_detail_e */
 } calib_status_t;
 
 /* ===================== 级别模块 ops 函数表 =====================

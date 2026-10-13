@@ -235,7 +235,7 @@ typedef struct __ALIGNED_4 {
     uint32_t force_control_enable;  // 0:禁用 1:启用
 
     // 回零参数
-    uint32_t homing_method;         // 0:当前位置回零 1:限位回零
+    uint32_t homing_method;         // 0:回到已有设备零点；1~10:预留未实现
     float homing_speed;             // 回零速度 (rad/s)
     float homing_offset;            // 回零偏移 (rad)
 

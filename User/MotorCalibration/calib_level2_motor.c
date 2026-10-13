@@ -18,6 +18,9 @@
 #include "calib_validate.h"
 #include "motor_info_calib.h"
 #include "calib_ac_injection.h" /* 交流注入法（低阻电机 R/Ld 辨识）*/
+#if defined(USE_DEV_FLASH)
+#include "motor_info_storage.h"
+#endif
 
 /* ===================== 模块私有状态（合并为单一结构体）===================== */
 static struct
@@ -42,6 +45,34 @@ static struct
 	float ac_r_result;       /* 交流注入法 R 结果(诊断用) */
 	float ac_ld_result;      /* 交流注入法 Ld 结果(诊断用) */
 	uint8_t ac_dir_inverted; /* 电流方向修正标志: 1=检测到电流反向并已修正 */
+	/* flux 会话：所有跨 poll 的保存值必须放在上下文，不能使用自动局部变量。 */
+	calib_motor_ident_t flux_ident;
+	float flux_dt;
+	uint32_t flux_elapsed;
+	uint32_t flux_stable_ticks;
+	float flux_speed_ref;
+	float flux_ele_travel;
+	float flux_sum_sq;
+	float flux_sum_we;
+	float flux_sum_ed;
+	float flux_sum_eq;
+	float flux_id_start;
+	float flux_iq_start;
+	uint8_t flux_dt_comp_saved;
+	bool flux_active;
+	bool flux_vector_mode; /* 磁阻差异足够小时用反电势幅值，避免仅取 q 投影 */
+	calib_state_e flux_terminal;
+	calib_detail_e flux_last_issue;
+	/* 独立于正常运行 PID 的本地速度/双轴电流 PI，不以旧磁链作电压前馈。 */
+	float flux_target_speed;
+	float flux_ramp_speed;
+	float flux_current_limit;
+	float flux_speed_kp, flux_speed_ki, flux_speed_integ;
+	float flux_cur_kp_d, flux_cur_kp_q, flux_cur_ki;
+	float flux_cur_integ_d, flux_cur_integ_q, flux_iq_ref;
+	bool flux_drive_limited;
+	/* 冻结最后一次采样/结果，供调试器区分电压、转速与零位问题。单位 V/A/rad/s/Wb。 */
+	volatile struct { float ud, uq, id, iq, omega_e, ed, eq, result, std_ratio; } flux_diag;
 } s_l2;
 
 /* ===================== R 辨识 =====================
@@ -542,162 +573,322 @@ static calib_state_e poll_inductance_q(void)
 	}
 }
 
-/* flux 标定用的死区电压（实测派生，替代固定 0.75V 估计）*/
-static float flux_deadtime_v(void)
+/* 磁链：使用已提交的 PWM 电压、稳速窗口和完整 dq 方程。
+ * e_q = u_q - R*i_q - we*Ld*i_d - Lq*di_q/dt = we*flux。
+ * e_d = u_d - R*i_d + we*Lq*i_q - Ld*di_d/dt 应接近零；
+ * Ld≈Lq 时取完整反电势幅值；显著凸极电机仍要求坐标对齐。 */
+static void flux_cleanup(void)
 {
-	return calib_deadtime_voltage_v();
+	const calib_io_t *io = calib_mgr_get_io();
+	if (io != NULL && io->motor != NULL)
+		calib_hw_apply_zero(io->motor);
+	if (s_l2.flux_active && io != NULL && io->param != NULL)
+		io->param->current_loop.deadtime_comp_enable = s_l2.flux_dt_comp_saved;
+	s_l2.flux_active = false;
 }
 
-/* ===================== flux 辨识（反电势法）=====================
- * 正常阻值电机(R ≥ 0.5Ω)：开环电压驱动稳速 + 反电势法
- *   STEP 0: 施加 uq 驱动电机转动（theta 跟随实时电角度，不替换回调）
- *   STEP 1: 等待稳速（calib_cfg_l2_flux_spin_ticks()）
- *   STEP 2: 多次采样 flux_k = (uq - R*iq) / omega_e 取平均
- *   STEP 3: flux = avg，校验后写入，完成
- *
- *   公式：稳速时 uq ≈ R*iq + omega_e*flux（忽略 Lq*diq/dt 稳态为 0）
- *         omega_e = omega_m * pole_pairs
- *
- * 低阻电机(R < 0.5Ω)：死区补偿驱动 + 反电势法 + 失败回退默认值
- *   低阻电机 spin_voltage ≈ R*iq + flux*pp*omega ≈ 0.38V < 死区 0.5V，
- *   电机无法转起，omega_e≈0，flux 计算除零或负值。
- *   修复：spin_voltage 加实测死区电压（V_dt = t_dt×f_pwm×Vbus），
- *   使实际加到绕组的电压进入线性区；flux 计算时对称扣除。
- *   旧实现固定扣 0.75V（按 24V 母线估计），48V 母线下实际死区仅 0.24V，
- *   多扣 0.51V 直接把 flux 读数压低 ~44%（0.006→0.0033 实测）。
- *   若仍失败（电机未转起或 flux 计算异常），回退 motor_info 默认 flux。
- *
- *   注意：本子模式不调 calib_hw_enter（需保留实时电角度回调让电机转动），
- *         直接用 calib_hw_apply_voltage 传 m->motor_param.ele_radian 作为 theta。
- *         标定期间关闭运行期死区补偿（param->current_loop.deadtime_comp_enable），
- *         保持"标定环境 = 无补偿原始系统"与显式扣除模型匹配，退出时恢复。
- * ============================================================ */
+static calib_state_e flux_finish(calib_state_e state, calib_fail_reason_e reason)
+{
+	flux_cleanup();
+	s_l2.flux_terminal = state;
+	if (state == CALIB_STATE_FAILED)
+		calib_mgr_set_fail_reason(reason);
+	return state;
+}
+
+static calib_state_e flux_fail(calib_fail_reason_e reason, calib_detail_e detail)
+{
+	calib_mgr_set_detail(detail);
+	return flux_finish(CALIB_STATE_FAILED, reason);
+}
+
+/* 一次瞬时扰动不代表整个标定失败，但须丢弃整个窗口，不能只挑正样本。
+ * 保留总运行时间和原配置，重新等稳速；持续扰动仍由 8s 时限中止。 */
+static calib_state_e flux_restart_window(calib_detail_e detail)
+{
+	calib_step_reset(&s_l2.step);
+	calib_step_next(&s_l2.step, 1);
+	s_l2.flux_stable_ticks = 0u;
+	s_l2.flux_ele_travel = 0.0f;
+	s_l2.flux_sum_sq = 0.0f;
+	s_l2.flux_sum_we = 0.0f;
+	s_l2.flux_sum_ed = 0.0f;
+	s_l2.flux_sum_eq = 0.0f;
+	s_l2.flux_last_issue = detail;
+	calib_mgr_set_step(1);
+	calib_mgr_set_detail(detail);
+	return CALIB_STATE_RUNNING;
+}
+
+/* 先刷新 ADC/Park，再读取此前已提交的 PWM 电压。 */
+static calib_fail_reason_e flux_read_sample(dev_motor_t *m)
+{
+	m->phase_current.update(&m->phase_current);
+	m->foc.clarke(&m->foc);
+	m->foc.park(&m->foc);
+	float id = m->foc.i_dq.d, iq = m->foc.i_dq.q;
+	float omega_m = m->motor_param.slide_rad_s, ud, uq;
+	if (!isfinite(id) || !isfinite(iq) || !isfinite(omega_m))
+	{
+		calib_mgr_set_detail(CALIB_DETAIL_FLUX_NONFINITE);
+		return CALIB_FAIL_SAMPLE_ABNORMAL;
+	}
+	if (!calib_hw_get_voltage_dq(m, calib_deadtime_voltage_v(), &ud, &uq))
+	{
+		calib_mgr_set_detail(CALIB_DETAIL_FLUX_VOLTAGE_INVALID);
+		return CALIB_FAIL_SAMPLE_ABNORMAL;
+	}
+	if (id * id + iq * iq > s_l2.flux_ident.peak_current * s_l2.flux_ident.peak_current)
+	{
+		calib_mgr_set_detail(CALIB_DETAIL_NONE);
+		return CALIB_FAIL_OVER_CURRENT;
+	}
+	if (fabsf(omega_m) > s_l2.flux_ident.max_speed)
+	{
+		calib_mgr_set_detail(CALIB_DETAIL_NONE);
+		return CALIB_FAIL_OVER_SPEED;
+	}
+	s_l2.flux_diag.ud = ud; s_l2.flux_diag.uq = uq;
+	s_l2.flux_diag.id = id; s_l2.flux_diag.iq = iq;
+	s_l2.flux_diag.omega_e = omega_m * (float)s_l2.flux_ident.pole_pairs;
+	return CALIB_FAIL_NONE;
+}
+
+static float flux_clamp(float x, float limit)
+{
+	return x > limit ? limit : x < -limit ? -limit : x;
+}
+
+static bool flux_drive_init(const calib_io_t *io)
+{
+	float j = io->param->motor_base.inertia;
+	float kt = io->param->motor_base.kt;
+	float limit = calib_test_current_actual_a();
+#if defined(USE_DEV_FLASH)
+	const motor_info_t *info = motor_info_storage_get();
+	if (info != NULL)
+	{
+		j = info->blocks.motor_calib.rotor_inertia;
+		kt = info->blocks.motor_calib.torque_constant;
+		float configured = info->blocks.motor_calib.calibration_current;
+		if (isfinite(configured) && configured > 0.0f && configured < limit)
+			limit = configured;
+	}
+#endif
+	/* J/Kt 仅用于调速增益；不参与磁链结果方程，也不使用反电势前馈。 */
+	if (!isfinite(kt) || kt <= 0.0f)
+		kt = 1.5f * (float)s_l2.flux_ident.pole_pairs * s_l2.flux_ident.flux;
+	if (!isfinite(j) || j <= 0.0f || !isfinite(kt) || kt <= 0.0f ||
+	    !isfinite(limit) || limit <= 0.0f)
+		return false;
+	if (limit > 0.5f * s_l2.flux_ident.peak_current)
+		limit = 0.5f * s_l2.flux_ident.peak_current;
+	s_l2.flux_current_limit = limit;
+	s_l2.flux_target_speed = calib_cfg_l2_flux_target_speed_clamped_rad_s();
+	if (!isfinite(s_l2.flux_target_speed) || s_l2.flux_target_speed <= 0.0f ||
+	    s_l2.flux_target_speed >= s_l2.flux_ident.max_speed)
+		return false;
+	float wc = 6.283185307f * CALIB_CFG_L2_FLUX_SPEEDLOOP_BW_HZ;
+	s_l2.flux_speed_kp = fminf(j * wc / kt, 0.5f);
+	s_l2.flux_speed_ki = fminf(j * wc * wc / (4.0f * kt), 10.0f);
+	wc = 6.283185307f * fminf(CALIB_CFG_L2_FLUX_CURLOOP_BW_HZ, 0.05f / s_l2.flux_dt);
+	s_l2.flux_cur_kp_d = wc * s_l2.flux_ident.ld;
+	s_l2.flux_cur_kp_q = wc * s_l2.flux_ident.lq;
+	s_l2.flux_cur_ki = wc * s_l2.flux_ident.r;
+	if (!isfinite(s_l2.flux_speed_kp) || !isfinite(s_l2.flux_speed_ki) ||
+	    !isfinite(s_l2.flux_cur_kp_d) || !isfinite(s_l2.flux_cur_kp_q) ||
+	    !isfinite(s_l2.flux_cur_ki))
+		return false;
+	s_l2.flux_ramp_speed = s_l2.flux_speed_integ = s_l2.flux_iq_ref = 0.0f;
+	s_l2.flux_cur_integ_d = s_l2.flux_cur_integ_q = 0.0f;
+	s_l2.flux_drive_limited = false;
+	return true;
+}
+
+/* id=0，速度 PI 给出受限 iq。电压限幅后回算积分，避免持续饱和。
+ * 只用 R/L 解耦；旧 flux/Kt 不会作为已知反电势代入采样。 */
+static bool flux_drive(dev_motor_t *m)
+{
+	float dt = s_l2.flux_dt, limit = s_l2.flux_current_limit;
+	s_l2.flux_ramp_speed = fminf(s_l2.flux_target_speed,
+	    s_l2.flux_ramp_speed + s_l2.flux_target_speed * dt / CALIB_CFG_L2_FLUX_SPEED_RAMP_S);
+	float err = s_l2.flux_ramp_speed - m->motor_param.slide_rad_s;
+	float integ = flux_clamp(s_l2.flux_speed_integ + s_l2.flux_speed_ki * err * dt, limit);
+	float raw_iq = s_l2.flux_speed_kp * err + integ;
+	float iq_cmd = flux_clamp(raw_iq, limit);
+	if (fabsf(raw_iq) <= limit || err * raw_iq < 0.0f)
+		s_l2.flux_speed_integ = integ;
+	float slew = limit * dt / CALIB_CFG_L2_FLUX_CURRENT_RAMP_S;
+	s_l2.flux_iq_ref += flux_clamp(iq_cmd - s_l2.flux_iq_ref, slew);
+	float id = s_l2.flux_diag.id, iq = s_l2.flux_diag.iq, we = s_l2.flux_diag.omega_e;
+	float err_d = -id, err_q = s_l2.flux_iq_ref - iq;
+	float vd_ff = -we * s_l2.flux_ident.lq * iq;
+	float vq_ff = we * s_l2.flux_ident.ld * id;
+	float ud = s_l2.flux_cur_kp_d * err_d + s_l2.flux_cur_integ_d +
+	           s_l2.flux_cur_ki * err_d * dt + vd_ff;
+	float uq = s_l2.flux_cur_kp_q * err_q + s_l2.flux_cur_integ_q +
+	           s_l2.flux_cur_ki * err_q * dt + vq_ff;
+	float mag = sqrtf(ud * ud + uq * uq);
+	if (!isfinite(ud) || !isfinite(uq) || !isfinite(mag) || !isfinite(raw_iq))
+		return false;
+	if (mag > CALIB_CFG_MAX_VOLTAGE_MAG_V)
+	{
+		float scale = CALIB_CFG_MAX_VOLTAGE_MAG_V / mag;
+		ud *= scale; uq *= scale;
+	}
+	s_l2.flux_cur_integ_d = flux_clamp(ud - vd_ff - s_l2.flux_cur_kp_d * err_d,
+	                                 CALIB_CFG_MAX_VOLTAGE_MAG_V);
+	s_l2.flux_cur_integ_q = flux_clamp(uq - vq_ff - s_l2.flux_cur_kp_q * err_q,
+	                                 CALIB_CFG_MAX_VOLTAGE_MAG_V);
+	s_l2.flux_drive_limited = fabsf(raw_iq) >= limit || mag >= CALIB_CFG_MAX_VOLTAGE_MAG_V;
+	calib_hw_apply_voltage(&s_l2.session, ud, uq, m->motor_param.ele_radian);
+	return true;
+}
+
+/* 预热至少 2s、连续稳速 100ms，再覆盖至少 0.5s 和 2 个电周期。
+ * 用窗口端点积分扣除 L*di/dt，检查方差及 d 轴一致性。
+ * 所有失败/中止保留旧磁链并恢复配置，无默认值假成功回退。 */
 static calib_state_e poll_flux_linkage(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
+	if (s_l2.flux_terminal != CALIB_STATE_RUNNING)
+		return s_l2.flux_terminal;
+	if (io == NULL || io->motor == NULL || io->param == NULL)
+		return flux_fail(CALIB_FAIL_DEP_NOT_MET, CALIB_DETAIL_FLUX_PARAM_INVALID);
 	dev_motor_t *m = io->motor;
-	uint8_t dt_comp_saved = 0;
-
-	/* 低阻电机 spin_voltage 加实测死区电压（对称扣除见 STEP 2）*/
-	float spin_v = calib_cfg_l2_flux_spin_voltage_v();
-	if (calib_is_low_r())
-		spin_v += flux_deadtime_v();
-
+	if (s_l2.step.cur != 0 && ++s_l2.flux_elapsed * s_l2.flux_dt > CALIB_CFG_L2_FLUX_MAX_TIME_S)
+	{
+		if (s_l2.flux_drive_limited)
+			return flux_fail(CALIB_FAIL_TIMEOUT, CALIB_DETAIL_FLUX_DRIVE_LIMIT);
+		if (s_l2.flux_last_issue != CALIB_DETAIL_NONE)
+			return flux_fail(CALIB_FAIL_TIMEOUT, s_l2.flux_last_issue);
+		return flux_fail(fabsf(s_l2.flux_diag.omega_e) < CALIB_CFG_L2_FLUX_OMEGA_E_MIN_RAD_S
+		                 ? CALIB_FAIL_MOTOR_STUCK : CALIB_FAIL_TIMEOUT, CALIB_DETAIL_FLUX_NOT_STABLE);
+	}
 	switch (s_l2.step.cur)
 	{
-		case 0:                              /* 初始化会话（仅记录 motor 指针，不替换回调）*/
+		case 0:
+		{
+			s_l2.flux_ident = *calib_motor_ident_get();
+			const calib_motor_ident_t *p = &s_l2.flux_ident;
+			if (!isfinite(s_l2.flux_dt) || s_l2.flux_dt <= 0.0f ||
+			    !isfinite(p->r) || p->r <= 0.0f || !isfinite(p->ld) || p->ld <= 0.0f ||
+			    !isfinite(p->lq) || p->lq <= 0.0f || !isfinite(p->flux) || p->flux <= 0.0f ||
+			    !isfinite(p->peak_current) || p->peak_current <= 0.0f ||
+			    !isfinite(p->max_speed) || p->max_speed <= 0.0f ||
+			    p->pole_pairs == 0u || p->pole_pairs > 128u)
+				return flux_fail(CALIB_FAIL_DEP_NOT_MET, CALIB_DETAIL_FLUX_PARAM_INVALID);
+			if (m->motor_param.poles != p->pole_pairs)
+				return flux_fail(CALIB_FAIL_DEP_NOT_MET, CALIB_DETAIL_FLUX_POLE_PAIRS_MISMATCH);
+			s_l2.flux_vector_mode = fabsf(p->ld - p->lq) * p->peak_current <=
+			                        CALIB_CFG_L2_FLUX_SALIENCY_ERR_MAX * p->flux;
 			s_l2.session.motor = m;
-			s_l2.session.orig_ele_cb = NULL; /* 标记不替换 */
+			s_l2.session.orig_ele_cb = NULL; /* 保留实时电角度回调 */
 			s_l2.session.forced_ele_angle = 0.0f;
-			s_l2.test_voltage = spin_v;
-			/* 标定期间关闭运行期死区补偿（若开启会与显式扣除模型重复计账）*/
-			dt_comp_saved = io->param->current_loop.deadtime_comp_enable;
-			io->param->current_loop.deadtime_comp_enable = 0;
-			calib_mgr_set_step(0);
-			calib_step_next(&s_l2.step, 1);
-			calib_mgr_set_step(1);
-			return CALIB_STATE_RUNNING;
-
-		case 1:                                      /* 驱动转动，等待稳速 */
-		{
-			float theta = m->motor_param.ele_radian; /* 跟随实时电角度 */
-			calib_hw_apply_voltage(&s_l2.session, 0.0f, s_l2.test_voltage, theta);
-			if (calib_step_wait(&s_l2.step, calib_cfg_l2_flux_spin_ticks()))
-				return CALIB_STATE_RUNNING;
-			calib_step_next(&s_l2.step, 2);
-			calib_mgr_set_step(2);
+			if (!flux_drive_init(io))
+				return flux_fail(CALIB_FAIL_OUT_OF_RANGE, CALIB_DETAIL_FLUX_PARAM_INVALID);
+			s_l2.flux_dt_comp_saved = io->param->current_loop.deadtime_comp_enable;
+			s_l2.flux_active = true;
+			io->param->current_loop.deadtime_comp_enable = 0u;
+			s_l2.flux_stable_ticks = 0u;
+			s_l2.flux_ele_travel = s_l2.flux_sum_sq = s_l2.flux_sum_we = 0.0f;
+			s_l2.flux_sum_ed = s_l2.flux_sum_eq = 0.0f;
+			s_l2.flux_diag.result = s_l2.flux_diag.std_ratio = 0.0f;
+			calib_step_next(&s_l2.step, 1); calib_mgr_set_step(1);
 			return CALIB_STATE_RUNNING;
 		}
-
-		case 2: /* 稳态采样 */
+		case 1:
+		case 2:
 		{
-			float theta = m->motor_param.ele_radian;
-			calib_hw_apply_voltage(&s_l2.session, 0.0f, s_l2.test_voltage, theta);
-			m->foc.clarke(&m->foc);
-			m->foc.park(&m->foc);
-			float iq = m->foc.i_dq.q;
-			float omega_m = m->motor_param.slide_rad_s;
-			/* 从 motor_info 读取 pole_pairs（与 calib_config_runtime 一致）*/
-			uint32_t pp = calib_motor_ident_get()->pole_pairs;
-			float omega_e = omega_m * (float)pp;
-			/* omega_e 过小则跳过（电机未转起）*/
-			if (isfinite(omega_e) && fabsf(omega_e) > 1.0f && isfinite(iq))
+			calib_fail_reason_e reason = flux_read_sample(m);
+			if (reason != CALIB_FAIL_NONE) return flux_finish(CALIB_STATE_FAILED, reason);
+			float we = s_l2.flux_diag.omega_e;
+			/* 读回已施加电压后再提交下一拍；CCR 读回包含软件/调制/半桥限幅。 */
+			if (!flux_drive(m))
+				return flux_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_FLUX_NONFINITE);
+			if (s_l2.step.cur == 1)
 			{
-				float R = calib_motor_ident_get()->r;
-				/* 完整稳态方程 uq = R·iq + ωe·Ld·id + ωe·flux:
-				 * 开环电压驱动下电流滞后电压 γ=atan(ωe·L/R), 产生
-				 * id ≈ +0.25·iq 的 d 轴分量, 漏扣 ωe·Ld·id 项会把
-				 * flux 读数拉低 Ld·id(实测约 3e-4, 占读数 ~7%)。
-				 * id 取本拍 park 实测值, Ld 用标定值。*/
-				float uq_eff = s_l2.test_voltage;
-				if (calib_is_low_r())
-					uq_eff -= flux_deadtime_v();
-				float id_m = m->foc.i_dq.d;
-				float Ld = calib_motor_ident_get()->ld;
-				float flux_k = (uq_eff - R * iq) / omega_e - Ld * id_m;
-				if (isfinite(flux_k) && flux_k > 0.0f)
-					calib_step_accumulate(&s_l2.step, flux_k);
-			}
-			if (s_l2.step.sample_cnt < calib_cfg_l2_flux_sample_count())
-				return CALIB_STATE_RUNNING;
-			calib_step_next(&s_l2.step, 3);
-			calib_mgr_set_step(3);
-			return CALIB_STATE_RUNNING;
-		}
-
-		case 3:                     /* 校验，写入，撤销电压 */
-		{
-			calib_hw_apply_zero(m); /* 直接置零 PWM（未替换回调，无需 exit 恢复）*/
-			io->param->current_loop.deadtime_comp_enable = dt_comp_saved; /* 恢复死区补偿 */
-			if (s_l2.step.sample_cnt == 0)
-			{
-				/* 低阻电机可能因未转起导致无采样，回退默认 flux */
-				if (calib_is_low_r())
+				float target_we = s_l2.flux_target_speed * (float)s_l2.flux_ident.pole_pairs;
+				if (we < CALIB_CFG_L2_FLUX_OMEGA_E_MIN_RAD_S ||
+				    fabsf(we - target_we) > CALIB_CFG_L2_FLUX_SPEED_STABLE_RATIO * target_we)
+					s_l2.flux_stable_ticks = 0u;
+				else if (s_l2.flux_stable_ticks == 0u || fabsf(we - s_l2.flux_speed_ref) >
+				         CALIB_CFG_L2_FLUX_SPEED_STABLE_RATIO * s_l2.flux_speed_ref)
 				{
-					float default_flux = calib_motor_ident_get()->flux;
-					if (isfinite(default_flux) && default_flux > 0.0f
-					    && calib_validate_flux(default_flux))
-					{
-						(io->param)->motor_base.flux = default_flux;
-						calib_mgr_mark_done(CALIB_LEVEL2_MOTOR, CALIB_L2_FLUX_LINKAGE);
-						calib_step_reset(&s_l2.step);
-						return CALIB_STATE_DONE;
-					}
+					s_l2.flux_speed_ref = we; s_l2.flux_stable_ticks = 1u;
 				}
-				calib_mgr_set_fail_reason(CALIB_FAIL_SAMPLE_ABNORMAL);
-				return CALIB_STATE_FAILED;
+				else if (s_l2.flux_stable_ticks < CALIB_CFG_L2_FLUX_SPEED_STABLE_WINDOW)
+					++s_l2.flux_stable_ticks;
+				if (s_l2.flux_elapsed * s_l2.flux_dt < CALIB_CFG_L2_FLUX_SPIN_TIME_S ||
+				    s_l2.flux_stable_ticks < CALIB_CFG_L2_FLUX_SPEED_STABLE_WINDOW)
+					return CALIB_STATE_RUNNING;
+				s_l2.flux_id_start = s_l2.flux_diag.id; s_l2.flux_iq_start = s_l2.flux_diag.iq;
+				/* 闭环围绕目标速度摆动，窗口基准固定在目标，避免把一侧
+				 * 波峰/波谷锁成中心而误拒绝另一侧正常的 ±5% 波动。 */
+				s_l2.flux_speed_ref = target_we;
+				calib_mgr_set_detail(CALIB_DETAIL_NONE);
+				calib_step_next(&s_l2.step, 2); calib_mgr_set_step(2);
+				return CALIB_STATE_RUNNING;
 			}
-			float flux = calib_step_average(&s_l2.step);
+			if (we < CALIB_CFG_L2_FLUX_OMEGA_E_MIN_RAD_S)
+				return flux_restart_window(CALIB_DETAIL_FLUX_SPEED_LOW);
+			if (fabsf(we - s_l2.flux_speed_ref) >
+			    CALIB_CFG_L2_FLUX_SPEED_STABLE_RATIO * s_l2.flux_speed_ref)
+				return flux_restart_window(CALIB_DETAIL_FLUX_SPEED_UNSTABLE);
+			float id = s_l2.flux_diag.id, iq = s_l2.flux_diag.iq;
+			float ed = s_l2.flux_diag.ud - s_l2.flux_ident.r * id + we * s_l2.flux_ident.lq * iq;
+			float eq = s_l2.flux_diag.uq - s_l2.flux_ident.r * iq - we * s_l2.flux_ident.ld * id;
+			float flux_k = (s_l2.flux_vector_mode ? sqrtf(ed * ed + eq * eq) : eq) / we;
+			if (!isfinite(flux_k) || !isfinite(ed))
+				return flux_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_FLUX_NONFINITE);
+			if (flux_k <= 0.0f)
+				return flux_restart_window(CALIB_DETAIL_FLUX_EMF_NONPOSITIVE);
+			calib_step_accumulate(&s_l2.step, flux_k);
+			s_l2.flux_sum_sq += flux_k * flux_k; s_l2.flux_sum_we += we;
+			s_l2.flux_sum_ed += ed; s_l2.flux_sum_eq += eq;
+			s_l2.flux_ele_travel += we * s_l2.flux_dt;
+			if (s_l2.step.sample_cnt < calib_cfg_l2_flux_sample_count() ||
+			    s_l2.flux_ele_travel < CALIB_CFG_L2_FLUX_MIN_ELE_CYCLES * 6.283185307f)
+				return CALIB_STATE_RUNNING;
+			calib_step_next(&s_l2.step, 3); calib_mgr_set_step(3);
+			return CALIB_STATE_RUNNING;
+		}
+		case 3:
+		{
+			float n = (float)s_l2.step.sample_cnt;
+			float sum_eq = s_l2.flux_sum_eq - s_l2.flux_ident.lq *
+			               (s_l2.flux_diag.iq - s_l2.flux_iq_start) / s_l2.flux_dt;
+			float sum_ed = s_l2.flux_sum_ed - s_l2.flux_ident.ld *
+			               (s_l2.flux_diag.id - s_l2.flux_id_start) / s_l2.flux_dt;
+			float flux = (s_l2.flux_vector_mode ? sqrtf(sum_ed * sum_ed + sum_eq * sum_eq)
+			                                  : sum_eq) / s_l2.flux_sum_we;
+			float mean = calib_step_average(&s_l2.step);
+			float variance = s_l2.flux_sum_sq / n - mean * mean;
+			if (variance < 0.0f) variance = 0.0f;
+			s_l2.flux_diag.ed = sum_ed / n; s_l2.flux_diag.eq = sum_eq / n;
+			s_l2.flux_diag.result = flux; /* 候选值，质量失败时不提交 */
+			s_l2.flux_diag.std_ratio = sqrtf(variance) / mean;
+			if (!isfinite(flux) || !isfinite(s_l2.flux_diag.std_ratio))
+				return flux_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_FLUX_NONFINITE);
+			if (s_l2.flux_diag.std_ratio > CALIB_CFG_L2_FLUX_STD_RATIO_MAX)
+				return flux_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_FLUX_VARIANCE_HIGH);
+			/* 对实际候选磁链再次验证误差界，避免旧配置偏大而误启矢量模式。 */
+			if (s_l2.flux_vector_mode && fabsf(s_l2.flux_ident.ld - s_l2.flux_ident.lq) *
+			    s_l2.flux_ident.peak_current > CALIB_CFG_L2_FLUX_SALIENCY_ERR_MAX * flux)
+				return flux_fail(CALIB_FAIL_DEP_NOT_MET, CALIB_DETAIL_FLUX_PARAM_INVALID);
+			if (!s_l2.flux_vector_mode && fabsf(sum_ed) > CALIB_CFG_L2_FLUX_D_AXIS_RATIO_MAX * fabsf(sum_eq))
+				return flux_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_FLUX_D_AXIS_MISMATCH);
 			if (!calib_validate_flux(flux))
-			{
-				/* 低阻电机 flux 计算异常，回退默认值 */
-				if (calib_is_low_r())
-				{
-					float default_flux = calib_motor_ident_get()->flux;
-					if (isfinite(default_flux) && default_flux > 0.0f
-					    && calib_validate_flux(default_flux))
-					{
-						(io->param)->motor_base.flux = default_flux;
-						calib_mgr_mark_done(CALIB_LEVEL2_MOTOR, CALIB_L2_FLUX_LINKAGE);
-						calib_step_reset(&s_l2.step);
-						return CALIB_STATE_DONE;
-					}
-				}
-				calib_mgr_set_fail_reason(CALIB_FAIL_OUT_OF_RANGE);
-				return CALIB_STATE_FAILED;
-			}
-			(io->param)->motor_base.flux = flux;
-			(void)motor_info_calib_submit_flux(flux);
-			calib_mgr_mark_done(CALIB_LEVEL2_MOTOR, CALIB_L2_FLUX_LINKAGE);
-			calib_step_reset(&s_l2.step);
-			return CALIB_STATE_DONE;
+				return flux_fail(CALIB_FAIL_OUT_OF_RANGE, CALIB_DETAIL_FLUX_RESULT_INVALID);
+			int rc = motor_info_calib_submit_flux(flux);
+			if (rc != 0)
+				return flux_fail(rc == MOTOR_INFO_DISPATCH_E_BOUNDS
+				                 ? CALIB_FAIL_OUT_OF_RANGE : CALIB_FAIL_FLASH_WRITE,
+				                 CALIB_DETAIL_FLUX_SUBMIT_FAILED);
+			io->param->motor_base.flux = flux;
+			return flux_finish(CALIB_STATE_DONE, CALIB_FAIL_NONE);
 		}
-
-		default:
-			calib_mgr_set_fail_reason(CALIB_FAIL_TIMEOUT);
-			calib_hw_apply_zero(m);
-			io->param->current_loop.deadtime_comp_enable = dt_comp_saved; /* 恢复死区补偿 */
-			return CALIB_STATE_FAILED;
+		default: return flux_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_FLUX_RESULT_INVALID);
 	}
 }
 
@@ -928,9 +1119,13 @@ static calib_state_e poll_pole_pairs(void)
 static bool calib_level2_start(uint8_t submode, motor_param_t *param, float dt)
 {
 	(void)param;
-	(void)dt;
 
 	s_l2.submode = submode;
+	s_l2.flux_dt = dt;
+	s_l2.flux_elapsed = 0u;
+	s_l2.flux_active = false;
+	s_l2.flux_terminal = CALIB_STATE_RUNNING;
+	s_l2.flux_last_issue = CALIB_DETAIL_NONE;
 	calib_step_reset(&s_l2.step);
 	s_l2.session.motor = NULL;
 	s_l2.session.orig_ele_cb = NULL;
@@ -966,6 +1161,13 @@ static calib_state_e calib_level2_poll(void)
 
 static void calib_level2_abort(void)
 {
+	if (s_l2.submode == CALIB_L2_FLUX_LINKAGE)
+	{
+		flux_cleanup();
+		s_l2.flux_terminal = CALIB_STATE_IDLE;
+		calib_step_reset(&s_l2.step);
+		return;
+	}
 	const calib_io_t *io = calib_mgr_get_io();
 	if (io != NULL && io->motor != NULL)
 		calib_hw_exit(&s_l2.session);

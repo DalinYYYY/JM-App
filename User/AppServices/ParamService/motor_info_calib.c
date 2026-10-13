@@ -54,6 +54,15 @@ int motor_info_calib_submit_flux(float flux)
 	return motor_info_write_f32(p, MOTOR_INFO_PID_FLUX_LINKAGE, flux);
 }
 
+/* ===== L4.1 torque_constant（峰值 iq 对应的电机轴转矩常数）===== */
+int motor_info_calib_submit_kt(float kt)
+{
+	motor_info_t *p = get_info_checked();
+	if (p == NULL)
+		return -1;
+	return motor_info_write_f32(p, MOTOR_INFO_PID_TORQUE_CONSTANT, kt);
+}
+
 /* ===== L2.2 pole_pairs ===== */
 int motor_info_calib_submit_pole_pairs(uint32_t pole_pairs)
 {
@@ -187,6 +196,7 @@ int motor_info_calib_submit_r(float r)                 { (void)r; return 0; }
 int motor_info_calib_submit_ld(float ld)               { (void)ld; return 0; }
 int motor_info_calib_submit_lq(float lq)               { (void)lq; return 0; }
 int motor_info_calib_submit_flux(float flux)           { (void)flux; return 0; }
+int motor_info_calib_submit_kt(float kt)               { (void)kt; return 0; }
 int motor_info_calib_submit_pole_pairs(uint32_t pp)    { (void)pp; return 0; }
 int motor_info_calib_submit_inertia(float inertia)     { (void)inertia; return 0; }
 int motor_info_calib_submit_deadtime_comp(float v_dt, uint32_t en)
