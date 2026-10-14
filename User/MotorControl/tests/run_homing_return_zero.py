@@ -6,15 +6,18 @@ the C fixture supplies only peripheral/context stubs. Whole-board ARM builds
 separately validate the production translation units and hardware headers.
 """
 from pathlib import Path
+import atexit
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 root = Path(__file__).resolve().parents[3]
-out = root / ".plan/homing_return_zero_20261013/host"
-out.mkdir(parents=True, exist_ok=True)
+build_dir = tempfile.TemporaryDirectory(prefix="jointmotor-homing-")
+atexit.register(build_dir.cleanup)
+out = Path(build_dir.name)
 sys.stdout.reconfigure(encoding="utf-8")
 
 
@@ -38,6 +41,7 @@ ops = (root / "User/Protocol/joint_proto/jm_proto_ops.c").read_text(encoding="ut
 loop = (root / "User/MotorControl/CascadeControl/motor_loop.c").read_text(encoding="utf-8-sig")
 parts = [function_body(loop, name) for name in ("motor_loop_position_required", "motor_loop_set_cmd")]
 parts += [function_body(ops, name) for name in ("app_motor_cmd", "app_float_is_finite", "app_mode_is_supported", "app_set_mode")]
+parts += [function_body(loop, name) for name in ("motor_loop_update_feedback", "motor_loop_isr")]
 (out / "homing_protocol_under_test.inc").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
 
 includes = [out, *[root / item for item in (
@@ -52,12 +56,20 @@ sources = [root / "User/MotorControl/tests/test_homing_return_zero.c",
 sources += list((root / "User/MotorControl/Modes").glob("*.c"))
 sources += [root / "User/MotorControl/ControlProcess" / name for name in (
     "ctrl_transition.c", "ctrl_transition_mgr.c", "ctrl_transition_profile.c")]
+sources += [root / "User/MotorControl/CascadeControl/cascade_control.c",
+            root / "User/Config/motor_profile.c",
+            root / "User/DataHub/motor_param.c",
+            root / "User/MotorControl/PidManager/motor_pid_profile.c",
+            root / "User/Common/pid_core.c",
+            root / "User/MotorAlgorithms/motion_param.c",
+            root / "User/MotorAlgorithms/multiturn_counter.c"]
 compiler = os.environ.get("CLANG") or shutil.which("clang") or r"C:\Program Files\LLVM\bin\clang.exe"
 exe = out / "test_homing_return_zero.exe"
 args = [compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
         "-Wno-unused-function", "-Wno-unused-const-variable", "-D_CRT_SECURE_NO_WARNINGS",
         "-DJM_BOARD_V1", "-DJM_ENABLE_BODE_SWEEP=0", "-DMOTOR_LOOP_ENABLE_DEV_DRIVER=0"]
 args += ["-I" + str(item) for item in includes]
+compile_options = args.copy()
 args += [str(item) for item in sources] + ["-o", str(exe)]
 result = subprocess.run(args, cwd=root, capture_output=True)
 compile_log = (result.stdout + result.stderr).decode("utf-8", errors="replace")
@@ -65,8 +77,37 @@ compile_log = (result.stdout + result.stderr).decode("utf-8", errors="replace")
 if result.returncode:
     print(compile_log[:12000])
     sys.exit(result.returncode)
-result = subprocess.run([str(exe)], cwd=root, capture_output=True)
+result = subprocess.run([str(exe), *sys.argv[1:]], cwd=root, capture_output=True)
 log = (result.stdout + result.stderr).decode("utf-8", errors="replace")
 (out / "test_results.txt").write_text(log, encoding="utf-8")
 print(log, end="")
-sys.exit(result.returncode)
+if result.returncode or sys.argv[1:]:
+    sys.exit(result.returncode)
+
+# The shared transition/cascade changes also retain the existing PP/PV/PT/JOG
+# and static-mode transition policies. Compile their independent fixtures too.
+process = root / "User/MotorControl/ControlProcess"
+other_suites = {
+    "test_handoff_modes": [root / "User/MotorControl/tests/test_handoff_modes.c",
+        *list((root / "User/MotorControl/Modes").glob("*.c")), process / "ctrl_transition_profile.c"],
+    "test_transition_mode_switch": [root / "User/MotorControl/tests/test_transition_mode_switch.c",
+        *[process / name for name in ("ctrl_transition.c", "ctrl_transition_mgr.c", "ctrl_transition_profile.c")]],
+}
+for name, suite_sources in other_suites.items():
+    suite_exe = out / (name + ".exe")
+    result = subprocess.run(compile_options + [str(item) for item in suite_sources] +
+                            ["-o", str(suite_exe)], cwd=root, capture_output=True)
+    suite_compile_log = (result.stdout + result.stderr).decode("utf-8", errors="replace")
+    (out / (name + "_compile.log")).write_text(suite_compile_log, encoding="utf-8")
+    if result.returncode:
+        print(suite_compile_log[:12000])
+        sys.exit(result.returncode)
+    result = subprocess.run([str(suite_exe)], cwd=root, capture_output=True)
+    suite_log = (result.stdout + result.stderr).decode("utf-8", errors="replace")
+    if result.returncode:
+        print(suite_log)
+        sys.exit(result.returncode)
+    line = f"PASS {name} (existing adjacent-mode regressions)\n"
+    print(line, end="")
+    log += line
+(out / "test_results.txt").write_text(log, encoding="utf-8")

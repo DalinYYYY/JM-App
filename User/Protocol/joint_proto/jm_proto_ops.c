@@ -2439,6 +2439,7 @@ static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, u
 	/* 电流环 ISR 读取 motor_param；E7 修改 motor_info 后同步补偿字段，
 	 * 使上位机切换解耦/BEMF 开关无需重启即可生效。 */
 	if (param_id == MOTOR_INFO_PID_DECOUPLING_GAIN ||
+		param_id == MOTOR_INFO_PID_VFF ||
 		param_id == MOTOR_INFO_PID_MIT_MAX_CURRENT ||
 		param_id == MOTOR_INFO_PID_COMP_DU_V ||
 		param_id == MOTOR_INFO_PID_DECOUPLE_ALGO ||

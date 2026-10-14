@@ -330,6 +330,13 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 		/* blend */
 		motor_ref_t mixed_ref;
 		bool done = transition_update(&mgr->trans, &new_ref, &mixed_ref, mgr->dt);
+		/* PP/回零已从当前反馈位置、速度起规划，位置和速度前馈必须成对
+		 * 透传。再与静止旧参考 blend 会压低初速，且混合位置的导数与
+		 * 混合速度前馈不一致，令位置环先刹停再追赶。保留过渡计时和
+		 * 模式提交逻辑，仅由轨迹自身的 acc/dec/jerk 约束生成参考。 */
+		if (mgr->target_run_state == RUN_STATE_PROFILE_POSITION ||
+		    mgr->target_run_state == RUN_STATE_HOMING)
+			mixed_ref = new_ref;
 		sys->motor.ref = mixed_ref;
 
 		if (done)

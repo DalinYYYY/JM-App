@@ -63,7 +63,10 @@ static struct
 	float flux_cur_integ_d, flux_cur_integ_q, flux_iq_ref;
 	bool flux_drive_limited;
 	/* 冻结最后一次采样/结果，供调试器区分电压、转速与零位问题。单位 V/A/rad/s/Wb。 */
-	volatile struct { float ud, uq, id, iq, omega_e, ed, eq, result, std_ratio; } flux_diag;
+	volatile struct
+	{
+		float ud, uq, id, iq, omega_e, ed, eq, result, std_ratio;
+	} flux_diag;
 } s_l2;
 
 /* ===================== R 辨识 =====================
@@ -345,8 +348,7 @@ static calib_state_e poll_inductance_d(void)
 					 * 不写入新值，仅标记标定完成。
 					 * 注: 用户可通过上位机 0xE7 手动写入精确 Ld。*/
 					float default_ld = calib_motor_ident_get()->ld;
-					if (!isfinite(default_ld) || default_ld <= 0.0f
-					    || !calib_validate_ld(default_ld))
+					if (!isfinite(default_ld) || default_ld <= 0.0f || !calib_validate_ld(default_ld))
 					{
 						/* 默认值也非法，无法回退 */
 						calib_mgr_set_fail_reason(CALIB_FAIL_OUT_OF_RANGE);
@@ -639,8 +641,10 @@ static calib_fail_reason_e flux_read_sample(dev_motor_t *m)
 		calib_mgr_set_detail(CALIB_DETAIL_NONE);
 		return CALIB_FAIL_OVER_SPEED;
 	}
-	s_l2.flux_diag.ud = ud; s_l2.flux_diag.uq = uq;
-	s_l2.flux_diag.id = id; s_l2.flux_diag.iq = iq;
+	s_l2.flux_diag.ud = ud;
+	s_l2.flux_diag.uq = uq;
+	s_l2.flux_diag.id = id;
+	s_l2.flux_diag.iq = iq;
 	s_l2.flux_diag.omega_e = omega_m * (float)s_l2.flux_ident.pole_pairs;
 	return CALIB_FAIL_NONE;
 }
@@ -675,15 +679,13 @@ static bool flux_drive_init(const calib_io_t *io)
 	/* J/Kt 仅用于调速增益；不参与磁链结果方程，也不使用反电势前馈。 */
 	if (!isfinite(kt) || kt <= 0.0f)
 		kt = 1.5f * (float)s_l2.flux_ident.pole_pairs * s_l2.flux_ident.flux;
-	if (!isfinite(j) || j <= 0.0f || !isfinite(kt) || kt <= 0.0f ||
-	    !isfinite(limit) || limit <= 0.0f)
+	if (!isfinite(j) || j <= 0.0f || !isfinite(kt) || kt <= 0.0f || !isfinite(limit) || limit <= 0.0f)
 		return false;
 	if (limit > 0.5f * s_l2.flux_ident.peak_current)
 		limit = 0.5f * s_l2.flux_ident.peak_current;
 	s_l2.flux_current_limit = limit;
 	s_l2.flux_target_speed = calib_cfg_l2_flux_target_speed_clamped_rad_s();
-	if (!isfinite(s_l2.flux_target_speed) || s_l2.flux_target_speed <= 0.0f ||
-	    s_l2.flux_target_speed >= s_l2.flux_ident.max_speed)
+	if (!isfinite(s_l2.flux_target_speed) || s_l2.flux_target_speed <= 0.0f || s_l2.flux_target_speed >= s_l2.flux_ident.max_speed)
 		return false;
 	float wc = 6.283185307f * CALIB_CFG_L2_FLUX_SPEEDLOOP_BW_HZ;
 	s_l2.flux_speed_kp = fminf(j * wc / kt, 0.5f);
@@ -692,9 +694,7 @@ static bool flux_drive_init(const calib_io_t *io)
 	s_l2.flux_cur_kp_d = wc * s_l2.flux_ident.ld;
 	s_l2.flux_cur_kp_q = wc * s_l2.flux_ident.lq;
 	s_l2.flux_cur_ki = wc * s_l2.flux_ident.r;
-	if (!isfinite(s_l2.flux_speed_kp) || !isfinite(s_l2.flux_speed_ki) ||
-	    !isfinite(s_l2.flux_cur_kp_d) || !isfinite(s_l2.flux_cur_kp_q) ||
-	    !isfinite(s_l2.flux_cur_ki))
+	if (!isfinite(s_l2.flux_speed_kp) || !isfinite(s_l2.flux_speed_ki) || !isfinite(s_l2.flux_cur_kp_d) || !isfinite(s_l2.flux_cur_kp_q) || !isfinite(s_l2.flux_cur_ki))
 		return false;
 	s_l2.flux_ramp_speed = s_l2.flux_speed_integ = s_l2.flux_iq_ref = 0.0f;
 	s_l2.flux_cur_integ_d = s_l2.flux_cur_integ_q = 0.0f;
@@ -709,8 +709,7 @@ static bool flux_drive_init(const calib_io_t *io)
 static bool flux_drive(dev_motor_t *m)
 {
 	float dt = s_l2.flux_dt, limit = s_l2.flux_current_limit;
-	s_l2.flux_ramp_speed = fminf(s_l2.flux_target_speed,
-	    s_l2.flux_ramp_speed + s_l2.flux_target_speed * dt / CALIB_CFG_L2_FLUX_SPEED_RAMP_S);
+	s_l2.flux_ramp_speed = fminf(s_l2.flux_target_speed, s_l2.flux_ramp_speed + s_l2.flux_target_speed * dt / CALIB_CFG_L2_FLUX_SPEED_RAMP_S);
 	float err = s_l2.flux_ramp_speed - m->motor_param.slide_rad_s;
 	float integ = flux_clamp(s_l2.flux_speed_integ + s_l2.flux_speed_ki * err * dt, limit);
 	float raw_iq = s_l2.flux_speed_kp * err + integ;
@@ -723,22 +722,19 @@ static bool flux_drive(dev_motor_t *m)
 	float err_d = -id, err_q = s_l2.flux_iq_ref - iq;
 	float vd_ff = -we * s_l2.flux_ident.lq * iq;
 	float vq_ff = we * s_l2.flux_ident.ld * id;
-	float ud = s_l2.flux_cur_kp_d * err_d + s_l2.flux_cur_integ_d +
-	           s_l2.flux_cur_ki * err_d * dt + vd_ff;
-	float uq = s_l2.flux_cur_kp_q * err_q + s_l2.flux_cur_integ_q +
-	           s_l2.flux_cur_ki * err_q * dt + vq_ff;
+	float ud = s_l2.flux_cur_kp_d * err_d + s_l2.flux_cur_integ_d + s_l2.flux_cur_ki * err_d * dt + vd_ff;
+	float uq = s_l2.flux_cur_kp_q * err_q + s_l2.flux_cur_integ_q + s_l2.flux_cur_ki * err_q * dt + vq_ff;
 	float mag = sqrtf(ud * ud + uq * uq);
 	if (!isfinite(ud) || !isfinite(uq) || !isfinite(mag) || !isfinite(raw_iq))
 		return false;
 	if (mag > CALIB_CFG_MAX_VOLTAGE_MAG_V)
 	{
 		float scale = CALIB_CFG_MAX_VOLTAGE_MAG_V / mag;
-		ud *= scale; uq *= scale;
+		ud *= scale;
+		uq *= scale;
 	}
-	s_l2.flux_cur_integ_d = flux_clamp(ud - vd_ff - s_l2.flux_cur_kp_d * err_d,
-	                                 CALIB_CFG_MAX_VOLTAGE_MAG_V);
-	s_l2.flux_cur_integ_q = flux_clamp(uq - vq_ff - s_l2.flux_cur_kp_q * err_q,
-	                                 CALIB_CFG_MAX_VOLTAGE_MAG_V);
+	s_l2.flux_cur_integ_d = flux_clamp(ud - vd_ff - s_l2.flux_cur_kp_d * err_d, CALIB_CFG_MAX_VOLTAGE_MAG_V);
+	s_l2.flux_cur_integ_q = flux_clamp(uq - vq_ff - s_l2.flux_cur_kp_q * err_q, CALIB_CFG_MAX_VOLTAGE_MAG_V);
 	s_l2.flux_drive_limited = fabsf(raw_iq) >= limit || mag >= CALIB_CFG_MAX_VOLTAGE_MAG_V;
 	calib_hw_apply_voltage(&s_l2.session, ud, uq, m->motor_param.ele_radian);
 	return true;
@@ -763,8 +759,7 @@ static calib_state_e poll_flux_linkage(void)
 			return flux_fail(CALIB_FAIL_TIMEOUT, CALIB_DETAIL_FLUX_DRIVE_LIMIT);
 		if (s_l2.flux_last_issue != CALIB_DETAIL_NONE)
 			return flux_fail(CALIB_FAIL_TIMEOUT, s_l2.flux_last_issue);
-		return flux_fail(fabsf(s_l2.flux_diag.omega_e) < CALIB_CFG_L2_FLUX_OMEGA_E_MIN_RAD_S
-		                 ? CALIB_FAIL_MOTOR_STUCK : CALIB_FAIL_TIMEOUT, CALIB_DETAIL_FLUX_NOT_STABLE);
+		return flux_fail(fabsf(s_l2.flux_diag.omega_e) < CALIB_CFG_L2_FLUX_OMEGA_E_MIN_RAD_S ? CALIB_FAIL_MOTOR_STUCK : CALIB_FAIL_TIMEOUT, CALIB_DETAIL_FLUX_NOT_STABLE);
 	}
 	switch (s_l2.step.cur)
 	{
@@ -772,17 +767,12 @@ static calib_state_e poll_flux_linkage(void)
 		{
 			s_l2.flux_ident = *calib_motor_ident_get();
 			const calib_motor_ident_t *p = &s_l2.flux_ident;
-			if (!isfinite(s_l2.flux_dt) || s_l2.flux_dt <= 0.0f ||
-			    !isfinite(p->r) || p->r <= 0.0f || !isfinite(p->ld) || p->ld <= 0.0f ||
-			    !isfinite(p->lq) || p->lq <= 0.0f || !isfinite(p->flux) || p->flux <= 0.0f ||
-			    !isfinite(p->peak_current) || p->peak_current <= 0.0f ||
-			    !isfinite(p->max_speed) || p->max_speed <= 0.0f ||
-			    p->pole_pairs == 0u || p->pole_pairs > 128u)
+			if (!isfinite(s_l2.flux_dt) || s_l2.flux_dt <= 0.0f || !isfinite(p->r) || p->r <= 0.0f || !isfinite(p->ld) || p->ld <= 0.0f || !isfinite(p->lq) || p->lq <= 0.0f || !isfinite(p->flux)
+			    || p->flux <= 0.0f || !isfinite(p->peak_current) || p->peak_current <= 0.0f || !isfinite(p->max_speed) || p->max_speed <= 0.0f || p->pole_pairs == 0u || p->pole_pairs > 128u)
 				return flux_fail(CALIB_FAIL_DEP_NOT_MET, CALIB_DETAIL_FLUX_PARAM_INVALID);
 			if (m->motor_param.poles != p->pole_pairs)
 				return flux_fail(CALIB_FAIL_DEP_NOT_MET, CALIB_DETAIL_FLUX_POLE_PAIRS_MISMATCH);
-			s_l2.flux_vector_mode = fabsf(p->ld - p->lq) * p->peak_current <=
-			                        CALIB_CFG_L2_FLUX_SALIENCY_ERR_MAX * p->flux;
+			s_l2.flux_vector_mode = fabsf(p->ld - p->lq) * p->peak_current <= CALIB_CFG_L2_FLUX_SALIENCY_ERR_MAX * p->flux;
 			s_l2.session.motor = m;
 			s_l2.session.orig_ele_cb = NULL; /* 保留实时电角度回调 */
 			s_l2.session.forced_ele_angle = 0.0f;
@@ -795,14 +785,16 @@ static calib_state_e poll_flux_linkage(void)
 			s_l2.flux_ele_travel = s_l2.flux_sum_sq = s_l2.flux_sum_we = 0.0f;
 			s_l2.flux_sum_ed = s_l2.flux_sum_eq = 0.0f;
 			s_l2.flux_diag.result = s_l2.flux_diag.std_ratio = 0.0f;
-			calib_step_next(&s_l2.step, 1); calib_mgr_set_step(1);
+			calib_step_next(&s_l2.step, 1);
+			calib_mgr_set_step(1);
 			return CALIB_STATE_RUNNING;
 		}
 		case 1:
 		case 2:
 		{
 			calib_fail_reason_e reason = flux_read_sample(m);
-			if (reason != CALIB_FAIL_NONE) return flux_finish(CALIB_STATE_FAILED, reason);
+			if (reason != CALIB_FAIL_NONE)
+				return flux_finish(CALIB_STATE_FAILED, reason);
 			float we = s_l2.flux_diag.omega_e;
 			/* 读回已施加电压后再提交下一拍；CCR 读回包含软件/调制/半桥限幅。 */
 			if (!flux_drive(m))
@@ -810,31 +802,30 @@ static calib_state_e poll_flux_linkage(void)
 			if (s_l2.step.cur == 1)
 			{
 				float target_we = s_l2.flux_target_speed * (float)s_l2.flux_ident.pole_pairs;
-				if (we < CALIB_CFG_L2_FLUX_OMEGA_E_MIN_RAD_S ||
-				    fabsf(we - target_we) > CALIB_CFG_L2_FLUX_SPEED_STABLE_RATIO * target_we)
+				if (we < CALIB_CFG_L2_FLUX_OMEGA_E_MIN_RAD_S || fabsf(we - target_we) > CALIB_CFG_L2_FLUX_SPEED_STABLE_RATIO * target_we)
 					s_l2.flux_stable_ticks = 0u;
-				else if (s_l2.flux_stable_ticks == 0u || fabsf(we - s_l2.flux_speed_ref) >
-				         CALIB_CFG_L2_FLUX_SPEED_STABLE_RATIO * s_l2.flux_speed_ref)
+				else if (s_l2.flux_stable_ticks == 0u || fabsf(we - s_l2.flux_speed_ref) > CALIB_CFG_L2_FLUX_SPEED_STABLE_RATIO * s_l2.flux_speed_ref)
 				{
-					s_l2.flux_speed_ref = we; s_l2.flux_stable_ticks = 1u;
+					s_l2.flux_speed_ref = we;
+					s_l2.flux_stable_ticks = 1u;
 				}
 				else if (s_l2.flux_stable_ticks < CALIB_CFG_L2_FLUX_SPEED_STABLE_WINDOW)
 					++s_l2.flux_stable_ticks;
-				if (s_l2.flux_elapsed * s_l2.flux_dt < CALIB_CFG_L2_FLUX_SPIN_TIME_S ||
-				    s_l2.flux_stable_ticks < CALIB_CFG_L2_FLUX_SPEED_STABLE_WINDOW)
+				if (s_l2.flux_elapsed * s_l2.flux_dt < CALIB_CFG_L2_FLUX_SPIN_TIME_S || s_l2.flux_stable_ticks < CALIB_CFG_L2_FLUX_SPEED_STABLE_WINDOW)
 					return CALIB_STATE_RUNNING;
-				s_l2.flux_id_start = s_l2.flux_diag.id; s_l2.flux_iq_start = s_l2.flux_diag.iq;
+				s_l2.flux_id_start = s_l2.flux_diag.id;
+				s_l2.flux_iq_start = s_l2.flux_diag.iq;
 				/* 闭环围绕目标速度摆动，窗口基准固定在目标，避免把一侧
 				 * 波峰/波谷锁成中心而误拒绝另一侧正常的 ±5% 波动。 */
 				s_l2.flux_speed_ref = target_we;
 				calib_mgr_set_detail(CALIB_DETAIL_NONE);
-				calib_step_next(&s_l2.step, 2); calib_mgr_set_step(2);
+				calib_step_next(&s_l2.step, 2);
+				calib_mgr_set_step(2);
 				return CALIB_STATE_RUNNING;
 			}
 			if (we < CALIB_CFG_L2_FLUX_OMEGA_E_MIN_RAD_S)
 				return flux_restart_window(CALIB_DETAIL_FLUX_SPEED_LOW);
-			if (fabsf(we - s_l2.flux_speed_ref) >
-			    CALIB_CFG_L2_FLUX_SPEED_STABLE_RATIO * s_l2.flux_speed_ref)
+			if (fabsf(we - s_l2.flux_speed_ref) > CALIB_CFG_L2_FLUX_SPEED_STABLE_RATIO * s_l2.flux_speed_ref)
 				return flux_restart_window(CALIB_DETAIL_FLUX_SPEED_UNSTABLE);
 			float id = s_l2.flux_diag.id, iq = s_l2.flux_diag.iq;
 			float ed = s_l2.flux_diag.ud - s_l2.flux_ident.r * id + we * s_l2.flux_ident.lq * iq;
@@ -845,28 +836,29 @@ static calib_state_e poll_flux_linkage(void)
 			if (flux_k <= 0.0f)
 				return flux_restart_window(CALIB_DETAIL_FLUX_EMF_NONPOSITIVE);
 			calib_step_accumulate(&s_l2.step, flux_k);
-			s_l2.flux_sum_sq += flux_k * flux_k; s_l2.flux_sum_we += we;
-			s_l2.flux_sum_ed += ed; s_l2.flux_sum_eq += eq;
+			s_l2.flux_sum_sq += flux_k * flux_k;
+			s_l2.flux_sum_we += we;
+			s_l2.flux_sum_ed += ed;
+			s_l2.flux_sum_eq += eq;
 			s_l2.flux_ele_travel += we * s_l2.flux_dt;
-			if (s_l2.step.sample_cnt < calib_cfg_l2_flux_sample_count() ||
-			    s_l2.flux_ele_travel < CALIB_CFG_L2_FLUX_MIN_ELE_CYCLES * 6.283185307f)
+			if (s_l2.step.sample_cnt < calib_cfg_l2_flux_sample_count() || s_l2.flux_ele_travel < CALIB_CFG_L2_FLUX_MIN_ELE_CYCLES * 6.283185307f)
 				return CALIB_STATE_RUNNING;
-			calib_step_next(&s_l2.step, 3); calib_mgr_set_step(3);
+			calib_step_next(&s_l2.step, 3);
+			calib_mgr_set_step(3);
 			return CALIB_STATE_RUNNING;
 		}
 		case 3:
 		{
 			float n = (float)s_l2.step.sample_cnt;
-			float sum_eq = s_l2.flux_sum_eq - s_l2.flux_ident.lq *
-			               (s_l2.flux_diag.iq - s_l2.flux_iq_start) / s_l2.flux_dt;
-			float sum_ed = s_l2.flux_sum_ed - s_l2.flux_ident.ld *
-			               (s_l2.flux_diag.id - s_l2.flux_id_start) / s_l2.flux_dt;
-			float flux = (s_l2.flux_vector_mode ? sqrtf(sum_ed * sum_ed + sum_eq * sum_eq)
-			                                  : sum_eq) / s_l2.flux_sum_we;
+			float sum_eq = s_l2.flux_sum_eq - s_l2.flux_ident.lq * (s_l2.flux_diag.iq - s_l2.flux_iq_start) / s_l2.flux_dt;
+			float sum_ed = s_l2.flux_sum_ed - s_l2.flux_ident.ld * (s_l2.flux_diag.id - s_l2.flux_id_start) / s_l2.flux_dt;
+			float flux = (s_l2.flux_vector_mode ? sqrtf(sum_ed * sum_ed + sum_eq * sum_eq) : sum_eq) / s_l2.flux_sum_we;
 			float mean = calib_step_average(&s_l2.step);
 			float variance = s_l2.flux_sum_sq / n - mean * mean;
-			if (variance < 0.0f) variance = 0.0f;
-			s_l2.flux_diag.ed = sum_ed / n; s_l2.flux_diag.eq = sum_eq / n;
+			if (variance < 0.0f)
+				variance = 0.0f;
+			s_l2.flux_diag.ed = sum_ed / n;
+			s_l2.flux_diag.eq = sum_eq / n;
 			s_l2.flux_diag.result = flux; /* 候选值，质量失败时不提交 */
 			s_l2.flux_diag.std_ratio = sqrtf(variance) / mean;
 			if (!isfinite(flux) || !isfinite(s_l2.flux_diag.std_ratio))
@@ -874,8 +866,7 @@ static calib_state_e poll_flux_linkage(void)
 			if (s_l2.flux_diag.std_ratio > CALIB_CFG_L2_FLUX_STD_RATIO_MAX)
 				return flux_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_FLUX_VARIANCE_HIGH);
 			/* 对实际候选磁链再次验证误差界，避免旧配置偏大而误启矢量模式。 */
-			if (s_l2.flux_vector_mode && fabsf(s_l2.flux_ident.ld - s_l2.flux_ident.lq) *
-			    s_l2.flux_ident.peak_current > CALIB_CFG_L2_FLUX_SALIENCY_ERR_MAX * flux)
+			if (s_l2.flux_vector_mode && fabsf(s_l2.flux_ident.ld - s_l2.flux_ident.lq) * s_l2.flux_ident.peak_current > CALIB_CFG_L2_FLUX_SALIENCY_ERR_MAX * flux)
 				return flux_fail(CALIB_FAIL_DEP_NOT_MET, CALIB_DETAIL_FLUX_PARAM_INVALID);
 			if (!s_l2.flux_vector_mode && fabsf(sum_ed) > CALIB_CFG_L2_FLUX_D_AXIS_RATIO_MAX * fabsf(sum_eq))
 				return flux_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_FLUX_D_AXIS_MISMATCH);
@@ -883,9 +874,7 @@ static calib_state_e poll_flux_linkage(void)
 				return flux_fail(CALIB_FAIL_OUT_OF_RANGE, CALIB_DETAIL_FLUX_RESULT_INVALID);
 			int rc = motor_info_calib_submit_flux(flux);
 			if (rc != 0)
-				return flux_fail(rc == MOTOR_INFO_DISPATCH_E_BOUNDS
-				                 ? CALIB_FAIL_OUT_OF_RANGE : CALIB_FAIL_FLASH_WRITE,
-				                 CALIB_DETAIL_FLUX_SUBMIT_FAILED);
+				return flux_fail(rc == MOTOR_INFO_DISPATCH_E_BOUNDS ? CALIB_FAIL_OUT_OF_RANGE : CALIB_FAIL_FLASH_WRITE, CALIB_DETAIL_FLUX_SUBMIT_FAILED);
 			io->param->motor_base.flux = flux;
 			return flux_finish(CALIB_STATE_DONE, CALIB_FAIL_NONE);
 		}
@@ -1145,10 +1134,8 @@ static bool calib_level2_start(uint8_t submode, motor_param_t *param, float dt)
 		case CALIB_L2_RESISTANCE:
 		case CALIB_L2_INDUCTANCE_D:
 		case CALIB_L2_INDUCTANCE_Q:
-		case CALIB_L2_FLUX_LINKAGE:
-			return true;
-		default:
-			return false;
+		case CALIB_L2_FLUX_LINKAGE: return true;
+		default: return false;
 	}
 }
 

@@ -43,7 +43,7 @@ void motor_mode_position_run(motor_ctrl_t *ctrl)
  *   - S型:  期望加速度先按 acc/dec 限幅, 再按 jerk 限幅逼近 → 加加速度受限
  * 不预计算分段时刻, 天然支持从任意初始速度规划, 剩余距离约束保证
  * 终点收敛(容差吸附 + 过冲保护), 残差由下游位置环消除。
- * pp_seq 变化时从当前反馈位置/速度在线重规划。*/
+ * pp_seq 变化时从反馈位置和在用速度参考（非速度模式取反馈初速）重规划。*/
 
 #define PP_POS_TOL_A 1.0e-3f /* 终点位置容差(绝对) rad */
 #define PP_POS_TOL_R 1.0e-5f /* 终点位置容差(相对, 覆盖大位置量级的浮点粒度) */
@@ -61,7 +61,9 @@ static void motor_pp_plan(motor_ctrl_t *ctrl)
 	pp->active = 1u;
 	pp->s_curve = ((cmd->pp_flags & JM_PP_FLAG_S_CURVE) != 0u) ? 1u : 0u;
 	pp->pos = ctrl->fb.pos; /* 起点 = 当前反馈位置(无扰) */
-	pp->vel = ctrl->fb.vel; /* 初速 = 当前反馈速度 */
+	/* 已在速度闭环中时承接实际生效的速度参考（含过渡后的值），避免
+	 * 将带噪声的瞬时测速作为新的速度目标。其他入口使用反馈初速。 */
+	pp->vel = (ctrl->ref.ctrl_type == REF_CTRL_VELOCITY) ? ctrl->ref.vel : ctrl->fb.vel;
 	pp->acc = 0.0f;
 	pp->target = ((cmd->pp_flags & JM_PP_FLAG_RELATIVE) != 0u)
 	                 ? (ctrl->fb.pos + cmd->pos)

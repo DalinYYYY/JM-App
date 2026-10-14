@@ -75,7 +75,7 @@ typedef struct
 	pid_state_t pid_pos; // 位置环
 	pid_state_t pid_vel; // 速度环
 
-	float vel_setpoint; // 位置环输出的速度设定（调试可观测）
+	float vel_setpoint; // 最近生效的速度目标（位置环输出或速度参考，调试可观测）
 
 	uint8_t pos_in_deadband; // 位置误差死区迟滞状态（1=带内保持不推）
 

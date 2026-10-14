@@ -140,7 +140,11 @@
 | `REF_CTRL_CURRENT` | 电流环 | 直接用 `ref->id` / `ref->iq` | `cascade_control.c:133-136` |
 | `REF_CTRL_VOLTAGE` / `DUTY` / `IDLE` | 旁路 | 电流参考置零 | `cascade_control.c:139-143` |
 
-**无扰切换**（bumpless transfer）：`cascade_control.c:96-103` 检测 `ctrl_type`/`pos_profile`/`vel_profile` 变化时调用 `cascade_bumpless_preload()` 对新入环 PID 预装载积分（速度环用当前 iq 反推，位置环用当前 vel 反推）。
+**无扰切换**（bumpless transfer）：位置拍或速度拍第一次看到新入环层级/profile 时，先调用 `cascade_bumpless_preload()` 准备新 PID，再计算环路。位置 PID 只预装载已有速度目标扣除速度前馈后的部分；首个位置拍之前继续已有速度目标。VELOCITY/POSITION 共用且 profile 不变的速度 PI 保留状态，速度拍不会覆盖位置拍已算出的目标。
+
+**位置死区**：只有参考静止（`vel_ff == 0` 且 `accel == 0`）时才允许把速度目标置零并泄漏速度积分；运动轨迹保持位置误差修正和速度前馈。回零/PP 跟踪误差小意味着跟踪良好，不能据此刹停。
+
+**速度前馈配置**：`motor_profile` 显式提供裁剪初始化下的默认值 1，并将持久化 `control.vff` 同步到运行期 `position_loop.velocity_ff_gain`。写参数 75（vff）后也同步生效；存储中的显式 0 保留。本次切换回零的板测验证使用 vff=1，详见 [修复记录](Homing_速度环切换修复.md)。
 
 ### 3.3 motor_loop — 控制中断编排
 
@@ -358,10 +362,12 @@ typedef enum {
 
 | 状态 | 处理 |
 |---|---|
-| 过渡进行中 | 临时改 `run_state` 为 `target_run_state` 调 dispatch 生成 `new_ref`，再 `transition_update` 混合；完成后才真正提交 `run_state` |
+| 过渡进行中 | 临时改 `run_state` 为 `target_run_state` 调 dispatch 生成 `new_ref`，再推进过渡计时；普通模式混合参考，PP/回零成对透传轨迹位置和速度前馈；完成后才真正提交 `run_state` |
 | 稳态 | 正常 dispatch + ref_smooth 检测 + 必要时混合 |
 
 **全局过渡时长**：`g_run_state_trans_count = 1000`（以 `motor_control_loop` 调用次数计，非毫秒），作为跨模式最短时长；速率约束需要更长时间时延长。跨运动模式切换均进入过渡管理器。同模式目标更新依模式语义决定是否进入通用缓冲。
+
+PP/回零自带 acc/dec/jerk 轨迹约束，切换期间不再与静止旧参考混合，否则混合位置的导数与速度前馈不一致。轨迹起点采用反馈位置；从速度闭环进入时承接当前生效的速度参考，其他入口采用反馈初速。已有终点容差吸附与过冲保护保持原行为。
 
 ---
 
@@ -716,7 +722,7 @@ integral_limit = 0
 
 ### 8.3 无扰切换（Bumpless Transfer）
 
-- 模式切换过渡：统一经管理器混合参考；入环层级变化时立即切换 `ctrl_type` 并由下游预装载积分
+- 模式切换过渡：统一经管理器调度；PP/回零透传自带轨迹，其他模式混合参考。入环层级变化时立即切换 `ctrl_type`，下游准备新入环 PID 并保留仍在运行的速度 PI
 - 同模式目标值渐变：ref_smooth 白名单模式启用，按速率限制计算时长
 - 下游三环检测 `ctrl_type` 变化后预装载积分
 

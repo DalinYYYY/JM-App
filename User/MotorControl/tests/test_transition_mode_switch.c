@@ -70,7 +70,10 @@ static void test_dynamic_pp_completes(void)
 		assert(sys.motor.run_state == RUN_STATE_VELOCITY);
 		assert(sys.trans_mgr.trans.duration == 40u);
 		if (i == 0u)
-			assert(sys.motor.ref.vel_ff < 2.0f);
+		{
+			assert(fabsf(sys.motor.ref.vel_ff - 2.0f) < 1.0e-5f);
+			assert(fabsf(sys.motor.ref.pos - 0.01f) < 1.0e-5f);
+		}
 	}
 	transition_mgr_step(&sys.trans_mgr, &sys);
 	assert(sys.motor.run_state == RUN_STATE_PROFILE_POSITION);

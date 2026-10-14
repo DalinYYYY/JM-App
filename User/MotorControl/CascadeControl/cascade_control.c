@@ -57,30 +57,34 @@ void cascade_control_reset(cascade_ctrl_t *c)
 	motor_pid_profile_reset_state(&c->pid_vel);
 	c->vel_setpoint = 0.0f;
 	c->pos_in_deadband = 0u;
+	c->last_ctrl_type = REF_CTRL_IDLE;
 }
 
 /**
- * @brief 无扰切换：入环层级或配置文件变化时预装载新入环 PID 积分
- * @details 入环瞬间令 PID 输出≈当前实际值，避免输出突变。
- *          速度环输出为 iq 参考，用当前实际 iq 反推；
- *          位置环输出为速度设定，用当前实际速度反推。
+ * @brief 在错峰位置/速度拍中首次看到新参考时，准备新入环 PID。
+ * @details 位置 PID 只预装载速度前馈之外的部分；速度/位置模式共用的
+ *          速度 PI 保留状态。初始化必须早于位置计算，后续速度拍不得
+ *          再覆盖位置拍刚生成的 vel_setpoint。
  */
 static void cascade_bumpless_preload(cascade_ctrl_t *c, const motor_ref_t *ref, const cascade_fb_t *fb)
 {
-	switch (ref->ctrl_type)
+	bool velocity_was_active = (c->last_ctrl_type == REF_CTRL_POSITION ||
+	                            c->last_ctrl_type == REF_CTRL_VELOCITY);
+	if (ref->ctrl_type == REF_CTRL_POSITION &&
+	    (c->last_ctrl_type != REF_CTRL_POSITION || ref->pos_profile != c->last_pos_profile))
 	{
-		case REF_CTRL_POSITION:
-			motor_pid_profile_preload(&c->pid_pos, ref->pos_profile, fb->vel, fb->pos);
-			motor_pid_profile_preload(&c->pid_vel, ref->vel_profile, fb->iq, fb->vel);
-			c->vel_setpoint = fb->vel;
-			break;
-
-		case REF_CTRL_VELOCITY: motor_pid_profile_preload(&c->pid_vel, ref->vel_profile, fb->iq, fb->vel); break;
-
-		default:
-			// TORQUE/CURRENT/IDLE 无外环积分，无需预装载
-			break;
+		float vel_ff = ref->vel_ff * c->param->position_loop.velocity_ff_gain;
+		float vel_now = velocity_was_active ? c->vel_setpoint : fb->vel;
+		motor_pid_profile_preload(&c->pid_pos, ref->pos_profile, vel_now - vel_ff, fb->pos);
+		c->vel_setpoint = vel_now; /* 首个位置拍之前继续已有速度目标。 */
+		c->pos_in_deadband = 0u;
 	}
+	if ((ref->ctrl_type == REF_CTRL_POSITION || ref->ctrl_type == REF_CTRL_VELOCITY) &&
+	    (!velocity_was_active || ref->vel_profile != c->last_vel_profile))
+		motor_pid_profile_preload(&c->pid_vel, ref->vel_profile, fb->iq, fb->vel);
+	c->last_ctrl_type = ref->ctrl_type;
+	c->last_pos_profile = ref->pos_profile;
+	c->last_vel_profile = ref->vel_profile;
 }
 
 /** @brief 运行位置环（输出速度设定，写入 c->vel_setpoint） */
@@ -88,6 +92,7 @@ void cascade_control_run_position(cascade_ctrl_t *c, const motor_ref_t *ref, con
 {
 	if (ref->ctrl_type != REF_CTRL_POSITION)
 		return;
+	cascade_bumpless_preload(c, ref, fb);
 
 	/* Joint-coordinate soft limits have already been applied by motor_loop. */
 	float pos_ref = ref->pos;
@@ -99,7 +104,14 @@ void cascade_control_run_position(cascade_ctrl_t *c, const motor_ref_t *ref, con
 	 * 迟滞退出: 无迟滞时噪声/齿槽使误差在边界来回穿越, 每次出界触发一次
 	 * 全增益位置环打击, 形成边界极限环（周期性"嗒"声）。 */
 	float abs_err = abs_f(pos_ref - fb->pos);
-	if (c->pos_in_deadband)
+	/* 运动轨迹/POSITION_VELOCITY 的小误差意味着跟踪良好，不能刹停。
+	 * 换向零速拍由非零 accel 识别；终点 vel_ff/accel 均为零才允许保持。 */
+	bool stationary_ref = (ref->vel_ff == 0.0f && ref->accel == 0.0f);
+	if (!stationary_ref)
+	{
+		c->pos_in_deadband = 0u;
+	}
+	else if (c->pos_in_deadband)
 	{
 		if (abs_err < MOTOR_LOOP_POS_DEADBAND_HYS_RAD)
 		{
@@ -143,13 +155,7 @@ void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascad
 		peak_i = ref->current_lim;
 
 	// 入环层级或配置文件变化：先做无扰预装载（仅闭环模式需要）
-	if ((ref->ctrl_type != c->last_ctrl_type || ref->pos_profile != c->last_pos_profile || ref->vel_profile != c->last_vel_profile) && ref->ctrl_type >= REF_CTRL_CURRENT)
-	{
-		cascade_bumpless_preload(c, ref, fb);
-	}
-	c->last_ctrl_type = ref->ctrl_type;
-	c->last_pos_profile = ref->pos_profile;
-	c->last_vel_profile = ref->vel_profile;
+	cascade_bumpless_preload(c, ref, fb);
 
 	out->id_ref = 0.0f;
 	out->iq_ref = 0.0f;
@@ -169,6 +175,7 @@ void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascad
 		// 速度模式：速度环 + 前馈（前馈以电流形式叠加）
 		case REF_CTRL_VELOCITY:
 		{
+			c->vel_setpoint = ref->vel; /* 切入位置环时可承接已施加的目标。 */
 			/* 力矩前馈(N·m→A) + 惯量加速度前馈(accel_ff_gain=J/Kt)。
 			 * accel 为解析参考加速度(PV斜坡/过渡导数/扫频)，无差分噪声；
 			 * 前馈在环外叠加，不改变环路特征方程，经 calculate_with_ff

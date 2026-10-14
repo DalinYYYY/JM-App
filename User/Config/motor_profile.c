@@ -57,6 +57,9 @@ void motor_profile_apply_param(void *cfg)
 	p->current_loop.q_feedforward_gain = 1.0f;
 	p->current_loop.decouple_algo = 1u;
 	p->current_loop.bemf_ff_enable = 1u;
+	/* 裁剪初始化不生成 motor_param 的默认值；轨迹速度前馈也须显式
+	 * 初始化，随后由持久化 control.vff 覆盖（其中 0 是有效配置）。 */
+	p->position_loop.velocity_ff_gain = 1.0f;
 
 	/* 其余板级参数（foc_freq）、减速器、编码器、PID 等仍由各自配置链路提供。 */
 	(void)MOTOR_TAU_S; /* 预留：未来可用于运行时派生控制环增益 */
@@ -140,6 +143,7 @@ void motor_profile_apply_info_default(void *cfg)
 	p->blocks.control.decoupling_gain = 1.0f;
 	p->blocks.control.decouple_algo = 1U;
 	p->blocks.control.bemf_ff_enable = 1U;
+	p->blocks.control.vff = 1.0f;
 
 	/* 保护总使能默认开启；三级故障使能掩码默认全开(低/高32位对)；0 表示明确关闭。 */
 	p->blocks.protect_comm.protect_enable = 1u;
@@ -225,6 +229,9 @@ void motor_profile_sync_control_to_param(motor_param_t *param, const motor_info_
 		return;
 
 	const ControlParam_t *control = &info->blocks.control;
+	/* PP/HOMING/POSITION_VELOCITY 使用运行期速度前馈；上电及 E7/E9/EB
+	 * 控制参数热同步均走此路径，避免配置 vff=1 而控制实际仍读到 0。 */
+	param->position_loop.velocity_ff_gain = control->vff;
 	/* MIT 通过阻抗控制运行期上限传给参考层；配置参数 162 写入后
 	 * 与其他热更新控制参数一起同步。 */
 	param->impedance_ctrl.iq_max = info->blocks.advanced.mit_max_current;

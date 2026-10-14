@@ -230,7 +230,7 @@ void motor_profile_apply_info_default(void *cfg); /* 无条件覆盖：首次上
  */
 void motor_profile_sync_to_param(motor_param_t *param, const motor_info_t *info);
 
-/* 将 motor_info 中的电流环补偿配置同步到 ISR 实际读取的 motor_param。 */
+/* 将 motor_info 中的速度前馈及电流环补偿配置同步到 ISR 实际读取的 motor_param。 */
 void motor_profile_sync_control_to_param(motor_param_t *param, const motor_info_t *info);
 
 /* 重新加载故障管理配置到 fault_mgr（补偿 fault_mgr_init 覆盖） */
