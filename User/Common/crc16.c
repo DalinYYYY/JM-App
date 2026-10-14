@@ -61,19 +61,3 @@ uint16_t crc16_calc(uint8_t *buf, int len)
 
 	return crc;
 }
-
-/**
- * @brief	累加校验和计算
- * @param	buf  待校验的数据
- * @param	len  数据长度（字节）
- * @return	计算结果
- */
-uint16_t check_sum(uint8_t *buf, uint16_t len)
-{
-	uint16_t sum = 0, i = 0;
-	for (i = 0; i < len; i++)
-	{
-		sum += buf[i];
-	}
-	return sum;
-}

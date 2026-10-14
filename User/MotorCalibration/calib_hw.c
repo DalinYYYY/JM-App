@@ -18,12 +18,14 @@
 static calib_hw_session_t *s_active = NULL;
 
 /* ===================== 标定期间电角度回调（返回强制值）===================== */
+/** @brief 返回标定会话指定的电角度，供 FOC 强制角度回调使用。 */
 static float calib_hw_ele_radian_cb(void)
 {
 	return s_active ? s_active->forced_ele_angle : 0.0f;
 }
 
 /* ===================== 接口实现 ===================== */
+/** @brief 进入标定电压会话：保存并替换电角度回调，强制电角度=0 */
 void calib_hw_enter(calib_hw_session_t *s, struct dev_motor *m)
 {
 	s->motor = m;
@@ -38,6 +40,7 @@ void calib_hw_enter(calib_hw_session_t *s, struct dev_motor *m)
 	m->foc.calib_prev_iq = 0.0f;
 }
 
+/** @brief 退出标定电压会话：撤销 PWM 输出，恢复原始电角度回调 */
 void calib_hw_exit(calib_hw_session_t *s)
 {
 	if (s->motor == NULL)
@@ -53,6 +56,7 @@ void calib_hw_exit(calib_hw_session_t *s)
 	s_active = NULL;
 }
 
+/** @brief 施加 dq 电压（绕过电流环 PI，直接操作 FOC 链路 + SVPWM + 半桥） */
 void calib_hw_apply_voltage(calib_hw_session_t *s, float ud, float uq, float theta)
 {
 	struct dev_motor *m = s->motor;
@@ -91,11 +95,13 @@ void calib_hw_apply_voltage(calib_hw_session_t *s, float ud, float uq, float the
 	                        (uint32_t)(PWM_PERIOD * m->foc.svpwm.tc));
 }
 
+/** @brief 撤销电压输出（PWM 三相置零） */
 void calib_hw_apply_zero(struct dev_motor *m)
 {
 	m->half_bridge.set_3pwm(&m->half_bridge, 0, 0, 0);
 }
 
+/** @brief 从已提交的 CCR 占空比重建端电压，按本拍 Park 角度返回 dq 电压(V)。 */
 bool calib_hw_get_voltage_dq(const struct dev_motor *m, float deadtime_v,
                              float *ud, float *uq)
 {
@@ -132,27 +138,7 @@ bool calib_hw_get_voltage_dq(const struct dev_motor *m, float deadtime_v,
 	return isfinite(*ud) && isfinite(*uq);
 }
 
-void calib_hw_apply_voltage_comp(calib_hw_session_t *s, float ud_cmd, float uq_cmd,
-                                 float theta, float *ud_act, float *uq_act)
-{
-	float ud = ud_cmd, uq = uq_cmd;
-	/* 复用 apply_voltage 的限幅逻辑 */
-	float mag = sqrtf(ud * ud + uq * uq);
-	if (mag > CALIB_CFG_MAX_VOLTAGE_MAG_V)
-	{
-		float scale = CALIB_CFG_MAX_VOLTAGE_MAG_V / mag;
-		ud *= scale;
-		uq *= scale;
-	}
-	/* 回读限幅后的实际电压（归一化前的伏特值）*/
-	if (ud_act != NULL)
-		*ud_act = ud;
-	if (uq_act != NULL)
-		*uq_act = uq;
-	/* 调用主施加函数完成 Vbus 归一化 + SVPWM */
-	calib_hw_apply_voltage(s, ud, uq, theta);
-}
-
+/** @brief 施加交流注入电压（d 轴 DC + AC），用于低阻电机 R/Ld 辨识 */
 void calib_hw_apply_ac_injection(calib_hw_session_t *s, float ud_dc, float ud_ac,
                                  float freq_hz, uint32_t tick, float theta)
 {
@@ -161,12 +147,14 @@ void calib_hw_apply_ac_injection(calib_hw_session_t *s, float ud_dc, float ud_ac
 	calib_hw_apply_voltage(s, ud, 0.0f, theta);
 }
 
+/** @brief 获取编码器原始角度(°) [0,360)，不含 offset/dir 补偿（通过抽象层访问） */
 float calib_hw_get_encoder_raw_deg(struct dev_motor *m)
 {
 	/* 通过抽象编码器层访问，不直接依赖 MT6701/MT6835 具体芯片 */
 	return m->encoder.get_raw_deg(&m->encoder);
 }
 
+/** @brief 获取编码器当前机械角度(°) [0,360)，含 offset/dir 补偿 */
 float calib_hw_get_encoder_mech_angle(struct dev_motor *m)
 {
 	m->encoder.update(&m->encoder);

@@ -40,6 +40,7 @@ motor_loop_t s_motor_loop;
 
 static void motor_loop_sync_state(motor_loop_t *m);
 
+/** @brief 获取全局电机三环控制上下文 */
 motor_loop_t *motor_loop_get(void)
 {
 	return &s_motor_loop;
@@ -70,6 +71,7 @@ static float motor_loop_ele_radian_cb(void)
 	return mp->ele_radian + we * (FOC_ELE_ANGLE_LEAD_CYCLES * s_motor_loop.current.dt);
 }
 
+/** @brief 初始化电机三环控制 */
 void motor_loop_init(float current_freq_hz)
 {
 	motor_loop_t *m = &s_motor_loop;
@@ -181,23 +183,6 @@ void motor_loop_init(float current_freq_hz)
 }
 
 /**
- * @brief 运行时翻转编码器方向(换电机/换安装后调试用)
- * @note  直接调用设备层接口, 同步更新 mt6701.dir 和 motor_param 持久化字段。
- *        应在 IDLE 状态调用, 切换后须重新做编码器零位标定(enc_offset)。
- *        虚拟电机模式下为空实现(无真实编码器)。
- */
-void motor_loop_set_encoder_dir(int8_t dir)
-{
-#if (MOTOR_LOOP_ENABLE_DEV_DRIVER)
-	motor_loop_t *m = &s_motor_loop;
-	dev_motor_set_encoder_dir(&m->motor, dir);
-	motor_loop_position_invalidate(true);
-#else
-	(void)dir; /* 虚拟电机模式: 无真实编码器, 空实现 */
-#endif
-}
-
-/**
  * @brief 解算运动反馈（速度/位置），并同步到状态机与级联反馈
  * @param m 上下文指针
  * @param fb 输出给级联控制的反馈
@@ -265,6 +250,7 @@ static void motor_loop_update_feedback(motor_loop_t *m, cascade_fb_t *fb, bool u
 #endif
 }
 
+/** @brief 将控制器反馈和参考同步到系统状态机的兼容字段。 */
 static void motor_loop_sync_state(motor_loop_t *m)
 {
 	motor_state_t *st = &usr.motor_state[M1];
@@ -288,6 +274,7 @@ static void motor_loop_sync_state(motor_loop_t *m)
 	st->fault.level_active = fault_mgr_level_active();
 }
 
+/** @brief 三环控制中断入口（电流环基频） */
 void motor_loop_isr(void)
 {
 	motor_ref_t motor_ref;
@@ -426,6 +413,7 @@ void motor_loop_isr(void)
 #endif
 }
 
+/** @brief 下发上层控制指令 */
 void motor_loop_set_cmd(ctrl_mode_e cmd)
 {
 	if (s_motor_loop.position_config_busy && cmd != CONTROL_MODE_IDLE &&
@@ -437,7 +425,11 @@ void motor_loop_set_cmd(ctrl_mode_e cmd)
 	motor_loop_sync_state(&s_motor_loop);
 }
 
-/** @brief 汇总依赖位置的控制模式，保持协议入口和直接控制入口的检查一致。 */
+/**
+ * @brief 汇总依赖位置的控制模式，保持协议入口和直接控制入口的检查一致。
+ * @param cmd : 上层控制命令，见 ctrl_mode_e。
+ * @return : true=模式依赖有效位置坐标；false=无此要求。
+ */
 bool motor_loop_position_required(ctrl_mode_e cmd)
 {
 	return cmd == CONTROL_MODE_HOLD || cmd == CONTROL_MODE_MIT ||

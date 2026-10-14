@@ -4,6 +4,7 @@
  */
 #include "motor_mode.h"
 
+/** @brief 生成输出轴速度参考及可选力矩前馈。 */
 void motor_mode_velocity_run(motor_ctrl_t *ctrl)
 {
 	motor_param_t *p = ctrl->param;

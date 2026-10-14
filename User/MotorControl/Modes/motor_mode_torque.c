@@ -4,6 +4,7 @@
  */
 #include "motor_mode.h"
 
+/** @brief 生成受输出轴峰值力矩约束的转矩参考。 */
 void motor_mode_torque_run(motor_ctrl_t *ctrl)
 {
 	motor_param_t *p = ctrl->param;

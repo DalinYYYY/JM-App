@@ -197,6 +197,7 @@ void motion_param_init_cfg(motion_param_t *pobj, const motion_param_config_t *cf
  * @param pobj 运动参数对象
  * @param poles 极对数
  * @param slide_window_size 速度滑动滤波窗口
+ * @param unused_compensation_callback : 兼容旧接口的占位回调，不调用；设备补偿由 multiturn 处理。
  * @note 第三参数（旧的设备补偿回调）已移至 multiturn 模块，这里保留占位以兼容旧调用。
  */
 void motion_param_init(motion_param_t *pobj, uint8_t poles, uint16_t slide_window_size,

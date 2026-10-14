@@ -25,6 +25,7 @@
 #include "dev_power_monitor.h"
 #include "fault_manager.h"
 
+/** @brief 按分频更新电源监控和遥测缓存，每次调用执行慢速故障检测。 */
 void power_monitor_update(void)
 {
 	static uint8_t pmon_div = 0u;
@@ -57,6 +58,7 @@ void power_monitor_update(void)
 	fault_mgr_poll_slow();
 }
 
+/** @brief 周期刷新电源、温度和慢速故障检测。 */
 void period_thread(void const *argument)
 {
 

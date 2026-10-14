@@ -39,19 +39,27 @@ typedef struct
 	uint32_t sample_cnt;         /* 采样计数 */
 } calib_ac_injection_t;
 
-/* 初始化交流注入会话
+/**
+ * @brief 初始化交流注入会话
  * @param ctx 上下文
- * @param session 硬件会话（须已 calib_hw_enter）*/
+ * @param session 硬件会话（须已 calib_hw_enter）
+ */
 void calib_ac_injection_init(calib_ac_injection_t *ctx, calib_hw_session_t *session);
 
-/* 每 tick 调用：施加交流电压 + 累加相敏检测
- * @note 预热期内仅施加电压不采样 */
+/**
+ * @brief 每 tick 调用：施加交流电压 + 累加相敏检测
+ * @param ctx : 交流注入状态，调用方保证非空；每标定拍调用一次。
+ * @note 预热期内仅施加电压不采样
+ */
 void calib_ac_injection_poll(calib_ac_injection_t *ctx);
 
-/* 计算结果：从相敏检测累加器提取 R 和 Ld
+/**
+ * @brief 计算结果：从相敏检测累加器提取 R 和 Ld
  * @param ctx 上下文
  * @param r 输出：相电阻(Ω)
- * @param ld 输出：d轴电感(H) */
+ * @param ld 输出：d轴电感(H)
+ * @note 调用方须等待采样完成，结果还需经过范围校验后提交。
+ */
 void calib_ac_injection_result(const calib_ac_injection_t *ctx, float *r, float *ld);
 
 #endif /* __CALIB_AC_INJECTION_H__ */

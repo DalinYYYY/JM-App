@@ -158,21 +158,12 @@ int8_t fault_code_to_index(uint16_t code)
 }
 
 /**
- * @brief 取故障码元数据
- * @param code 故障码 0xSLNN
- * @retval 元数据指针, 未定义码返回 NULL
- */
-const fault_meta_t *fault_meta_get(uint16_t code)
-{
-	int8_t idx = fault_code_to_index(code);
-	return (idx < 0) ? NULL : &fault_meta_table[idx];
-}
-
-/**
- * @brief 故障优先级比较
- * @param f1/f2 故障码
+ * @brief 按故障来源和等级比较优先级。
+ * @param f1 : 待比较故障码。
+ * @param f2 : 作为比较基准的故障码。
  * @retval 1=f1优先级高, 0=不高于(含相等)
  * @note  先比故障来源(高4位小者优先), 同来源比级别(中4位小者优先)
+ * @note 先比较来源，再比较等级；低编号优先，同来源同等级不比较末尾序号。
  */
 uint8_t fault_is_higher_priority(uint16_t f1, uint16_t f2)
 {

@@ -23,6 +23,7 @@
 #define MOTOR_SWEEP_TRACE_POINT_START 0x10u
 #define MOTOR_SWEEP_TRACE_POINT_END   0x20u
 
+/** @brief 将 mHz 频率换算为控制拍数，四舍五入且至少一拍。 */
 static uint32_t sweep_period_ticks(float control_hz, uint32_t freq_mhz)
 {
 	float freq = (float)freq_mhz * 0.001f;
@@ -33,6 +34,7 @@ static uint32_t sweep_period_ticks(float control_hz, uint32_t freq_mhz)
 	return (ticks == 0u) ? 1u : ticks;
 }
 
+/** @brief 按频率选择一至八个整测量周期，限制单点采样耗时。 */
 static uint32_t sweep_measure_cycles(uint32_t freq_mhz)
 {
 	/* 自适应测量周期: 低频单周期(缩短单点耗时), 频率升高逐渐过渡到8周期。
@@ -47,6 +49,7 @@ static uint32_t sweep_measure_cycles(uint32_t freq_mhz)
 	return cycles;
 }
 
+/** @brief 装载指定扫频点的相位和时序，并调整该点 TRACE 采样率。 */
 static void sweep_load_point(motor_ctrl_t *ctrl, uint16_t point)
 {
 	float control_hz = 1.0f / ctrl->dt;
@@ -75,6 +78,7 @@ static void sweep_load_point(motor_ctrl_t *ctrl, uint16_t point)
 	(void)motor_observer_trace_set_rate(rate, control_hz);
 }
 
+/** @brief 按扫频模式量纲将无符号协议幅值解码为物理量。 */
 static float sweep_amp_from_raw(uint8_t test_mode, uint16_t amp_raw)
 {
 	/* 速度/位置参考类模式(3~5)量纲 0.01; 力矩/电流类(0/1/2/6)量纲 0.001 */
@@ -82,12 +86,14 @@ static float sweep_amp_from_raw(uint8_t test_mode, uint16_t amp_raw)
 		((float)amp_raw * 0.001f);
 }
 
+/** @brief 按扫频模式量纲将有符号协议偏置解码为物理量。 */
 static float sweep_bias_from_raw(uint8_t test_mode, int16_t bias_raw)
 {
 	return (test_mode >= 3u && test_mode <= 5u) ? ((float)bias_raw * 0.01f) :
 		((float)bias_raw * 0.001f);
 }
 
+/** @brief 按扫频模式检查幅值是否处于电流、力矩或速度数值上限内。 */
 static int sweep_amp_valid(const motor_ctrl_t *ctrl, uint8_t test_mode,
 	float amp)
 {
@@ -105,6 +111,7 @@ static int sweep_amp_valid(const motor_ctrl_t *ctrl, uint8_t test_mode,
 	return 0;
 }
 
+/** @brief 扫频配置在通信线程调用，逐拍参考生成由 motor_ctrl_dispatch 调用。 */
 int motor_sweep_configure(motor_ctrl_t *ctrl, const motor_sweep_config_t *cfg,
 	uint32_t trace_rate_min, uint32_t trace_rate_start,
 	uint16_t *point_count, uint32_t *duration_x100)
@@ -224,6 +231,7 @@ int motor_sweep_configure(motor_ctrl_t *ctrl, const motor_sweep_config_t *cfg,
 	return 0;
 }
 
+/** @brief 终止当前扫频，复位扫频采样和状态标志。 */
 void motor_sweep_abort(motor_ctrl_t *ctrl)
 {
 	if (ctrl == NULL || ctrl->sweep_active == 0u)
@@ -240,17 +248,20 @@ void motor_sweep_abort(motor_ctrl_t *ctrl)
 	ctrl->ref.pos = 0.0f;
 }
 
+/** @brief 查询是否处于扫频稳定段或测量段。 */
 int motor_sweep_is_active(const motor_ctrl_t *ctrl)
 {
 	return (ctrl != NULL && ctrl->sweep_active != 0u) ? 1 : 0;
 }
 
+/** @brief 查询扫频是否已完成或被中止。 */
 int motor_sweep_is_complete(const motor_ctrl_t *ctrl)
 {
 	return (ctrl != NULL && (ctrl->sweep_state == MOTOR_SWEEP_STATE_DONE ||
 		ctrl->sweep_state == MOTOR_SWEEP_STATE_ABORTED)) ? 1 : 0;
 }
 
+/** @brief 推进逐点正弦扫频并标记稳定、测量和结束阶段。 */
 void motor_mode_test_sweep_run(motor_ctrl_t *ctrl)
 {
 	motor_ref_t *ref = &ctrl->ref;

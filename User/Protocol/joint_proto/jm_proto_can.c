@@ -22,7 +22,7 @@
 
 /* ---------------- 定点压缩助手 ---------------- */
 
-/* float -> 无符号定点(bits位), 截断到范围内 */
+/** @brief float -> 无符号定点(bits位), 截断到范围内 */
 static uint32_t float_to_uint(float x, float xmin, float xmax, uint8_t bits)
 {
 	float span = xmax - xmin;
@@ -36,7 +36,7 @@ static uint32_t float_to_uint(float x, float xmin, float xmax, uint8_t bits)
 	return (uint32_t)((x - xmin) * (float)fullscale / span + 0.5f);
 }
 
-/* 无符号定点(bits位) -> float */
+/** @brief 无符号定点(bits位) -> float */
 static float uint_to_float(uint32_t v, float xmin, float xmax, uint8_t bits)
 {
 	uint32_t fullscale = (bits >= 32) ? 0xFFFFFFFFu : ((1u << bits) - 1u);
@@ -45,24 +45,7 @@ static float uint_to_float(uint32_t v, float xmin, float xmax, uint8_t bits)
 	return (float)v * (xmax - xmin) / (float)fullscale + xmin;
 }
 
-void jm_mit_pack(uint8_t out[8], float pos, float vel, float kp, float kd, float tff)
-{
-	uint32_t p = float_to_uint(pos, JM_MIT_POS_MIN, JM_MIT_POS_MAX, 16);
-	uint32_t v = float_to_uint(vel, JM_MIT_VEL_MIN, JM_MIT_VEL_MAX, 12);
-	uint32_t kpv = float_to_uint(kp, JM_MIT_KP_MIN, JM_MIT_KP_MAX, 12);
-	uint32_t kdv = float_to_uint(kd, JM_MIT_KD_MIN, JM_MIT_KD_MAX, 12);
-	uint32_t t = float_to_uint(tff, JM_MIT_TFF_MIN, JM_MIT_TFF_MAX, 12);
-
-	out[0] = (uint8_t)(p >> 8);
-	out[1] = (uint8_t)(p & 0xFF);
-	out[2] = (uint8_t)(v >> 4);
-	out[3] = (uint8_t)(((v & 0xF) << 4) | ((kpv >> 8) & 0xF));
-	out[4] = (uint8_t)(kpv & 0xFF);
-	out[5] = (uint8_t)(kdv >> 4);
-	out[6] = (uint8_t)(((kdv & 0xF) << 4) | ((t >> 8) & 0xF));
-	out[7] = (uint8_t)(t & 0xFF);
-}
-
+/** @brief 从8字节解出5个float的MIT指令 */
 void jm_mit_unpack(const uint8_t in[8], float *pos, float *vel, float *kp, float *kd, float *tff)
 {
 	uint32_t p = ((uint32_t)in[0] << 8) | in[1];
@@ -83,7 +66,7 @@ void jm_mit_unpack(const uint8_t in[8], float *pos, float *vel, float *kp, float
 		*tff = uint_to_float(t, JM_MIT_TFF_MIN, JM_MIT_TFF_MAX, 12);
 }
 
-/* 反馈帧压缩: pos16 vel16 tq16 temp8 err8 = 8字节 */
+/** @brief 反馈帧压缩: pos16 vel16 tq16 temp8 err8 = 8字节 */
 uint8_t jm_fb_pack(uint8_t out[8], const jm_feedback_t *fb)
 {
 	uint32_t p = float_to_uint(fb->pos, JM_MIT_POS_MIN, JM_MIT_POS_MAX, 16);
@@ -104,18 +87,20 @@ uint8_t jm_fb_pack(uint8_t out[8], const jm_feedback_t *fb)
 
 /* ---------------- 运行期模式 ---------------- */
 
-/* 运行期单帧上限: FD=64B, 经典=8B */
+/** @brief 运行期单帧上限: FD=64B, 经典=8B */
 static inline uint8_t jm_can_single_max(const jm_proto_can_t *c)
 {
 	return c->use_fd_runtime ? JM_CAN_SINGLE_MAX_FD : JM_CAN_SINGLE_MAX_CLS;
 }
 
+/** @brief 判断 CAN FD 长度是否属于硬件支持的 DLC 长度集合。 */
 static uint8_t jm_can_fd_len_is_valid(uint16_t len)
 {
 	return len <= 8u || len == 12u || len == 16u || len == 20u ||
 	       len == 24u || len == 32u || len == 48u || len == 64u;
 }
 
+/** @brief 按经典 CAN 或 FD 模式选择下一片可发送的有效字节数。 */
 static uint16_t jm_can_next_chunk(const jm_proto_can_t *c, uint16_t remaining)
 {
 	static const uint8_t fd_chunks[] = {63u, 47u, 31u, 23u, 19u, 15u, 11u, 7u, 6u, 5u, 4u, 3u, 2u, 1u};
@@ -132,6 +117,7 @@ static uint16_t jm_can_next_chunk(const jm_proto_can_t *c, uint16_t remaining)
 	return 0u;
 }
 
+/** @brief 设置运行期 CAN FD 模式(由 0xF3 SET_FD_MODE 命令调用) */
 uint8_t jm_proto_can_set_fd_mode(jm_proto_can_t *c, uint8_t enable)
 {
 	if (c == NULL)
@@ -147,14 +133,9 @@ uint8_t jm_proto_can_set_fd_mode(jm_proto_can_t *c, uint8_t enable)
 #endif
 }
 
-uint8_t jm_proto_can_get_fd_mode(const jm_proto_can_t *c)
-{
-	return (c != NULL) ? c->use_fd_runtime : 0u;
-}
-
 /* ---------------- TX 底层 ---------------- */
 
-/* 发一帧原始CAN(ID已含CMD+电机ID). is_fd 由运行期模式决定 */
+/** @brief 发一帧原始CAN(ID已含CMD+电机ID). is_fd 由运行期模式决定 */
 static void can_send_raw(jm_proto_can_t *c, uint32_t id, const uint8_t *d, uint8_t len)
 {
 	jm_can_frame_t f;
@@ -174,7 +155,7 @@ static void can_send_raw(jm_proto_can_t *c, uint32_t id, const uint8_t *d, uint8
 	c->tx(&f);
 }
 
-/* 发送一段已确定编码的载荷: <=single_max 单帧, 否则多帧分包(末帧追加 CRC16) */
+/** @brief 发送一段已确定编码的载荷: <=single_max 单帧, 否则多帧分包(末帧追加 CRC16) */
 static void can_copy_stream(uint8_t *dst, const uint8_t *body, uint16_t len,
 	                         uint16_t crc, uint16_t offset, uint16_t count)
 {
@@ -191,6 +172,7 @@ static void can_copy_stream(uint8_t *dst, const uint8_t *body, uint16_t len,
 	}
 }
 
+/** @brief 对逻辑载荷追加 CRC，并按链路容量发送单帧或连续分片。 */
 static void can_emit_payload(jm_proto_can_t *c, uint8_t cmd, const uint8_t *body, uint16_t len)
 {
 	uint32_t id = JM_CAN_MAKE_ID(cmd, c->motor_id);
@@ -230,7 +212,7 @@ static void can_emit_payload(jm_proto_can_t *c, uint8_t cmd, const uint8_t *body
 	}
 }
 
-/* 把"逻辑载荷"按cmd编码后发出: 反馈/MIT压缩, 其余原样 */
+/** @brief 把"逻辑载荷"按cmd编码后发出: 反馈/MIT压缩, 其余原样 */
 static void can_emit_logical(jm_proto_can_t *c, uint8_t cmd, const uint8_t *body, uint16_t len)
 {
 	uint8_t packed[8];
@@ -251,6 +233,7 @@ static void can_emit_logical(jm_proto_can_t *c, uint8_t cmd, const uint8_t *body
 	can_emit_payload(c, cmd, body, len);
 }
 
+/** @brief 主动下发一帧逻辑命令(电机->上位机, 如周期上报) */
 void jm_proto_can_send(jm_proto_can_t *c, uint8_t cmd, const uint8_t *body, uint16_t len)
 {
 	if (c == NULL)
@@ -262,7 +245,7 @@ void jm_proto_can_send(jm_proto_can_t *c, uint8_t cmd, const uint8_t *body, uint
 
 /* ---------------- RX: 分发并回送应答 ---------------- */
 
-/* 对已重组好的(cmd + payload)做分发, 应答经CAN压缩/分包发回 */
+/** @brief 对已重组好的(cmd + payload)做分发, 应答经CAN压缩/分包发回 */
 static void can_dispatch_and_reply(jm_proto_can_t *c, uint8_t cmd,
                                    const uint8_t *payload, uint16_t plen,
                                    uint8_t reply_enabled)
@@ -297,7 +280,7 @@ static void can_dispatch_and_reply(jm_proto_can_t *c, uint8_t cmd,
 	}
 }
 
-/* 广播仅开放不会修改持久化配置的全局安全命令。 */
+/** @brief 广播只接受当前命令白名单；CAN-DI 另按 UID 匹配目标设备。 */
 uint8_t jm_proto_can_broadcast_allowed(uint8_t cmd)
 {
 	return (cmd == JM_CMD_BROADCAST_SYNC || cmd == JM_CMD_ESTOP ||
@@ -305,6 +288,7 @@ uint8_t jm_proto_can_broadcast_allowed(uint8_t cmd)
 	        cmd == JM_CMD_CAN_DI_IDENTIFY) ? 1u : 0u;
 }
 
+/** @brief 判断收到的帧是否为其他同ID节点发出的Motor->Host响应。 */
 uint8_t jm_proto_can_is_peer_response(uint32_t id, const uint8_t *data, uint8_t len)
 {
 	uint8_t cmd = JM_CAN_GET_CMD(id);
@@ -349,6 +333,7 @@ uint8_t jm_proto_can_is_peer_response(uint32_t id, const uint8_t *data, uint8_t 
 	return 0u;
 }
 
+/** @brief 从完整96-bit UID生成CAN-DI56和碰撞辅助字节。 */
 void jm_proto_can_di_build(const uint8_t uid[12], uint8_t di56[7], uint8_t *guard)
 {
 	uint16_t lot_crc;
@@ -364,7 +349,7 @@ void jm_proto_can_di_build(const uint8_t uid[12], uint8_t di56[7], uint8_t *guar
 	*guard = (uint8_t)((uid_crc >> 8) & 0xFFu);
 }
 
-/* 复位多帧重组状态 */
+/** @brief 复位多帧重组状态 */
 static void rx_reset(jm_proto_can_t *c)
 {
 	c->rx_active = 0;
@@ -374,6 +359,7 @@ static void rx_reset(jm_proto_can_t *c)
 	c->rx_start_tick = 0;
 }
 
+/** @brief 喂入收到的一帧CAN报文(在CAN接收中断/线程中调用) */
 void jm_proto_can_feed(jm_proto_can_t *c, const jm_can_frame_t *frame, uint32_t now_tick)
 {
 	uint8_t cmd, dst, is_broadcast;
@@ -493,6 +479,7 @@ void jm_proto_can_feed(jm_proto_can_t *c, const jm_can_frame_t *frame, uint32_t 
 }
 
 /* ---------------- 初始化 ---------------- */
+/** @brief 初始化CAN协议绑定 */
 int jm_proto_can_init(jm_proto_can_t *c, const jm_proto_ops_t *ops,
                       uint8_t motor_id, jm_can_tx_fn tx)
 {

@@ -17,17 +17,20 @@ static pid_source_e s_ring_source[PID_RING_MAX] = {
 	PID_SOURCE_DEFAULT,
 };
 
+/** @brief 设置指定环的参数来源 */
 void motor_pid_set_source(pid_ring_e ring, pid_source_e src)
 {
 	if (ring < PID_RING_MAX)
 		s_ring_source[ring] = src;
 }
 
+/** @brief 获取指定环的参数来源 */
 pid_source_e motor_pid_get_source(pid_ring_e ring)
 {
 	return (ring < PID_RING_MAX) ? s_ring_source[ring] : PID_SOURCE_DEFAULT;
 }
 
+/** @brief 从 Flash 加载三环 source（上电时调用） */
 void motor_pid_load_source_from_flash(const motor_info_t *info)
 {
 	if (info == NULL) return;
@@ -42,6 +45,7 @@ void motor_pid_load_source_from_flash(const motor_info_t *info)
 	if (pos != PID_SOURCE_DEFAULT) s_ring_source[PID_RING_POSITION] = pos;
 }
 
+/** @brief 从 motor_info 按 pid_source 独立加载三环 PID 到 motor_param_t */
 void motor_pid_load(motor_param_t *param, const motor_info_t *info)
 {
 	if (param == NULL || info == NULL)
@@ -109,22 +113,26 @@ void motor_pid_load(motor_param_t *param, const motor_info_t *info)
 
 /* ==================== Flash ControlParam 有效性检查 ==================== */
 
+/** @brief 检查存储配置中 d/q 电流环增益是否可用于启动加载。 */
 static int flash_current_valid(const ControlParam_t *ctl)
 {
 	return (ctl->kp_ld > 0.0f && ctl->kp_ld < 1000.0f && ctl->ki_ld > 0.0f && ctl->ki_ld < 100000.0f && ctl->kp_lq > 0.0f && ctl->kp_lq < 1000.0f && ctl->ki_lq > 0.0f && ctl->ki_lq < 100000.0f && ctl->integral_limit > 0.0f);
 }
 
+/** @brief 检查存储配置中速度环增益是否可用于启动加载。 */
 static int flash_velocity_valid(const ControlParam_t *ctl)
 {
 	return (ctl->kp_s > 0.0f && ctl->kp_s < 10000.0f && ctl->ki_s > 0.0f && ctl->ki_s < 100000.0f && ctl->speed_integral_limit > 0.0f);
 }
 
+/** @brief 检查存储配置中位置环增益是否可用于启动加载。 */
 static int flash_position_valid(const ControlParam_t *ctl)
 {
 	/* 位置环纯比例，ki 可为 0，只检查 kp_p */
 	return (ctl->kp_p > 0.0f && ctl->kp_p < 10000.0f);
 }
 
+/** @brief 上电启动加载：Flash → autotune → default 三级回退 */
 void motor_pid_load_boot(motor_param_t *param, const motor_info_t *info)
 {
 	if (param == NULL || info == NULL)
@@ -211,6 +219,7 @@ void motor_pid_load_boot(motor_param_t *param, const motor_info_t *info)
 	}
 }
 
+/** @brief 运行时 reload（协议修改 source 或 autotune 写入后调用） */
 void motor_pid_reload(void)
 {
 	motor_param_t *param = &usr.motor_param[M1];

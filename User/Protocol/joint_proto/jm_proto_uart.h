@@ -53,7 +53,11 @@ extern "C"
 
 	/**
 	 * @brief  喂入串口收到的原始字节(可在中断/线程中分批调用)
-	 *         内部逐字节过状态机, 收齐整帧自动分发并回送应答。
+	 * 内部逐字节过状态机, 收齐整帧自动分发并回送应答。
+	 * @param u : 已初始化的 UART 协议绑定实例。
+	 * @param buf : 本批原始接收字节，须可读 len 字节。
+	 * @param len : 本批字节数，允许分批喂入。
+	 * @note 完整帧到达时同步分发业务并组织应答；同一实例须串行调用。
 	 */
 	void jm_proto_uart_feed(jm_proto_uart_t *u, uint8_t *buf, uint16_t len);
 

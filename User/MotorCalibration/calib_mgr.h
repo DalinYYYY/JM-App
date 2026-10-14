@@ -1,3 +1,7 @@
+/**
+ * @file calib_mgr.h
+ * @brief L1 至 L7 标定会话的调度、状态及失败原因管理。
+ */
 #ifndef __CALIB_MGR_H__
 #define __CALIB_MGR_H__
 
@@ -27,25 +31,31 @@ calib_state_e calib_mgr_poll(void);
 
 /**
  * @brief 查询标定状态
+ * @return : 当前标定状态的值拷贝，含级别、子模式、步骤和失败细节。
  */
 calib_status_t calib_mgr_get_status(void);
 
 /**
  * @brief level 模块上报当前步骤号（单步标定用）
+ * @param step : 当前子模式步骤号，从 0 开始。
  * @note  level 模块在 calib_step_next 推进到新 step 时调用,
- *        使 0x97 查询能反映"卡在第几步"。step 从 0 开始。
+ * 使 0x97 查询能反映"卡在第几步"。step 从 0 开始。
  */
 void calib_mgr_set_step(uint8_t step);
 
 /**
  * @brief level 模块上报具体失败原因（覆盖 calib_mgr 默认的 TIMEOUT）
+ * @param reason : 本次标定失败原因，见 calib_fail_reason_e。
  * @note  level 模块在判定 FAILED 时调用,设置具体原因如
- *        CALIB_FAIL_OUT_OF_RANGE / CALIB_FAIL_SAMPLE_ABNORMAL 等。
- *        若不调用,calib_mgr 默认填 CALIB_FAIL_TIMEOUT。
+ * CALIB_FAIL_OUT_OF_RANGE / CALIB_FAIL_SAMPLE_ABNORMAL 等。
+ * 若不调用,calib_mgr 默认填 CALIB_FAIL_TIMEOUT。
  */
 void calib_mgr_set_fail_reason(calib_fail_reason_e reason);
 
-/* 设置 0x97 细节码，用于区分同一个 fail_reason 下的具体分支。 */
+/**
+ * @brief 设置 0x97 细节码，用于区分同一个 fail_reason 下的具体分支。
+ * @param detail : 同一失败原因下的分支细节码，见 calib_detail_e。
+ */
 void calib_mgr_set_detail(calib_detail_e detail);
 
 /**
@@ -64,17 +74,16 @@ void calib_mgr_abort(void);
 
 /**
  * @brief 获取标定硬件访问接口（供各 level 模块访问 dev_motor_t/param/dt）
+ * @return : 管理器内部硬件、运行参数与周期接口，不得释放。
  * @note  在 level 模块的 start/poll/abort 中调用，获取注入的硬件资源
  */
 const calib_io_t *calib_mgr_get_io(void);
 
-/* 标记某子模式已完成（标定 DONE 时由 level 模块或 calib_mgr_poll 调用）*/
+/**
+ * @brief 标记某子模式已完成（标定 DONE 时由 level 模块或 calib_mgr_poll 调用）
+ * @param level : 已完成级别，范围 1~7。
+ * @param submode : 已完成子模式，定义见 calib_types.h。
+ */
 void calib_mgr_mark_done(uint8_t level, uint8_t submode);
-
-/* 查询某子模式是否已完成（前置依赖检查用）*/
-bool calib_mgr_is_done(uint8_t level, uint8_t submode);
-
-/* 清除所有标定完成标志（重新标定前调用）*/
-void calib_mgr_clear_done(void);
 
 #endif /* __CALIB_MGR_H__ */

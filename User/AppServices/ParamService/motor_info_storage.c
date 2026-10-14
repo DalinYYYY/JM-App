@@ -42,10 +42,13 @@ motor_info_storage_t g_motor_info_storage;
  * 单线程使用(初始化阶段 + 命令处理), 无需重入保护。*/
 static motor_info_t s_crc_tmp;
 
+#if defined(USE_DEV_EEPROM)
 /* EEPROM 回读校验独立缓冲: 与 s_crc_tmp(写入源)分离, 使全量比对成为可能——
  * 若复用 s_crc_tmp, 回读会覆盖写入意图, 静默写失败时校验对旧数据自洽通过 */
 static motor_info_t s_readback;
+#endif
 
+#if defined(USE_DEV_EEPROM) || MOTORINFO_FLASH_BACKUP_ENABLE
 /**
  * @brief  计算 motor_info_t 的 CRC32（跳过 header.crc32 字段）
  * @details 拷贝到静态缓冲 → crc32 置零 → 对 1024B 用 utils_crc32c 求值
@@ -80,6 +83,7 @@ static motor_info_storage_status_t motorinfo_verify(const motor_info_t *cfg)
 
 	return MOTOR_INFO_STORAGE_OK;
 }
+#endif
 
 #if defined(USE_DEV_EEPROM)
 /**
@@ -324,30 +328,16 @@ static motor_info_storage_status_t motorinfo_ops_save(struct motor_info_storage 
 #endif
 }
 
-/**
- * @brief  反初始化：清零状态标志，下次 init 可重新加载
- * @note   不释放资源（无动态内存），不擦除 Flash。
- *        dev_flash 子设备也置 inited=false。
- */
-static void motorinfo_ops_deinit(struct motor_info_storage *pobj)
-{
-	pobj->inited = false;
-	pobj->motor_info_loaded = false;
-#if MOTORINFO_FLASH_BACKUP_ENABLE
-	pobj->flash_dev.inited = false;
-#endif
-}
-
 /* ===== 共享 static const ops 方法表（进 Flash 只读，所有实例共享） ===== */
 static const motor_info_storage_ops_t s_motorinfo_ops = {
 	.get = motorinfo_ops_get,
 	.load = motorinfo_ops_load,
 	.save = motorinfo_ops_save,
-	.deinit = motorinfo_ops_deinit,
 };
 
 /* ===== 构造函数 + 生命周期 ===== */
 
+/** @brief 构造 motor_info 存储设备对象并上电自动加载默认配置 */
 motor_info_storage_status_t motor_info_storage_init(void)
 {
 	struct motor_info_storage *pobj = &g_motor_info_storage;
@@ -417,17 +407,9 @@ motor_info_storage_status_t motor_info_storage_init(void)
 	return pobj->inited ? MOTOR_INFO_STORAGE_OK : MOTOR_INFO_STORAGE_ERR_FLASH;
 }
 
-void motor_info_storage_deinit(void)
-{
-	struct motor_info_storage *pobj = &g_motor_info_storage;
-	if (pobj->ops && pobj->ops->deinit)
-	{
-		pobj->ops->deinit(pobj);
-	}
-}
-
 /* ===== 对外包装函数（包装 ops 方法，集中处理 pobj/ops 检查） ===== */
 
+/** @brief 获取全局 motor_info 实例句柄（包装 ops->get） */
 motor_info_t *motor_info_storage_get(void)
 {
 	struct motor_info_storage *pobj = &g_motor_info_storage;
@@ -436,14 +418,7 @@ motor_info_t *motor_info_storage_get(void)
 	return pobj->ops->get(pobj);
 }
 
-motor_info_storage_status_t motor_info_storage_load(motor_info_t *cfg)
-{
-	struct motor_info_storage *pobj = &g_motor_info_storage;
-	if (pobj == NULL || pobj->ops == NULL || pobj->ops->load == NULL)
-		return MOTOR_INFO_STORAGE_ERR_INIT;
-	return pobj->ops->load(pobj, cfg);
-}
-
+/** @brief 将 motor_info 配置保存到 EEPROM/Flash（包装 ops->save） */
 motor_info_storage_status_t motor_info_storage_save(const motor_info_t *cfg, uint32_t flags)
 {
 	struct motor_info_storage *pobj = &g_motor_info_storage;
@@ -456,6 +431,7 @@ motor_info_storage_status_t motor_info_storage_save(const motor_info_t *cfg, uin
  * 覆盖 jm_proto_ops.c 中的 __weak jm_app_motor_info_storage_save()。
  * 协议层收到 0xEA 时调用本强符号，接收到 flags 后向下传递。
  * 返回值约定（与弱符号一致）：0=成功, >0=越界 param_id, <0=系统错误。*/
+/** @brief 将协议固化请求转交存储后端，覆盖只做校验的默认弱实现。 */
 motor_info_storage_status_t jm_app_motor_info_storage_save(const motor_info_t *cfg, uint32_t flags)
 {
 	return motor_info_storage_save(cfg, flags);

@@ -10,6 +10,7 @@
 #define TRANS_PT_SPEED_GUARD_RATIO 0.25f
 #define TRANS_PT_SPEED_GUARD_MIN_RAD_S 0.5f
 
+/** @brief 按单拍最大变化量逼近目标，避免越过目标；非正步长直接到达目标。 */
 static float approach(float cur, float target, float step)
 {
 	if (step <= 0.0f) return target;
@@ -26,11 +27,13 @@ static float approach(float cur, float target, float step)
 	return cur;
 }
 
+/** @brief 清除轮廓激活标志，下次进入模式时从反馈重新建立起点。 */
 void transition_profile_reset(transition_profile_state_t *state)
 {
 	state->active = 0u;
 }
 
+/** @brief 对 JOG/PV 施加加减速约束，对 PT 施加力矩斜率和限速包络。 */
 void transition_profile_step(transition_profile_state_t *state,
 	                            const motor_ctrl_t *ctrl, run_state_e mode,
 	                            motor_ref_t *ref)

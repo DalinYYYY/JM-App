@@ -1,3 +1,7 @@
+/**
+ * @file calib_types.h
+ * @brief 标定级别、子模式、状态和失败细节的共享类型。
+ */
 #ifndef __CALIB_TYPES_H__
 #define __CALIB_TYPES_H__
 
@@ -116,7 +120,7 @@ typedef struct
 	uint8_t progress;                /* 进度 0-100 */
 	uint8_t level;                   /* 当前标定级别（1-7） */
 	uint8_t submode;                 /* 当前子模式 */
-	uint8_t step;                    /* 当前步骤（L7 全自动用，单步标定为 0） */
+	uint8_t step;                    /* 当前步骤：单项为子模式内部步骤，L7 为序列索引，均从 0 开始 */
 	uint8_t step_total;              /* L7 全自动序列总步数（其他 level=0）*/
 	uint8_t detail;                  /* 辅助细节码，见 calib_detail_e */
 } calib_status_t;
@@ -127,8 +131,11 @@ typedef struct
  * start 返回 false 表示 submode 不支持，calib_mgr 据此拒绝启动。*/
 typedef struct
 {
+	/** @brief 接受子模式并初始化状态；true=接受，false=拒绝，dt 单位 s。 */
 	bool (*start)(uint8_t submode, motor_param_t *param, float dt);
+	/** @brief 每标定控制拍推进一次，返回当前状态；不得阻塞等待硬件。 */
 	calib_state_e (*poll)(void);
+	/** @brief 撤销该级输出并恢复临时修改的硬件/控制状态。 */
 	void (*abort)(void);
 } calib_level_ops_t;
 
@@ -162,24 +169,5 @@ typedef struct
 #define CALIB_DONE_L3_LINEARITY      CALIB_DONE_BIT(3, 3)
 #define CALIB_DONE_L3_SINCOS         CALIB_DONE_BIT(3, 4)
 #define CALIB_DONE_L3_MULTITURN_ZERO CALIB_DONE_BIT(3, 5)
-
-/* ===================== 前置依赖表 =====================
- * calib_mgr_start 时查：若 s_calib_dep_table[level][submode] 对应的 done_mask 位未置，
- * 返回 false + fail_reason=CALIB_FAIL_DEP_NOT_MET。
- * 0 表示无前置依赖。索引 0 未用（level/submode 从 1 开始）。*/
-static const uint64_t s_calib_dep_table[8][8] = {
-	[0] = {0, 0, 0, 0, 0, 0, 0, 0},
-	[1] = {0, 0, 0, 0, 0, 0, 0, 0}, /* L1 无依赖 */
-	[2] = {0, 0, 0, 0,                             /* L2.1-3 无依赖 */
-           CALIB_DONE_L2_RESISTANCE,               /* L2.4 Ld 依赖 R */
-           CALIB_DONE_L2_RESISTANCE,               /* L2.5 Lq 依赖 R */
-           CALIB_DONE_L2_RESISTANCE, 0}, /* L2.6 flux 依赖 R */
-	[3] = {0, 0,                                   /* L3.1 零位无依赖 */
-           CALIB_DONE_L3_ZERO_OFFSET, 0, 0, 0, 0}, /* L3.2 方向依赖零位 */
-	[4] = {0, 0, 0, 0, 0, 0, 0, 0},
-	[5] = {0, 0, 0, 0, 0, 0, 0, 0},
-	[6] = {0, 0, 0, 0, 0, 0, 0, 0},
-	[7] = {0, 0, 0, 0, 0, 0, 0, 0},
-};
 
 #endif /* __CALIB_TYPES_H__ */

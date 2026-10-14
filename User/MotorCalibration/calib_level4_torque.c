@@ -10,9 +10,16 @@
 #include "motor_info_calib.h"
 #include "motor_info_storage.h"
 
+/* 当前 L4 会话的运行参数镜像；仅由本级 start/poll/abort 使用。 */
 static motor_param_t *s_param;
+/* Kt 派生不驱动电机；状态用于保证同一次 start 只提交一次结果。 */
 static calib_state_e s_state;
 
+/**
+ * @brief 记录 Kt 派生失败原因并将 L4 状态置为 FAILED。
+ * @param reason : 需要上报的标定失败原因。
+ * @return : CALIB_STATE_FAILED。
+ */
 static calib_state_e kt_failed(calib_fail_reason_e reason)
 {
 	calib_mgr_set_fail_reason(reason);
@@ -20,6 +27,10 @@ static calib_state_e kt_failed(calib_fail_reason_e reason)
 	return s_state;
 }
 
+/**
+ * @brief 由峰值 iq 约定计算电机轴 Kt=1.5*p*flux，校验后提交 RAM 参数。
+ * @return : 当前 L4 状态；有效输入提交成功为 DONE，非法输入或提交失败为 FAILED。
+ */
 static calib_state_e poll_kt(void)
 {
 	if (s_state != CALIB_STATE_RUNNING)
@@ -64,6 +75,13 @@ static calib_state_e poll_kt(void)
 	return s_state;
 }
 
+/**
+ * @brief 校验 L4 转矩基础子模式，并初始化本次标定状态。
+ * @param submode : L4 子模式，枚举定义见 calib_types.h。
+ * @param param : 本次标定关联的运行参数。
+ * @param dt : 标定控制周期，单位 s。
+ * @return : true=子模式已接受；false=子模式或启动条件无效。
+ */
 static bool calib_level4_start(uint8_t submode, motor_param_t *param, float dt)
 {
 	(void)dt;
@@ -75,12 +93,7 @@ static bool calib_level4_start(uint8_t submode, motor_param_t *param, float dt)
 	return true;
 }
 
-static calib_state_e calib_level4_poll(void)
-{
-	/* L4 只有一个子模式，无需 switch 分发 */
-	return poll_kt();
-}
-
+/** @brief 中止 L4 转矩基础标定并复位该级运行状态。 */
 static void calib_level4_abort(void)
 {
 	s_param = NULL;
@@ -89,6 +102,6 @@ static void calib_level4_abort(void)
 
 const calib_level_ops_t calib_level4_ops = {
 	.start = calib_level4_start,
-	.poll = calib_level4_poll,
+	.poll = poll_kt,
 	.abort = calib_level4_abort,
 };

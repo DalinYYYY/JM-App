@@ -1,3 +1,7 @@
+/**
+ * @file calib_config.h
+ * @brief 标定方法开关、时序和判据的编译期配置。
+ */
 #ifndef __CALIB_CONFIG_H__
 #define __CALIB_CONFIG_H__
 
@@ -29,14 +33,11 @@
 
 /* ===================== L1 驱动硬件底层参数（与电机无关）===================== */
 #define CALIB_CFG_L1_ADC_OFFSET_SAMPLES 1000
-#define CALIB_CFG_L1_VBUS_SAMPLE_COUNT  500
 
 /* ===================== L2 采样次数（与电机无关）===================== */
 #define CALIB_CFG_L2_R_SAMPLE_COUNT    500
 #define CALIB_CFG_L2_LD_SAMPLE_COUNT   30
-#define CALIB_CFG_L2_LD_SKIP_TICKS     2u
 #define CALIB_CFG_L2_LQ_SAMPLE_COUNT   30
-#define CALIB_CFG_L2_LQ_SKIP_TICKS     2u
 #define CALIB_CFG_L2_FLUX_SAMPLE_COUNT 5000 /* 10kHz 下至少 0.5s，避免仅取 20ms 局部波形 */
 
 /* ===================== L2 死区压降估计（与电机无关的保守值）===================== */
@@ -61,7 +62,6 @@
 /* 平均周期数: 噪声按 √N 压缩。5 周期(旧值)对 Ld 小信号方差抑制不足,
  * 提升到 20 周期(约 0.13s @153Hz), 方差再降 2 倍 */
 #define CALIB_CFG_AC_INJECT_CYCLES       20u
-#define CALIB_CFG_AC_INJECT_SAMPLE_COUNT 200
 
 /* ===================== L2 相序/极对数时间（与电机无关）===================== */
 #define CALIB_CFG_L2_PHASE_SEQ_ALIGN_S      1.0f

@@ -36,11 +36,13 @@ static dev_flash_t s_flash;
 
 static u64 s_rec[COGGING_REC_U64]; /* 擦写静态缓冲(2KB): 避免栈上大块分配 */
 
+/** @brief 表有效标志（RAM 表已通过校验加载） */
 uint8_t cogging_comp_is_valid(void)
 {
 	return s_valid;
 }
 
+/** @brief 从 Flash 加载齿槽表并校验（magic/点数/CRC），更新 RAM 表与有效标志 */
 uint8_t cogging_comp_reload(void)
 {
 	dev_flash_init(&s_flash, COGGING_FLASH_START_ADDR, COGGING_FLASH_TOTAL_SIZE,
@@ -89,6 +91,7 @@ uint8_t cogging_comp_reload(void)
 	return 1u;
 }
 
+/** @brief 标定表落盘：整块擦写 Flash + 回读 CRC 校验 + 自动 reload */
 uint8_t cogging_comp_flash_write(const int16_t *table_ma)
 {
 	if (table_ma == NULL)
@@ -120,6 +123,7 @@ uint8_t cogging_comp_flash_write(const int16_t *table_ma)
 	return cogging_comp_reload();
 }
 
+/** @brief ISR 安全的待写表登记：拷贝表到静态缓冲并置待写标志（不碰 Flash） */
 void cogging_comp_request_write(const int16_t *table_ma)
 {
 	if (table_ma == NULL)
@@ -130,6 +134,7 @@ void cogging_comp_request_write(const int16_t *table_ma)
 	s_write_state = 1u;
 }
 
+/** @brief 待写表落盘（若有登记）：擦写 Flash + 校验 + reload */
 uint8_t cogging_comp_flush(void)
 {
 	uint8_t ok;
@@ -140,16 +145,19 @@ uint8_t cogging_comp_flush(void)
 	return ok;
 }
 
+/** @brief 查询表落盘状态（诊断用） */
 uint8_t cogging_comp_get_write_state(void)
 {
 	return s_write_state;
 }
 
+/** @brief 清除落盘状态（回到空闲） */
 void cogging_comp_clear_write_state(void)
 {
 	s_write_state = 0u;
 }
 
+/** @brief 查表前馈电流：线性插值 + 增益，theta 环绕 mod 2π */
 float cogging_comp_current(float theta_mech, uint8_t enable, float gain)
 {
 	float u;

@@ -1,6 +1,6 @@
 /**
  * @file        motor_observer.c
- * @brief       Demand-driven motor live snapshot and continuous trace recorder
+ * @brief       电机运行快照发布和连续 TRACE 采样记录
  */
 
 #include "motor_observer.h"
@@ -67,12 +67,15 @@ typedef struct
 } observer_trace_pkt_t;
 
 /* 以下大缓冲(约28KB)按 MOTOR_OBSERVER_USE_CCM_RAM 放入 CCM-SRAM 或主 SRAM */
+/* ISR 写双缓冲，消费方用 index+sequence 有限重试读取一致快照。 */
 static motor_observer_snapshot_t s_live[2] MOTOR_OBS_CCM_BSS;
 static volatile uint8_t s_live_index;
 static volatile uint32_t s_live_sequence;
 static uint16_t s_live_div_count;
 static uint32_t s_control_tick;
 
+/* TRACE 环形缓冲由控制 ISR 生产、通信路径消费；索引和计数由短临界区保护。
+ * volatile 仅保证共享状态可见，不能替代这些临界区。 */
 static float s_trace[TRACE_BUFFER_WORDS] MOTOR_OBS_CCM_BSS;
 static observer_trace_meta_t s_trace_meta[MOTOR_OBSERVER_TRACE_BUFFER_SAMPLES] MOTOR_OBS_CCM_BSS;
 static uint32_t s_sweep_phase_inc[MOTOR_OBSERVER_SWEEP_POINTS_MAX] MOTOR_OBS_CCM_BSS;
@@ -97,6 +100,7 @@ static volatile uint8_t s_trace_flags;
 static volatile uint8_t s_trace_state;
 static uint8_t s_live_publish_pending;
 
+/** @brief 统计 TRACE 通道掩码中的置位数量。 */
 static uint8_t observer_popcount(uint32_t mask)
 {
 	uint8_t count = 0u;
@@ -108,19 +112,21 @@ static uint8_t observer_popcount(uint32_t mask)
 	return count;
 }
 
-/* 位置模式取位置环输出的速度设定，其余模式取系统参考速度 */
+/** @brief 位置模式取位置环输出的速度设定，其余模式取系统参考速度 */
 static float observer_velocity_ref(const motor_loop_t *m)
 {
 	return (m->sys.motor.ref.ctrl_type == REF_CTRL_POSITION) ?
 		m->cascade.vel_setpoint * m->position.inv_ratio : m->sys.motor.ref.vel;
 }
 
+/** @brief 将 16 位整数按小端写入波形载荷。 */
 static void observer_wr_u16(uint8_t *p, uint16_t value)
 {
 	p[0] = (uint8_t)value;
 	p[1] = (uint8_t)(value >> 8);
 }
 
+/** @brief 将 32 位整数按小端写入波形载荷。 */
 static void observer_wr_u32(uint8_t *p, uint32_t value)
 {
 	p[0] = (uint8_t)value;
@@ -129,7 +135,7 @@ static void observer_wr_u32(uint8_t *p, uint32_t value)
 	p[3] = (uint8_t)(value >> 24);
 }
 
-/* 将控制环实时量打包进双缓冲快照，供上位机无锁读取 */
+/** @brief 将控制环实时量打包进双缓冲快照，供上位机无锁读取 */
 static void observer_publish_runtime(const motor_loop_t *m)
 {
 	motor_state_t *st = &usr.motor_state[M1];
@@ -205,7 +211,7 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	s_live_sequence = next_sequence;
 }
 
-/* Bode 会话: 标记频点起止边界, 并缓存该频点的协议参数与实际采样率 */
+/** @brief Bode 会话: 标记频点起止边界, 并缓存该频点的协议参数与实际采样率 */
 static void trace_meta_mark_sweep(const motor_ctrl_t *ctrl, uint16_t write_index,
 	observer_trace_meta_t *meta)
 {
@@ -236,7 +242,7 @@ static void trace_meta_mark_sweep(const motor_ctrl_t *ctrl, uint16_t write_index
 	}
 }
 
-/* 按通道掩码写入一拍示波 trace 数据(环形缓冲，溢出时丢弃最旧) */
+/** @brief 按通道掩码写入一拍示波 trace 数据(环形缓冲，溢出时丢弃最旧) */
 static void observer_trace_write(const motor_loop_t *m)
 {
 	uint16_t write_index;
@@ -286,7 +292,7 @@ static void observer_trace_write(const motor_loop_t *m)
 	s_trace_count++;
 }
 
-/* 控制环 ISR 入口：每拍写 trace，按分频发布实时快照 */
+/** @brief 控制环 ISR 入口：每拍写 trace，按分频发布实时快照 */
 void motor_observer_on_control_isr(const struct motor_loop_s *loop)
 {
 	const motor_loop_t *m = (const motor_loop_t *)loop;
@@ -317,7 +323,7 @@ void motor_observer_position_resync(const struct motor_loop_s *loop)
 	observer_publish_runtime((const motor_loop_t *)loop);
 }
 
-/* 读取最新快照：用序列号校验避免读写竞争读到不一致的半帧数据 */
+/** @brief 读取最新快照：用序列号校验避免读写竞争读到不一致的半帧数据 */
 int motor_observer_snapshot_read(motor_observer_snapshot_t *out)
 {
 	uint8_t retry;
@@ -336,7 +342,7 @@ int motor_observer_snapshot_read(motor_observer_snapshot_t *out)
 	return -1;
 }
 
-/* 启动示波采集：校验参数后在关中断临界区内配置环形缓冲并置采集态 */
+/** @brief 启动示波采集：校验参数后在关中断临界区内配置环形缓冲并置采集态 */
 int motor_observer_trace_start(uint32_t channel_mask, uint32_t rate_hz,
 	uint8_t packet_samples, float control_hz, uint16_t session_id,
 	motor_observer_trace_status_t *status)
@@ -407,6 +413,7 @@ int motor_observer_trace_start(uint32_t channel_mask, uint32_t rate_hz,
 	return 0;
 }
 
+/** @brief 运行中动态调整采样率(扫频逐频点钳制写入速率, 防缓冲溢出)。 */
 int motor_observer_trace_set_rate(uint32_t rate_hz, float control_hz)
 {
 	uint16_t div;
@@ -433,6 +440,7 @@ int motor_observer_trace_set_rate(uint32_t rate_hz, float control_hz)
 	return 0;
 }
 
+/** @brief 停止 TRACE 写入并丢弃未发送缓存。 */
 int motor_observer_trace_stop(void)
 {
 	uint32_t primask = __get_PRIMASK();
@@ -446,6 +454,7 @@ int motor_observer_trace_stop(void)
 	return 0;
 }
 
+/** @brief 停止写入但保留缓存，最后一包置 LAST 后自动转 STOPPED。 */
 int motor_observer_trace_finish(void)
 {
 	uint32_t primask = __get_PRIMASK();
@@ -469,15 +478,18 @@ int motor_observer_trace_finish(void)
 	return 0;
 }
 
+/** @brief 查询 TRACE 是否仍在采样或等待排空。 */
 int motor_observer_trace_is_busy(void)
 {
 	return (s_trace_state != TRACE_STATE_STOPPED) ? 1 : 0;
 }
 
-/* 决策一个可发包: 确定样本数并填充 sweep 元数据。
+/**
+ * @brief 决策一个可发包: 确定样本数并填充 sweep 元数据。
  * 规则: Bode 包不跨频点(边界不足固定包长发部分包); RUNNING 态非 sweep
  * 须凑满整包、sweep 须见到频点结束标记; 帧长不得超出载荷上限。
- * 须在关中断临界区内调用。返回 0 成功, -1 本次无包可发。 */
+ * 须在关中断临界区内调用。返回 0 成功, -1 本次无包可发。
+ */
 static int trace_pick_packet(uint16_t read_index, uint16_t bytes_per_sample,
 	observer_trace_pkt_t *pkt)
 {
@@ -536,7 +548,7 @@ static int trace_pick_packet(uint16_t read_index, uint16_t bytes_per_sample,
 	return 0;
 }
 
-/* 打包协议包头(尺寸见 TRACE_PKT_HDR_*), 返回包头长度 */
+/** @brief 打包协议包头(尺寸见 TRACE_PKT_HDR_*), 返回包头长度 */
 static uint16_t trace_pack_header(uint8_t *out, const observer_trace_pkt_t *pkt)
 {
 	uint16_t n = 0u;
@@ -558,9 +570,11 @@ static uint16_t trace_pack_header(uint8_t *out, const observer_trace_pkt_t *pkt)
 	return n;
 }
 
-/* 从环形缓冲取出一包采集数据并打包成协议帧(含包头元数据)。
+/**
+ * @brief 从环形缓冲取出一包采集数据并打包成协议帧(含包头元数据)。
  * 临界区内完成边界决策与读指针推进; 组包拷贝在临界区外执行,
- * 读区间已出队, ISR 溢出覆盖前有充足时间差。 */
+ * 读区间已出队, ISR 溢出覆盖前有充足时间差。
+ */
 int motor_observer_trace_pop(uint8_t *out, uint16_t *out_len)
 {
 	observer_trace_pkt_t pkt;

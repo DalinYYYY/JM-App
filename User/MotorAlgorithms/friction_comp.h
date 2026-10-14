@@ -37,6 +37,7 @@ float friction_comp_current(float kt, float coulomb, float viscous, float vel);
 
 #else /* 裁剪：恒 0 内联，零开销 */
 
+/** @brief 功能裁剪入口；恒返回 0。 */
 static inline float friction_comp_current(float kt, float coulomb, float viscous, float vel)
 {
 	(void)kt;

@@ -18,6 +18,7 @@
 #include "fault_manager.h"     /* fault_mgr_get_derate/clamp_pos: 降功率与软限位钳制 */
 #include <string.h>
 
+/** @brief 将标量限制在给定上下界内。 */
 static float clamp(float value, float min, float max)
 {
 	if (value < min)
@@ -33,6 +34,7 @@ static float abs_f(float x)
 	return (x >= 0.0f) ? x : -x;
 }
 
+/** @brief 初始化级联控制器 */
 void cascade_control_init(cascade_ctrl_t *c, motor_param_t *param, float dt_pos, float dt_vel)
 {
 	memset(c, 0, sizeof(cascade_ctrl_t));
@@ -48,6 +50,7 @@ void cascade_control_init(cascade_ctrl_t *c, motor_param_t *param, float dt_pos,
 	motor_pid_profile_init_state(&c->pid_vel);
 }
 
+/** @brief 复位级联控制器（清零所有外环积分与状态） */
 void cascade_control_reset(cascade_ctrl_t *c)
 {
 	motor_pid_profile_reset_state(&c->pid_pos);
@@ -80,6 +83,7 @@ static void cascade_bumpless_preload(cascade_ctrl_t *c, const motor_ref_t *ref, 
 	}
 }
 
+/** @brief 运行位置环（输出速度设定，写入 c->vel_setpoint） */
 void cascade_control_run_position(cascade_ctrl_t *c, const motor_ref_t *ref, const cascade_fb_t *fb)
 {
 	if (ref->ctrl_type != REF_CTRL_POSITION)
@@ -126,6 +130,7 @@ void cascade_control_run_position(cascade_ctrl_t *c, const motor_ref_t *ref, con
 	c->vel_setpoint = clamp(vel_sp, -(c->param)->motor_base.max_speed, (c->param)->motor_base.max_speed);
 }
 
+/** @brief 运行速度环 + 入环分发，输出 dq 电流参考 */
 void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascade_fb_t *fb, cascade_out_t *out)
 {
 	motor_param_t *p = c->param;

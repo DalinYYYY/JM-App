@@ -103,6 +103,7 @@ void cogging_comp_clear_write_state(void);
 
 /**
  * @brief  表有效标志（RAM 表已通过校验加载）
+ * @return : 1=RAM 齿槽表已通过校验，0=无有效表。
  */
 uint8_t cogging_comp_is_valid(void);
 
@@ -120,20 +121,28 @@ float cogging_comp_current(float theta_mech, uint8_t enable, float gain);
 
 #else /* 裁剪：恒 0 内联，零开销 */
 
+/** @brief 功能裁剪入口；恒返回 0。 */
 static inline uint8_t cogging_comp_reload(void) { return 0u; }
+/** @brief 功能裁剪入口；恒返回 0。 */
 static inline uint8_t cogging_comp_flash_write(const int16_t *table_ma)
 {
 	(void)table_ma;
 	return 0u;
 }
+/** @brief 功能裁剪入口；不执行操作。 */
 static inline void cogging_comp_request_write(const int16_t *table_ma)
 {
 	(void)table_ma;
 }
+/** @brief 功能裁剪入口；恒返回 0。 */
 static inline uint8_t cogging_comp_flush(void) { return 0u; }
+/** @brief 功能裁剪入口；恒返回 0。 */
 static inline uint8_t cogging_comp_get_write_state(void) { return 0u; }
+/** @brief 功能裁剪入口；不执行操作。 */
 static inline void cogging_comp_clear_write_state(void) {}
+/** @brief 功能裁剪入口；恒返回 0。 */
 static inline uint8_t cogging_comp_is_valid(void) { return 0u; }
+/** @brief 功能裁剪入口；恒返回 0。 */
 static inline float cogging_comp_current(float theta_mech, uint8_t enable, float gain)
 {
 	(void)theta_mech;

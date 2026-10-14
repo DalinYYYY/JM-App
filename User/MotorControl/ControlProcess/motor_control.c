@@ -1,3 +1,7 @@
+/**
+ * @file motor_control.c
+ * @brief 控制模式分发和控制上下文初始化。
+ */
 #include "motor_control.h"
 #include "motor_mode.h"
 #include "jm_cmd_def.h" /* JM_ENABLE_BODE_SWEEP 编译裁剪开关 */
@@ -82,6 +86,7 @@ static const motor_mode_fn s_mode_table[RUN_STATE_MAX] = {
 	[RUN_STATE_SINGLE_STEP] = motor_mode_legacy_run,
 };
 
+/** @brief 按当前运行状态分发到对应控制处理函数，生成 ctrl->ref */
 void motor_ctrl_dispatch(motor_ctrl_t *ctrl)
 {
 	if (ctrl->run_state >= RUN_STATE_MAX)
@@ -97,6 +102,7 @@ void motor_ctrl_dispatch(motor_ctrl_t *ctrl)
 		handler(ctrl);
 }
 
+/** @brief 初始化电机控制核心 */
 void motor_ctrl_init(motor_ctrl_t *ctrl, motor_param_t *param, float dt)
 {
 	memset(ctrl, 0, sizeof(motor_ctrl_t));
@@ -114,9 +120,10 @@ void motor_ctrl_init(motor_ctrl_t *ctrl, motor_param_t *param, float dt)
 
 /**
  * @brief Legacy fallback：处理未拆分的模式
+ * @param ctrl : 控制上下文，调用方保证非空；读取 cmd/fb，写入本拍 ref。
  * @details 保留原 run_force_control / run_trajectory_control / run_special_control /
- *          run_test_control 的 switch 逻辑。后续逐个模式迁移到独立文件后，
- *          此函数逐渐缩小直至删除。
+ * run_test_control 的 switch 逻辑。后续逐个模式迁移到独立文件后，
+ * 此函数逐渐缩小直至删除。
  */
 void motor_mode_legacy_run(motor_ctrl_t *ctrl)
 {

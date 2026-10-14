@@ -48,11 +48,13 @@
 #define FDET_FAST_CFG_USED 0
 #endif
 
+/** @brief 取故障判据使用的浮点绝对值。 */
 static float fdet_absf(float v)
 {
 	return (v < 0.0f) ? -v : v;
 }
 
+/** @brief 判断故障检测输入是否为有限浮点数。 */
 static int fdet_is_finite(float v)
 {
 	uint32_t bits;
@@ -62,6 +64,7 @@ static int fdet_is_finite(float v)
 
 /* 角度差取 [0,180): 跳变检测用最短弧 */
 #if FAULT_DET_EN_ENC_JUMP
+/** @brief 计算两机械角的最短有符号差，消除单圈过零跳变。 */
 static float fdet_deg_delta(float a, float b)
 {
 	float d = a - b;
@@ -73,9 +76,11 @@ static float fdet_deg_delta(float a, float b)
 }
 #endif /* FAULT_DET_EN_ENC_JUMP */
 
-/* NaN 算法发散检测(每拍执行, 不受 FAULT_DET_FAST_DIV 分频):
+/**
+ * @brief NaN 算法发散检测(每拍执行, 不受 FAULT_DET_FAST_DIV 分频):
  * 保护的是本拍算法输出(id/iq/vel/vbus 任一 NaN/Inf 即失控),
- * 由 fault_check 在每个电流环拍调用 */
+ * 由 fault_check 在每个电流环拍调用
+ */
 void fault_detect_diverge(fault_mgr_t *fm)
 {
 #if FAULT_DET_EN_ALGO_DIVERGE
@@ -96,6 +101,7 @@ void fault_detect_diverge(fault_mgr_t *fm)
 #endif /* FAULT_DET_EN_ALGO_DIVERGE */
 }
 
+/** @brief 执行电气和运动类快速检测，更新故障条件记录。 */
 void fault_detect_fast(fault_mgr_t *fm)
 {
 	system_state_t *sys = (system_state_t *)fm->sys;
@@ -327,8 +333,10 @@ void fault_detect_fast(fault_mgr_t *fm)
 #endif /* FAULT_DET_EN_SOFT_LIMIT */
 }
 
-/* 消抖阈值初始化(由 fault_mgr_attach 按快检测采样周期换算:
- * 控制周期×FAULT_DET_FAST_DIV, 计数器每次快检测执行递增一次) */
+/**
+ * @brief 消抖阈值初始化(由 fault_mgr_attach 按快检测采样周期换算:
+ * 控制周期×FAULT_DET_FAST_DIV, 计数器每次快检测执行递增一次)
+ */
 void fault_detect_fast_init_cycles(fault_mgr_t *fm, float sample_dt)
 {
 	if (sample_dt > 0.0f)

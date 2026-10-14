@@ -4,6 +4,7 @@
  */
 #include "motor_mode.h"
 
+/** @brief 生成受 [-1,1] 限制的有符号占空比参考。 */
 void motor_mode_duty_run(motor_ctrl_t *ctrl)
 {
 	motor_ref_t *ref = &ctrl->ref;

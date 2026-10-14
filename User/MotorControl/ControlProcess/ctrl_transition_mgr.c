@@ -1,9 +1,14 @@
+/**
+ * @file ctrl_transition_mgr.c
+ * @brief 模式切换、软启动和停机参考过渡管理。
+ */
 /* ctrl_transition_mgr.c */
 #include "ctrl_transition_mgr.h"
 #include "system_state.h" /* 完整定义 system_state_t（头文件仅前向声明） */
 #include "motor_info.h"	 /* motor_info_t: softstart 持久化镜像 */
 #include <string.h>
 
+/** @brief 初始化过渡管理器 */
 void transition_mgr_init(transition_mgr_t *mgr, float dt)
 {
 	memset(mgr, 0, sizeof(*mgr));
@@ -13,6 +18,7 @@ void transition_mgr_init(transition_mgr_t *mgr, float dt)
 	mgr->dt = (dt > 0.0f) ? dt : 1.0e-4f; /* 默认 100µs，供 rate 模式算 duration */
 }
 
+/** @brief 顶层状态变化通知（替代 top_fsm_switch 内的 transition_force_complete） */
 void transition_mgr_on_top_fsm_change(transition_mgr_t *mgr, top_fsm_e new_state)
 {
 	/* 退出 RUN 或进入 FAULT/SAFETY：立即结束过渡，中止停机延迟 */
@@ -23,6 +29,7 @@ void transition_mgr_on_top_fsm_change(transition_mgr_t *mgr, top_fsm_e new_state
 	transition_profile_reset(&mgr->profile);
 }
 
+/** @brief 模式切换请求（替代 run_state_switch 内的 transition_start） */
 void transition_mgr_on_mode_switch(transition_mgr_t *mgr,
 								   run_state_e new_state,
 								   uint32_t trans_count,
@@ -81,7 +88,7 @@ static void apply_stop_cmd(system_state_t *sys)
 	}
 }
 
-/* STOP 请求：仅纯参考闭环模式支持停机过渡，构造零目标并置挂起标志 */
+/** @brief STOP 请求：仅纯参考闭环模式支持停机过渡，构造零目标并置挂起标志 */
 bool transition_mgr_on_stop(transition_mgr_t *mgr, system_state_t *sys)
 {
 	/* 模式切换过渡中停止：判据用目标模式（过渡期间 run_state 仍为旧值，
@@ -134,6 +141,7 @@ bool transition_mgr_on_stop(transition_mgr_t *mgr, system_state_t *sys)
 	return true;
 }
 
+/** @brief 电机过温使用：复用 STOP 零目标，忽略同模式平滑开关/阈值，强制渐停。 */
 bool transition_mgr_on_fault_stop(transition_mgr_t *mgr, system_state_t *sys)
 {
 	/* 过温在用户 STOP 途中触发时接管已有渐变，不从头重启。 */
@@ -148,14 +156,17 @@ bool transition_mgr_on_fault_stop(transition_mgr_t *mgr, system_state_t *sys)
 	return true;
 }
 
+/** @brief 取消停机渐变（STOP 后、渐变完成前收到新运动指令时调用） */
 void transition_mgr_cancel_stop(transition_mgr_t *mgr)
 {
 	mgr->stop_pending = false;
 	mgr->force_stop_ramp = false;
 }
 
-/* motor_info → 运行时 smooth_cfg 全量应用（启动加载 / 0xA3 镜像写 / 0xE7 hook 共用）。
- * softstart_valid=0（老配置迁移或未配置）时跳过，保持编译期默认。 */
+/**
+ * @brief motor_info → 运行时 smooth_cfg 全量应用（启动加载 / 0xA3 镜像写 / 0xE7 hook 共用）。
+ * softstart_valid=0（老配置迁移或未配置）时跳过，保持编译期默认。
+ */
 void transition_mgr_apply_softstart(transition_mgr_t *mgr, const motor_info_t *info)
 {
 	const AdvancedAlgoParam_t *ss = &info->blocks.advanced;
@@ -175,6 +186,7 @@ void transition_mgr_apply_softstart(transition_mgr_t *mgr, const motor_info_t *i
 	 * 运行时保持 ref_smooth_cfg_init_defaults 的编译期默认值 */
 }
 
+/** @brief 取过渡管理判据使用的浮点绝对值。 */
 static float mgr_absf(float v)
 {
 	return (v < 0.0f) ? -v : v;
@@ -232,9 +244,11 @@ static void blend_restart(transition_mgr_t *mgr, const motor_ref_t *raw,
 	transition_start(&mgr->trans, dur, cur_out, mgr->smooth_cfg.shape);
 }
 
-/* 逐拍生成参考的模式在切换期间持续更新目标。它们的轨迹或实时控制律
+/**
+ * @brief 逐拍生成参考的模式在切换期间持续更新目标。它们的轨迹或实时控制律
  * 本身会改变目标；若按静态目标的阈值重启，持续运动可能永远无法提交。
- * 过渡器仍每拍将当前目标与源参考混合，并在既定时长内完成切换。 */
+ * 过渡器仍每拍将当前目标与源参考混合，并在既定时长内完成切换。
+ */
 static bool transition_target_is_dynamic(run_state_e mode)
 {
 	return mode == RUN_STATE_PROFILE_POSITION || mode == RUN_STATE_HOMING ||
@@ -243,7 +257,7 @@ static bool transition_target_is_dynamic(run_state_e mode)
 	       mode == RUN_STATE_MIT;
 }
 
-/* 过渡管理器每拍处理：模式切换过渡/同模式渐变/STOP 停机过渡统一调度 */
+/** @brief 过渡管理器每拍处理：模式切换过渡/同模式渐变/STOP 停机过渡统一调度 */
 void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 {
 	/* 停机渐变进行中每拍锁定零目标，覆盖协议或其他路径对 cmd 的写入。 */

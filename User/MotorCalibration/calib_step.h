@@ -1,3 +1,7 @@
+/**
+ * @file calib_step.h
+ * @brief 单项标定的步骤、等待和采样累加工具。
+ */
 #ifndef __CALIB_STEP_H__
 #define __CALIB_STEP_H__
 
@@ -34,7 +38,10 @@ typedef struct
 	float sample_sum;    /* 采样累加和（取平均用）*/
 } calib_step_t;
 
-/* 重置状态机到 step 0，清零所有计数器 */
+/**
+ * @brief 重置状态机到 step 0，清零所有计数器
+ * @param st : 步骤状态，调用方保证非空。
+ */
 static inline void calib_step_reset(calib_step_t *st)
 {
 	st->cur = 0;
@@ -43,14 +50,23 @@ static inline void calib_step_reset(calib_step_t *st)
 	st->sample_sum = 0.0f;
 }
 
-/* 推进到下一步，清零 tick（sample_cnt/sample_sum 保留，跨步累加场景用）*/
+/**
+ * @brief 推进到下一步，清零 tick（sample_cnt/sample_sum 保留，跨步累加场景用）
+ * @param st : 步骤状态，调用方保证非空。
+ * @param next : 下一步骤号；仅清 tick，采样累加器保留。
+ */
 static inline void calib_step_next(calib_step_t *st, uint8_t next)
 {
 	st->cur = next;
 	st->tick = 0;
 }
 
-/* 等待指定 tick 数。返回 1=还在等, 0=已等够（调用方应推进下一步）*/
+/**
+ * @brief 等待指定 tick 数。返回 1=还在等, 0=已等够（调用方应推进下一步）
+ * @param st : 步骤状态，调用方保证非空；调用会递增 tick。
+ * @param ticks : 目标等待拍数。
+ * @return : 1=继续等待，0=等待结束；调用方负责推进步骤。
+ */
 static inline int calib_step_wait(calib_step_t *st, uint32_t ticks)
 {
 	if (++st->tick < ticks)
@@ -58,14 +74,22 @@ static inline int calib_step_wait(calib_step_t *st, uint32_t ticks)
 	return 0;
 }
 
-/* 累加一次采样值，计数器自增 */
+/**
+ * @brief 累加一次采样值，计数器自增
+ * @param st : 步骤状态，调用方保证非空。
+ * @param value : 本次采样值；所有累加样本须使用相同单位。
+ */
 static inline void calib_step_accumulate(calib_step_t *st, float value)
 {
 	st->sample_sum += value;
 	st->sample_cnt++;
 }
 
-/* 取采样平均值（需先确认 sample_cnt > 0）*/
+/**
+ * @brief 取采样平均值（需先确认 sample_cnt > 0）
+ * @param st : 步骤状态，非空且 sample_cnt 必须大于 0。
+ * @return : 累加样本均值，与采样值同单位。
+ */
 static inline float calib_step_average(const calib_step_t *st)
 {
 	return st->sample_sum / (float)st->sample_cnt;

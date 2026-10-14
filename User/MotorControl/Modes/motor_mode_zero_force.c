@@ -6,6 +6,7 @@
  */
 #include "motor_mode.h"
 
+/** @brief 将 d/q 电流目标置零，通过闭环电流控制进入零力模式。 */
 void motor_mode_zero_force_run(motor_ctrl_t *ctrl)
 {
 	motor_ref_t *ref = &ctrl->ref;

@@ -59,29 +59,32 @@ extern "C"
 
 	/**
 	 * @brief  当前遥测订阅掩码(SET_TELEMETRY 0xCB 写入), 0 表示订阅全部
+	 * @return : 当前订阅分组位掩码，位定义见 jm_telemetry_bit_e。
 	 */
 	uint16_t jm_app_telemetry_mask(void);
 
 	/**
 	 * @brief  当前遥测上报周期(ms, SET_TELEMETRY 0xCB 写入), 0 表示沿用默认
+	 * @return : 当前配置周期，单位 ms；0 表示绑定层采用默认周期。
 	 */
 	uint16_t jm_app_telemetry_period_ms(void);
 
-	/* TRACE 通信服务从环形缓冲取一批数据。返回 JM_ERR_STATE_DENY 表示当前无完整数据包。 */
+	/**
+	 * @brief TRACE 通信服务从环形缓冲取一批数据。返回 JM_ERR_STATE_DENY 表示当前无完整数据包。
+	 * @param out : 输出 TRACE 载荷，至少 MOTOR_OBSERVER_TRACE_PAYLOAD_MAX 字节。
+	 * @param out_len : 输出有效载荷字节数。
+	 * @return : JM_ERR_OK=取包成功；JM_ERR_STATE_DENY=后端未取到完整包或入参无效。
+	 */
 	jm_err_e jm_app_trace_pop(uint8_t *out, uint16_t *out_len);
 
-	/* PID DEBUG 会话租约检查: 通信线程每拍调用，超时自动回滚。 */
+	/** @brief PID DEBUG 会话租约检查: 通信线程每拍调用，超时自动回滚。 */
 	void jm_app_pid_debug_poll(void);
 
-	/* 软件复位执行检查: 通信线程每拍调用, 0x07 命令置位并到期后 NVIC_SystemReset。
-	 * UART/CAN 双通道各自挂载即可(单例标志, 先到先执行)。 */
-	void jm_app_soft_reset_poll(void);
-
 	/**
-	 * @brief  当前 CAN 波特率码(SET_BAUDRATE 0xF1 写入)
-	 * @return 0=1M(默认) 1=500K 2=250K 3=125K; 由 CAN 绑定层初始化时读取
+	 * @brief 软件复位执行检查: 通信线程每拍调用, 0x07 命令置位并到期后 NVIC_SystemReset。
+	 * UART/CAN 双通道各自挂载即可(单例标志, 先到先执行)。
 	 */
-	uint8_t jm_app_can_baudrate(void);
+	void jm_app_soft_reset_poll(void);
 
 	/**
 	 * @brief  参数持久化钩子(可由 Flash 驱动层实现以提供真正掉电保存)

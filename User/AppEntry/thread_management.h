@@ -1,6 +1,6 @@
 /**
  * @file thread_management.h
- * @brief 
+ * @brief RTOS 线程创建和配置入口。
  * 
  * @author dalin (dalinyy@163.com)
  * @version 1.0
@@ -20,6 +20,7 @@
 #ifndef __THREAD_MANAGEMENT_H__
 #define __THREAD_MANAGEMENT_H__
 
+/** @brief 创建配置使能的 RTOS 线程，建立应用服务的调度入口。 */
 void thread_init(void);
 
 #endif /* __THREAD_MANAGEMENT_H__ */

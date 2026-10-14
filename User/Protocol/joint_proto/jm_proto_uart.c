@@ -24,7 +24,7 @@
  * 中断与线程不应同时驱动同一实例。多实例场景需改用带上下文的 packer 回调。*/
 static jm_proto_uart_t *g_active = NULL;
 
-/* 整帧接收完成回调: data[0]=CMD, 其后为载荷; flen=CMD+载荷总长 */
+/** @brief 整帧接收完成回调: data[0]=CMD, 其后为载荷; flen=CMD+载荷总长 */
 static void on_frame(uint8_t *data, uint16_t flen)
 {
 	jm_proto_uart_t *u = g_active;
@@ -49,7 +49,7 @@ static void on_frame(uint8_t *data, uint16_t flen)
 	}
 }
 
-/* packer 的发送回调: 已封好整帧(含帧头/CRC), 经底层串口发出 */
+/** @brief packer 的发送回调: 已封好整帧(含帧头/CRC), 经底层串口发出 */
 static void on_send(uint8_t *frame, uint16_t len)
 {
 	if (g_active != NULL && g_active->tx != NULL)
@@ -58,6 +58,7 @@ static void on_send(uint8_t *frame, uint16_t len)
 	}
 }
 
+/** @brief 初始化串口协议绑定 */
 int jm_proto_uart_init(jm_proto_uart_t *u, const jm_proto_ops_t *ops, uint8_t motor_id, jm_uart_tx_fn tx)
 {
 	if (u == NULL || tx == NULL)
@@ -77,6 +78,7 @@ int jm_proto_uart_init(jm_proto_uart_t *u, const jm_proto_ops_t *ops, uint8_t mo
 	return 0;
 }
 
+/** @brief 喂入串口收到的原始字节(可在中断/线程中分批调用) */
 void jm_proto_uart_feed(jm_proto_uart_t *u, uint8_t *buf, uint16_t len)
 {
 	if (u == NULL || buf == NULL)
@@ -87,6 +89,7 @@ void jm_proto_uart_feed(jm_proto_uart_t *u, uint8_t *buf, uint16_t len)
 	upacker_unpack(&u->packer, buf, len);
 }
 
+/** @brief 主动下发一帧(电机->上位机方向, 如周期上报反馈) */
 void jm_proto_uart_send(jm_proto_uart_t *u, uint8_t cmd, const uint8_t *body, uint16_t len)
 {
 	uint8_t frame[1 + JM_PAYLOAD_MAX];

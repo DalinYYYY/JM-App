@@ -7,6 +7,7 @@
 #include "jm_cmd_def.h"
 #include <math.h>
 
+/** @brief 生成输出轴位置参考及可选速度、力矩前馈。 */
 void motor_mode_position_run(motor_ctrl_t *ctrl)
 {
 	motor_param_t *p = ctrl->param;
@@ -170,6 +171,7 @@ static void motor_pp_step(motor_pp_state_t *pp, float dt)
 	}
 }
 
+/** @brief 推进 PP 位置轨迹，生成位置、速度及加速度参考。 */
 void motor_mode_profile_position_run(motor_ctrl_t *ctrl)
 {
 	motor_ref_t *ref = &ctrl->ref;
@@ -188,7 +190,10 @@ void motor_mode_profile_position_run(motor_ctrl_t *ctrl)
 	ref->accel = pp->acc;
 }
 
-/** @brief 回到已有设备零点：复用 PP 规划和已调好的位置 PID，到达后保持目标。 */
+/**
+ * @brief 回到已有设备零点：复用 PP 规划和已调好的位置 PID，到达后保持目标。
+ * @param ctrl : 控制上下文，调用方保证非空；读取 cmd/fb，写入本拍 ref。
+ */
 void motor_mode_homing_run(motor_ctrl_t *ctrl)
 {
 	motor_mode_profile_position_run(ctrl);

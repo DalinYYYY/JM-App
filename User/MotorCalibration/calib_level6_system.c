@@ -57,7 +57,6 @@ static struct
 	uint8_t attempt;            /* 已用尝试次数 */
 	calib_fail_reason_e adapt_reason; /* 尝试耗尽时的失败原因 */
 	inertia_fit_t fit[2];       /* [0]=加速段 [1]=减速段 */
-	float j_result;             /* 诊断: J 计算结果(失败时保留中间值) */
 } s_l6;
 
 /* ===================== L6.1 惯量辨识（双向恒流加速法）=====================
@@ -82,6 +81,7 @@ static struct
  * 硬件访问仿 flux 标定：不替换电角度回调（theta 跟随实时值，
  * park/inverse_park 同拍同角度），本模块直接出电压。
  * ================================================================= */
+/** @brief 清零单个惯量辨识窗口的时间、速度和电流回归累加器。 */
 static void inertia_fit_reset(inertia_fit_t *f)
 {
 	f->n = 0;
@@ -92,7 +92,7 @@ static void inertia_fit_reset(inertia_fit_t *f)
 	f->siq = 0.0f;
 }
 
-/* 采样一个点：t 相对时间(s)，v 速度(rad/s)，iq 实测电流(A) */
+/** @brief 采样一个点：t 相对时间(s)，v 速度(rad/s)，iq 实测电流(A) */
 static void inertia_fit_add(inertia_fit_t *f, float t, float v, float iq)
 {
 	f->n++;
@@ -103,7 +103,7 @@ static void inertia_fit_add(inertia_fit_t *f, float t, float v, float iq)
 	f->siq += iq;
 }
 
-/* 最小二乘斜率 dv/dt (rad/s²)，样本不足返回 0 */
+/** @brief 最小二乘斜率 dv/dt (rad/s²)，样本不足返回 0 */
 static float inertia_fit_slope(const inertia_fit_t *f)
 {
 	if (f->n < 2u)
@@ -114,13 +114,13 @@ static float inertia_fit_slope(const inertia_fit_t *f)
 	return ((float)f->n * f->stv - f->st * f->sv) / denom;
 }
 
-/* 相内平均电流(A) */
+/** @brief 相内平均电流(A) */
 static float inertia_fit_avg_iq(const inertia_fit_t *f)
 {
 	return (f->n > 0u) ? (f->siq / (float)f->n) : 0.0f;
 }
 
-/* 每拍推进：本地 q 轴电流 PI → uq 电压（实时电角度换相）*/
+/** @brief 每拍推进：本地 q 轴电流 PI → uq 电压（实时电角度换相） */
 static void inertia_drive(float dt, dev_motor_t *m)
 {
 	m->foc.clarke(&m->foc);
@@ -142,7 +142,7 @@ static void inertia_drive(float dt, dev_motor_t *m)
 	calib_hw_apply_voltage(&s_l6.session, 0.0f, uq, m->motor_param.ele_radian);
 }
 
-/* 开窗：清累加器，记录开窗时刻与飞行起点 */
+/** @brief 开窗：清累加器，记录开窗时刻与飞行起点 */
 static void inertia_win_open(uint32_t tick, int idx)
 {
 	inertia_fit_reset(&s_l6.fit[idx]);
@@ -151,22 +151,24 @@ static void inertia_win_open(uint32_t tick, int idx)
 	s_l6.flight[idx] = 0;
 }
 
-/* 关窗：记录飞行时长 */
+/** @brief 关窗：记录飞行时长 */
 static void inertia_win_close(int idx)
 {
 	s_l6.win_open = false;
 	s_l6.flight[idx] = s_l6.step.tick - s_l6.win_open_tick;
 }
 
-/* 窗内采样：t 相对开窗时刻(s)，v 速度(rad/s)，iq 实测电流(A) */
+/** @brief 窗内采样：t 相对开窗时刻(s)，v 速度(rad/s)，iq 实测电流(A) */
 static void inertia_win_sample(float dt, dev_motor_t *m, int idx)
 {
 	float t = (float)(s_l6.step.tick - s_l6.win_open_tick) * dt;
 	inertia_fit_add(&s_l6.fit[idx], t, m->motor_param.slide_rad_s, m->foc.i_dq.q);
 }
 
-/* 自适应缩小电流（斜坡过快）。t_meas=本次飞行/到达耗时 tick。
- * 已到下限仍过快 → 采样窗无法保证，直接失败。*/
+/**
+ * @brief 自适应缩小电流（斜坡过快）。t_meas=本次飞行/到达耗时 tick。
+ * 已到下限仍过快 → 采样窗无法保证，直接失败。
+ */
 static calib_state_e inertia_adapt_down(uint32_t t_meas)
 {
 	float i = s_l6.test_current;
@@ -195,7 +197,7 @@ static calib_state_e inertia_adapt_down(uint32_t t_meas)
 	return CALIB_STATE_RUNNING;
 }
 
-/* 自适应放大电流（起动困难/斜率过弱）。已到初始上限 → 直接失败。*/
+/** @brief 自适应放大电流（起动困难/斜率过弱）。已到初始上限 → 直接失败。 */
 static calib_state_e inertia_adapt_up(void)
 {
 	if (s_l6.test_current >= s_l6.i_init * 0.95f)
@@ -217,6 +219,7 @@ static calib_state_e inertia_adapt_up(void)
 	return CALIB_STATE_RUNNING;
 }
 
+/** @brief 推进正反向加速窗口拟合，估计电机侧轴系惯量并提交结果。 */
 static calib_state_e poll_inertia(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
@@ -371,7 +374,6 @@ static calib_state_e poll_inertia(void)
 				return inertia_adapt_up();
 
 			float j = s_l6.kt * (iq1 - iq2) / (a1 + a2);
-			s_l6.j_result = j;
 			if (!calib_validate_inertia(j))
 			{
 				calib_mgr_set_fail_reason(CALIB_FAIL_OUT_OF_RANGE);
@@ -430,7 +432,7 @@ fail_over_speed:
 	return CALIB_STATE_FAILED;
 }
 
-/* L6.1 启动前置校验 + 参数初始化（calib_level6_start 调用）*/
+/** @brief L6.1 启动前置校验 + 参数初始化（calib_level6_start 调用） */
 static bool inertia_start(motor_param_t *param)
 {
 	/* 前置：Kt 有效（J 公式分子）*/
@@ -472,24 +474,9 @@ static bool inertia_start(motor_param_t *param)
 	s_l6.adapt_reason = CALIB_FAIL_NONE;
 	s_l6.flight[0] = 0;
 	s_l6.flight[1] = 0;
-	s_l6.j_result = 0.0f;
 	inertia_fit_reset(&s_l6.fit[0]);
 	inertia_fit_reset(&s_l6.fit[1]);
 	return true;
-}
-
-/* ===================== L6.2 阻尼（预留）===================== */
-static calib_state_e poll_damping(void)
-{
-	calib_mgr_set_fail_reason(CALIB_FAIL_TIMEOUT);
-	return CALIB_STATE_FAILED;
-}
-
-/* ===================== L6.3 回程间隙（预留）===================== */
-static calib_state_e poll_backlash(void)
-{
-	calib_mgr_set_fail_reason(CALIB_FAIL_TIMEOUT);
-	return CALIB_STATE_FAILED;
 }
 
 /* ===================== L6.4 PID 自整定 ======================
@@ -497,6 +484,7 @@ static calib_state_e poll_backlash(void)
  * 位置环纯比例），整定值写入 motor_info->blocks.control 后经
  * motor_pid_reload 加载到运行期 motor_param_t。
  * 带宽传 0：autotune 内部回落 motor_info 配置值/模块默认值。*/
+/** @brief 调用理论 PID 整定，提交控制配置并重新加载运行参数。 */
 static calib_state_e poll_pid_autotune(void)
 {
 #if defined(USE_DEV_FLASH)
@@ -547,6 +535,13 @@ static calib_state_e poll_pid_autotune(void)
 }
 
 /* ===================== ops 接口 ===================== */
+/**
+ * @brief 校验 L6 系统辨识子模式，并初始化本次标定状态。
+ * @param submode : L6 子模式，枚举定义见 calib_types.h。
+ * @param param : 本次标定关联的运行参数。
+ * @param dt : 标定控制周期，单位 s。
+ * @return : true=子模式已接受；false=子模式或启动条件无效。
+ */
 static bool calib_level6_start(uint8_t submode, motor_param_t *param, float dt)
 {
 	(void)dt;
@@ -591,18 +586,25 @@ static bool calib_level6_start(uint8_t submode, motor_param_t *param, float dt)
 	}
 }
 
+/**
+ * @brief 按控制节拍推进当前 L6 系统辨识子模式。
+ * @return : RUNNING=继续推进；DONE=成功；FAILED=失败；其他值表示未运行。
+ */
 static calib_state_e calib_level6_poll(void)
 {
 	switch (s_l6.submode)
 	{
 		case CALIB_L6_INERTIA: return poll_inertia();
-		case CALIB_L6_DAMPING: return poll_damping();
-		case CALIB_L6_BACKLASH: return poll_backlash();
+		case CALIB_L6_DAMPING:
+		case CALIB_L6_BACKLASH:
+			calib_mgr_set_fail_reason(CALIB_FAIL_TIMEOUT);
+			return CALIB_STATE_FAILED; /* 保留预留子项的既有应答 */
 		case CALIB_L6_PID_AUTOTUNE: return poll_pid_autotune();
 		default: return CALIB_STATE_FAILED;
 	}
 }
 
+/** @brief 中止 L6 系统辨识标定并复位该级运行状态。 */
 static void calib_level6_abort(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();

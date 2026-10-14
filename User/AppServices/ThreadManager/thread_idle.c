@@ -1,3 +1,7 @@
+/**
+ * @file thread_idle.c
+ * @brief 空闲服务线程与延后持久化工作调度。
+ */
 
 #include "drv_rtos.h"
 
@@ -9,6 +13,7 @@
 #include "motor_info_storage.h" /* 落盘结果回写 motor_info 使能位 */
 #endif
 
+/** @brief 在空闲服务线程处理延后写入等后台工作并累计运行次数。 */
 void idle_thread(void const *argument)
 {
 	drv_rtos_delay_ms(INTO_THREAD_DELAY);

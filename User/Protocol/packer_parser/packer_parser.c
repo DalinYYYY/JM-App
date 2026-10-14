@@ -36,6 +36,12 @@ static uint8_t frame_decode(upacker_inst_t packer, uint8_t d);
 static int frame_encode(upacker_inst_t packer, uint8_t *data, uint16_t size);
 
 /*---------------------------- 解码状态机 ----------------------------*/
+/**
+ * @brief 逐字节推进解帧状态机，整帧 CRC 通过时报告有效数据区。
+ * @param packer : 已初始化的解包状态，调用方保证非空。
+ * @param d : 本次收到的一个字节。
+ * @return : 1=完整帧校验通过，0=未收齐或无效帧。
+ */
 static uint8_t frame_decode(upacker_inst_t packer, uint8_t d)
 {
 	switch (packer->state)
@@ -128,6 +134,14 @@ static uint8_t frame_decode(upacker_inst_t packer, uint8_t d)
 
 /*---------------------------- 编码打包 ----------------------------*/
 static uint8_t send_buffer[SEND_BUF_SIZE];
+/**
+ * @brief 构造帧头、长度、头校验和数据 CRC，并调用发送回调。
+ * @param packer : 解析器实例，须已绑定发送回调。
+ * @param data : CMD+DATA 数据区；非零长度须非空。
+ * @param size : 数据区字节数，上限 MAX_PACK_SIZE。
+ * @return : 0=帧已交给发送回调；-1=入参或回调无效。
+ * @note 长度字段使用大端；数据区 CRC 使用小端，不改变上层参数的小端约定。
+ */
 static int frame_encode(upacker_inst_t packer, uint8_t *data, uint16_t size)
 {
 	uint16_t crc;
@@ -169,11 +183,11 @@ static int frame_encode(upacker_inst_t packer, uint8_t *data, uint16_t size)
 /*---------------------------- 初始化函数 ----------------------------*/
 /**
  * @brief  数据包解析器初始化函数
- * 
+ *
  * @param  packer           : 解包器实例
  * @param  size             : 设置可以接受数据包大小 （只有动态内存时才需要设置）
- * 
- * @return int 
+ *
+ * @return : 0=成功；-1=实例无效、长度无效或动态申请失败。
  */
 int upacker_init(upacker_inst_t packer, uint16_t size)
 {
@@ -222,11 +236,11 @@ void upacker_set_cb(upacker_inst_t packer, PACKER_CB cb, PACKER_CB send)
 
 /**
  * @brief 数据解包函数
- * 
+ *
  * @param  packer           : 解包器实例
  * @param  buff             : 解包数据缓冲区
  * @param  size             : 解包数据长度
- * 
+ * @note 接收回调在本调用上下文同步执行；同一实例的 feed 调用须串行。
  */
 void upacker_unpack(upacker_inst_t packer, uint8_t *buff, uint16_t size)
 {
@@ -246,10 +260,11 @@ void upacker_unpack(upacker_inst_t packer, uint8_t *buff, uint16_t size)
 /*---------------------------- 数据封包 ----------------------------*/
 /**
  * @brief 数据封包函数
- * 
+ *
  * @param  packer           : 封包器实例
  * @param  buff             : 封包数据缓冲区
  * @param  size             : 封包数据长度
+ * @note 共享静态发送缓冲，不可重入；发送回调须在缓冲被复用前消费或复制数据。
  */
 void upacker_pack(upacker_inst_t packer, uint8_t *buff, uint16_t size)
 {

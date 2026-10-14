@@ -40,6 +40,7 @@ static struct
  * STEP 2: 多次采样编码器原始角度取平均
  * STEP 3: 写入 offset 到抽象编码器层和 encoder_param，撤销电压，完成
  * ========================================================== */
+/** @brief 对齐转子后平均原始编码器角，写入电角度零位配置。 */
 static calib_state_e poll_zero_offset(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
@@ -55,11 +56,8 @@ static calib_state_e poll_zero_offset(void)
 	{
 		case 0: /* 施加 d 轴对齐电压 */
 			calib_hw_enter(&s_l3.session, m);
-			/* 临时设为正向(1)，确保零位采样(case 2 读 raw_deg)不含 running_dir 反转。
-			 * 与方向标定同源隐患：若上次标定残留 running_dir=-1，dev_mt6835_get_raw 会
-			 * 反转 raw，导致 offset 在"反转坐标系"下采样、却在"正向坐标系"下使用 →
-			 * offset 标错(仅重复标定时触发，首次上电默认 running_dir=1 不触发)。
-			 * case 3 会显式重置为 CW(1)，方向由后续方向标定确定。*/
+			/* 零位保存未补偿的原始角度，get_raw_deg 不受方向影响。
+			 * 本流程先统一运行方向为正向，case 3 同步配置；后续方向标定再确定方向。 */
 			m->encoder.set_dir(&m->encoder, 1);
 			calib_hw_apply_voltage(&s_l3.session, align_voltage, 0.0f, 0.0f);
 			calib_mgr_set_step(0);
@@ -126,6 +124,7 @@ static calib_state_e poll_zero_offset(void)
  *       若未标定，先执行零位标定再执行方向标定。
  *       预对齐步骤消除转子初始位置随机性，避免 cos(δ) 符号随机导致方向结果不稳定。
  * ================================================================== */
+/** @brief 对齐后施加 q 轴电压，根据机械角变化辨识编码器方向。 */
 static calib_state_e poll_direction(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
@@ -135,9 +134,8 @@ static calib_state_e poll_direction(void)
 	{
 		case 0: /* 施加 ud 对齐电压，把转子拉到电角度 0 位置 */
 			calib_hw_enter(&s_l3.session, m);
-			/* 临时设为正向(1), 确保角度读数不含 running_dir 反转。
-			 * 否则若上次标定结果为 -1, raw 会被反转, delta 符号随之反转,
-			 * 导致方向标定结果交替正负(-1→+1→-1→...)。
+			/* 临时设为正向(1)，确保下文读取的机械角度不含方向补偿。
+			 * 否则 delta 会包含上次方向的符号，导致重复标定结果交替正负。
 			 * 标定完成后 case 4 会设置正确的 enc_dir */
 			m->encoder.set_dir(&m->encoder, 1);
 			calib_hw_apply_voltage(&s_l3.session, calib_cfg_l3_align_voltage_v(), 0.0f, 0.0f);
@@ -215,21 +213,14 @@ static calib_state_e poll_direction(void)
 	}
 }
 
-/* ===================== 其余子模式（桩）===================== */
-static calib_state_e poll_linearity(void)
-{
-	return CALIB_STATE_DONE;
-}
-static calib_state_e poll_sincos(void)
-{
-	return CALIB_STATE_DONE;
-}
-static calib_state_e poll_multiturn_zero(void)
-{
-	return CALIB_STATE_DONE;
-}
-
 /* ===================== ops 接口 ===================== */
+/**
+ * @brief 校验 L3 编码器子模式，并初始化本次标定状态。
+ * @param submode : L3 子模式，枚举定义见 calib_types.h。
+ * @param param : 本次标定关联的运行参数。
+ * @param dt : 标定控制周期，单位 s。
+ * @return : true=子模式已接受；false=子模式或启动条件无效。
+ */
 static bool calib_level3_start(uint8_t submode, motor_param_t *param, float dt)
 {
 	(void)param;
@@ -254,19 +245,25 @@ static bool calib_level3_start(uint8_t submode, motor_param_t *param, float dt)
 	}
 }
 
+/**
+ * @brief 按控制节拍推进当前 L3 编码器子模式。
+ * @return : RUNNING=继续推进；DONE=成功；FAILED=失败；其他值表示未运行。
+ */
 static calib_state_e calib_level3_poll(void)
 {
 	switch (s_l3.submode)
 	{
 		case CALIB_L3_ZERO_OFFSET: return poll_zero_offset();
 		case CALIB_L3_DIRECTION: return poll_direction();
-		case CALIB_L3_LINEARITY: return poll_linearity();
-		case CALIB_L3_SINCOS: return poll_sincos();
-		case CALIB_L3_MULTITURN_ZERO: return poll_multiturn_zero();
+		case CALIB_L3_LINEARITY:
+		case CALIB_L3_SINCOS:
+		case CALIB_L3_MULTITURN_ZERO:
+			return CALIB_STATE_DONE; /* 保留未实现子项的既有应答 */
 		default: return CALIB_STATE_FAILED;
 	}
 }
 
+/** @brief 中止 L3 编码器标定并复位该级运行状态。 */
 static void calib_level3_abort(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();

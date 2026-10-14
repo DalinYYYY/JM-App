@@ -3,7 +3,7 @@
  * @brief L2 电机电气身份辨识（相序/极对数/R/Ld/Lq/flux）
  * @note 六个子模式均已实现：正常阻值电机用 DC 差分法/阶跃响应法/反电势法，
  *       低阻电机自动切换交流注入法。硬件访问通过 calib_hw 共享层，参数由
- *       calib_config.h 集中管理，结果写入 motor_param_set_r/ld/lq/flux/pole_pairs，
+ *       calib_config.h 集中管理，结果写入 motor_param 与 motor_info_calib 提交接口，
  *       相序识别结果写入 encoder_param.enc_direction（开环旋转平均法）。
  */
 #include <math.h>
@@ -29,22 +29,13 @@ static struct
 	calib_step_t step;          /* 统一状态机骨架（cur/tick/sample_cnt/sample_sum）*/
 	calib_hw_session_t session; /* 标定电压会话（替换电角度回调 + 施加电压）*/
 	float prev_i;               /* 前一次采样电流（Ld/Lq 阶跃求 did/dt 用）*/
-	float start_mech_deg;       /* 起始机械角度（极对数用）*/
 	float scan_ele_rad;         /* 开环扫描：当前命令电角度累加值(rad，不折返)，相序/极对数共用*/
 	float accum_mech_deg;       /* 开环扫描：连续累加的机械角(deg，跨 360° 不 wrap)，相序/极对数共用*/
 	float prev_mech_deg;        /* 开环扫描：上一 tick 角度读数(deg，用于差分)，相序/极对数共用*/
-	float test_voltage;         /* 本次施加的测试电压（R/Ld/Lq/flux 算结果时用）*/
+	float test_voltage;         /* 本次 R/Ld/Lq 施加的测试电压 */
 	float r_id_low;             /* R 两点差分法：低电压档稳态 id 均值（高档采样时暂存）*/
-	/* R 标定诊断字段(调试器观察用): 区分 step 4 失败是 id≈0 还是 d_id≈0 */
-	float r_id_high; /* 高档采样 id 均值 */
-	float r_d_id;    /* d_id = id_high - id_low */
-	float r_d_v;     /* d_v = V2 - V1 */
-	float r_result;  /* R 计算结果(失败时为 0) */
 	/* 交流注入法上下文（低阻电机 R/Ld 辨识专用）*/
 	calib_ac_injection_t ac_ctx;
-	float ac_r_result;       /* 交流注入法 R 结果(诊断用) */
-	float ac_ld_result;      /* 交流注入法 Ld 结果(诊断用) */
-	uint8_t ac_dir_inverted; /* 电流方向修正标志: 1=检测到电流反向并已修正 */
 	/* flux 会话：所有跨 poll 的保存值必须放在上下文，不能使用自动局部变量。 */
 	calib_motor_ident_t flux_ident;
 	float flux_dt;
@@ -97,6 +88,7 @@ static struct
  *   STEP 1: poll 交流注入（预热 + 采样 total_ticks 拍）
  *   STEP 2: 计算结果 R/Ld，校验写入，完成
  * ========================================================================= */
+/** @brief 按电机阻值选择两点差分或交流注入法，辨识相电阻。 */
 static calib_state_e poll_resistance(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
@@ -136,14 +128,7 @@ static calib_state_e poll_resistance(void)
 				{
 					R = -R;
 					Ld = -Ld;
-					s_l2.ac_dir_inverted = 1;
 				}
-				else
-				{
-					s_l2.ac_dir_inverted = 0;
-				}
-				s_l2.ac_r_result = R;
-				s_l2.ac_ld_result = Ld;
 				if (!isfinite(R) || R <= 0.0f)
 				{
 					calib_mgr_set_fail_reason(CALIB_FAIL_SAMPLE_ABNORMAL);
@@ -252,10 +237,6 @@ static calib_state_e poll_resistance(void)
 			float id_high = calib_step_average(&s_l2.step);
 			float d_id = id_high - s_l2.r_id_low;
 			float d_v = calib_cfg_l2_r_test_voltage_v() - calib_cfg_l2_r_test_voltage_lo_v();
-			/* 诊断: 记录高档 id / d_id / d_v 供调试器观察 */
-			s_l2.r_id_high = id_high;
-			s_l2.r_d_id = d_id;
-			s_l2.r_d_v = d_v;
 			/* Δid 过小则差分放大噪声，判为异常 */
 			if (!isfinite(d_id) || fabsf(d_id) < 0.001f)
 			{
@@ -264,7 +245,6 @@ static calib_state_e poll_resistance(void)
 				return CALIB_STATE_FAILED;
 			}
 			float R = d_v / d_id;
-			s_l2.r_result = R;
 			if (!calib_validate_r(R))
 			{
 				calib_mgr_set_fail_reason(CALIB_FAIL_OUT_OF_RANGE);
@@ -306,6 +286,7 @@ static calib_state_e poll_resistance(void)
  *           - 通过 → 写入实测值
  *           - 失败 → 回退 motor_info 默认 Ld，仍标记完成
  * ============================================================ */
+/** @brief 按电机阻值选择阶跃或交流注入法，辨识 d 轴电感。 */
 static calib_state_e poll_inductance_d(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
@@ -342,14 +323,7 @@ static calib_state_e poll_inductance_d(void)
 				{
 					R = -R;
 					Ld = -Ld;
-					s_l2.ac_dir_inverted = 1;
 				}
-				else
-				{
-					s_l2.ac_dir_inverted = 0;
-				}
-				s_l2.ac_r_result = R;
-				s_l2.ac_ld_result = Ld;
 
 				int ld_ok = isfinite(Ld) && Ld > 0.0f && calib_validate_ld(Ld);
 				if (ld_ok)
@@ -479,6 +453,7 @@ static calib_state_e poll_inductance_d(void)
  *   故低阻电机直接复用 Ld 值作为 Lq，这是 SPMSM 的工程合理假设。
  *   依赖：Ld 必须已标定（R 标定时通过交流注入法顺便完成，或独立 Ld 标定）。
  * ============================================================ */
+/** @brief 普通阻值电机用 q 轴阶跃辨识 Lq；低阻电机按 SPMSM 假设复用 Ld。 */
 static calib_state_e poll_inductance_q(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
@@ -573,10 +548,12 @@ static calib_state_e poll_inductance_q(void)
 	}
 }
 
-/* 磁链：使用已提交的 PWM 电压、稳速窗口和完整 dq 方程。
+/**
+ * @brief 磁链：使用已提交的 PWM 电压、稳速窗口和完整 dq 方程。
  * e_q = u_q - R*i_q - we*Ld*i_d - Lq*di_q/dt = we*flux。
  * e_d = u_d - R*i_d + we*Lq*i_q - Ld*di_d/dt 应接近零；
- * Ld≈Lq 时取完整反电势幅值；显著凸极电机仍要求坐标对齐。 */
+ * Ld≈Lq 时取完整反电势幅值；显著凸极电机仍要求坐标对齐。
+ */
 static void flux_cleanup(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
@@ -587,6 +564,12 @@ static void flux_cleanup(void)
 	s_l2.flux_active = false;
 }
 
+/**
+ * @brief 结束磁链辨识，恢复硬件和控制状态并记录结果状态及失败原因。
+ * @param state : 标定结束状态。
+ * @param reason : 失败原因；成功时使用 CALIB_FAIL_NONE。
+ * @return : 传入的结束状态。
+ */
 static calib_state_e flux_finish(calib_state_e state, calib_fail_reason_e reason)
 {
 	flux_cleanup();
@@ -596,14 +579,22 @@ static calib_state_e flux_finish(calib_state_e state, calib_fail_reason_e reason
 	return state;
 }
 
+/**
+ * @brief 记录磁链失败细节后执行统一退出清理。
+ * @param reason : 失败原因。
+ * @param detail : 磁链失败分支细节码。
+ * @return : CALIB_STATE_FAILED。
+ */
 static calib_state_e flux_fail(calib_fail_reason_e reason, calib_detail_e detail)
 {
 	calib_mgr_set_detail(detail);
 	return flux_finish(CALIB_STATE_FAILED, reason);
 }
 
-/* 一次瞬时扰动不代表整个标定失败，但须丢弃整个窗口，不能只挑正样本。
- * 保留总运行时间和原配置，重新等稳速；持续扰动仍由 8s 时限中止。 */
+/**
+ * @brief 一次瞬时扰动不代表整个标定失败，但须丢弃整个窗口，不能只挑正样本。
+ * 保留总运行时间和原配置，重新等稳速；持续扰动仍由 8s 时限中止。
+ */
 static calib_state_e flux_restart_window(calib_detail_e detail)
 {
 	calib_step_reset(&s_l2.step);
@@ -620,7 +611,7 @@ static calib_state_e flux_restart_window(calib_detail_e detail)
 	return CALIB_STATE_RUNNING;
 }
 
-/* 先刷新 ADC/Park，再读取此前已提交的 PWM 电压。 */
+/** @brief 先刷新 ADC/Park，再读取此前已提交的 PWM 电压。 */
 static calib_fail_reason_e flux_read_sample(dev_motor_t *m)
 {
 	m->phase_current.update(&m->phase_current);
@@ -654,11 +645,17 @@ static calib_fail_reason_e flux_read_sample(dev_motor_t *m)
 	return CALIB_FAIL_NONE;
 }
 
+/** @brief 将标定控制量对称限制在正负 limit 内。 */
 static float flux_clamp(float x, float limit)
 {
 	return x > limit ? limit : x < -limit ? -limit : x;
 }
 
+/**
+ * @brief 校验磁链运行条件并初始化本地限流速度环和电流环。
+ * @param io : 有效硬件会话接口，须包含电机、参数和正控制周期。
+ * @return : true=本地闭环初始化成功；false=运行条件或电气参数非法。
+ */
 static bool flux_drive_init(const calib_io_t *io)
 {
 	float j = io->param->motor_base.inertia;
@@ -705,8 +702,10 @@ static bool flux_drive_init(const calib_io_t *io)
 	return true;
 }
 
-/* id=0，速度 PI 给出受限 iq。电压限幅后回算积分，避免持续饱和。
- * 只用 R/L 解耦；旧 flux/Kt 不会作为已知反电势代入采样。 */
+/**
+ * @brief id=0，速度 PI 给出受限 iq。电压限幅后回算积分，避免持续饱和。
+ * 只用 R/L 解耦；旧 flux/Kt 不会作为已知反电势代入采样。
+ */
 static bool flux_drive(dev_motor_t *m)
 {
 	float dt = s_l2.flux_dt, limit = s_l2.flux_current_limit;
@@ -745,9 +744,11 @@ static bool flux_drive(dev_motor_t *m)
 	return true;
 }
 
-/* 预热至少 2s、连续稳速 100ms，再覆盖至少 0.5s 和 2 个电周期。
+/**
+ * @brief 预热至少 2s、连续稳速 100ms，再覆盖至少 0.5s 和 2 个电周期。
  * 用窗口端点积分扣除 L*di/dt，检查方差及 d 轴一致性。
- * 所有失败/中止保留旧磁链并恢复配置，无默认值假成功回退。 */
+ * 所有失败/中止保留旧磁链并恢复配置，无默认值假成功回退。
+ */
 static calib_state_e poll_flux_linkage(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
@@ -911,9 +912,10 @@ static calib_state_e poll_flux_linkage(void)
  *           判堵转），符号判定 enc_direction，写回运行时 + motor_param +
  *           motor_info，完成
  *
- * @note 方向翻转后 enc_offset 语义失效，需重标零位（L7 流程中零位标定
- *       在相序识别之后，自动覆盖；单步标定时需手动先相序后零位）。
+ * @note enc_offset 保存原始编码器零位，方向翻转不改变零位语义。
+ *       换电机/换安装后仍需重标零位（L7 流程在相序识别之后执行零位标定）。
  * ================================================== */
+/** @brief 扫描强制电角度并累计原始编码器角，辨识相序和编码器方向。 */
 static calib_state_e poll_phase_seq(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
@@ -923,9 +925,7 @@ static calib_state_e poll_phase_seq(void)
 	{
 		case 0: /* 对齐 d 轴 */
 			calib_hw_enter(&s_l2.session, m);
-			/* 临时置正向(1)：MT6835 的 get_raw 内部按 running_dir 反转 raw，
-			 * 若上次标定残留 -1 会污染本次累计角符号，导致结果永远与
-			 * 当前配置一致（自证）。与 L3.1/L3.2 的同款防御。
+			/* 原始角不含方向补偿；标定期间统一运行方向为正向。
 			 * case 4 会写入判定出的正确方向。*/
 			m->encoder.set_dir(&m->encoder, 1);
 			calib_hw_apply_voltage(&s_l2.session, calib_cfg_l2_phase_seq_voltage_v(), 0.0f, 0.0f);
@@ -1026,6 +1026,7 @@ static calib_state_e poll_phase_seq(void)
  *   分子由我方开环命令决定（独立精确），分母由编码器实测——两者独立，可真辨识。
 
  * =========================================================================== */
+/** @brief 比较连续机械角与强制电角度扫描量，辨识极对数。 */
 static calib_state_e poll_pole_pairs(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
@@ -1051,8 +1052,7 @@ static calib_state_e poll_pole_pairs(void)
 			return CALIB_STATE_RUNNING;
 
 		case 2: /* 记录起始机械角，初始化连续累加器 */
-			s_l2.start_mech_deg = calib_hw_get_encoder_mech_angle(m);
-			s_l2.prev_mech_deg = s_l2.start_mech_deg;
+			s_l2.prev_mech_deg = calib_hw_get_encoder_mech_angle(m);
 			s_l2.accum_mech_deg = 0.0f;
 			calib_step_next(&s_l2.step, 3);
 			calib_mgr_set_step(3);
@@ -1116,6 +1116,13 @@ static calib_state_e poll_pole_pairs(void)
 }
 
 /* ===================== ops 接口 ===================== */
+/**
+ * @brief 校验 L2 电气身份子模式，并初始化本次标定状态。
+ * @param submode : L2 子模式，枚举定义见 calib_types.h。
+ * @param param : 本次标定关联的运行参数。
+ * @param dt : 标定控制周期，单位 s。
+ * @return : true=子模式已接受；false=子模式或启动条件无效。
+ */
 static bool calib_level2_start(uint8_t submode, motor_param_t *param, float dt)
 {
 	(void)param;
@@ -1145,6 +1152,10 @@ static bool calib_level2_start(uint8_t submode, motor_param_t *param, float dt)
 	}
 }
 
+/**
+ * @brief 按控制节拍推进当前 L2 电气身份子模式。
+ * @return : RUNNING=继续推进；DONE=成功；FAILED=失败；其他值表示未运行。
+ */
 static calib_state_e calib_level2_poll(void)
 {
 	switch (s_l2.submode)
@@ -1159,6 +1170,7 @@ static calib_state_e calib_level2_poll(void)
 	}
 }
 
+/** @brief 中止 L2 电气身份标定并复位该级运行状态。 */
 static void calib_level2_abort(void)
 {
 	if (s_l2.submode == CALIB_L2_FLUX_LINKAGE)

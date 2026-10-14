@@ -475,13 +475,20 @@ extern "C"
 
 	extern const fault_meta_t fault_meta_table[FAULT_CODE_COUNT];
 
-	/* 故障码 -> 元数据表索引, 未定义码返回 -1 (表升序, 二分查找) */
+	/**
+	 * @brief 故障码 -> 元数据表索引, 未定义码返回 -1 (表升序, 二分查找)
+	 * @param code : 故障码，格式见 fault_code_e。
+	 * @return : 元数据表索引 0~FAULT_CODE_COUNT-1；未定义码为 -1。
+	 */
 	int8_t fault_code_to_index(uint16_t code);
 
-	/* 取故障码元数据, 未定义码返回 NULL */
-	const fault_meta_t *fault_meta_get(uint16_t code);
-
-	/* 优先级比较: 返回 1 表示 f1 优先级高于 f2 (码值数值小者优先) */
+	/**
+	 * @brief 按故障来源和等级比较优先级。
+	 * @param f1 : 待比较故障码。
+	 * @param f2 : 作为比较基准的故障码。
+	 * @return : 1=f1 优先级更高；0=不高于 f2。
+	 * @note 先比较来源，再比较等级；低编号优先，同来源同等级不比较末尾序号。
+	 */
 	uint8_t fault_is_higher_priority(uint16_t f1, uint16_t f2);
 
 #ifdef __cplusplus

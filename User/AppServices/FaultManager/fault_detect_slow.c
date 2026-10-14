@@ -41,14 +41,17 @@
 #define FDET_NTC_DEBOUNCE_MS 100u
 #define FDET_NTC_BAD_CONFIRM ((uint32_t)(FDET_NTC_DEBOUNCE_MS / THREAD_DELAY_PERIOD))
 
+/** @brief 取故障判据使用的浮点绝对值。 */
 static float fdet_absf(float v)
 {
 	return (v < 0.0f) ? -v : v;
 }
 
 #if defined(USE_DEV_POWER_MONITOR) && FAULT_DET_EN_THERMAL
-/* NTC 通道采样有效性检查: raw 越界持续 100ms 判异常
- * 返回: 1=采样健康, 0=采样异常或确认中(温度判据须跳过) */
+/**
+ * @brief NTC 通道采样有效性检查: raw 越界持续 100ms 判异常
+ * 返回: 1=采样健康, 0=采样异常或确认中(温度判据须跳过)
+ */
 static uint8_t fdet_ntc_check(pm_channel_type_e ch, uint16_t code,
                               uint8_t *bad_cycles)
 {
@@ -69,6 +72,7 @@ static uint8_t fdet_ntc_check(pm_channel_type_e ch, uint16_t code,
 }
 #endif /* USE_DEV_POWER_MONITOR && FAULT_DET_EN_THERMAL */
 
+/** @brief 在线程节拍执行温度、持续过流和堵转等慢速检测。 */
 void fault_detect_slow(fault_mgr_t *fm)
 {
 	const fault_cfg_t *cfg = &fm->cfg;

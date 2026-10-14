@@ -39,12 +39,19 @@
  * pack_telemetry: 传输无关, 仅把 mask+feedback 打包成字节流
  * telemetry_tick:  把 period_ms 换算成通信 tick 数 */
 #if defined(USE_DEV_COMMUN_UART) || defined(USE_DEV_COMMUN_CAN)
+/**
+ * @brief 取出一包完整 TRACE 数据，成功时写回载荷长度。
+ * @param body : 输出 TRACE 载荷缓冲。
+ * @param len : 输出载荷字节数。
+ * @return : 1=取得完整包，0=入参无效或暂时无包。
+ */
 static int jm_host_commun_trace_pop(uint8_t *body, uint16_t *len)
 {
 	return (body != NULL && len != NULL && jm_app_trace_pop(body, len) == JM_ERR_OK) ? 1 : 0;
 }
 #endif
 
+/** @brief 按链路发送预算排空 TRACE 队列，UART 存在时优先使用 UART。 */
 static void jm_host_commun_trace_service(void)
 {
 	uint8_t body[MOTOR_OBSERVER_TRACE_PAYLOAD_MAX];
@@ -69,6 +76,10 @@ static void jm_host_commun_trace_service(void)
 #endif
 }
 
+/**
+ * @brief 将遥测订阅周期换算为通信线程拍数，至少返回一拍。
+ * @return : 通信线程拍数，最小为 1；周期为 0 时使用默认分频。
+ */
 static uint16_t jm_host_commun_telemetry_tick(void)
 {
 	uint16_t period_ms = jm_app_telemetry_period_ms();
@@ -82,6 +93,13 @@ static uint16_t jm_host_commun_telemetry_tick(void)
 	return (tick == 0u) ? 1u : tick;
 }
 
+/**
+ * @brief 按订阅位序将反馈序列化为小端遥测载荷。
+ * @param mask : 订阅分组位掩码，位序见 jm_telemetry_bit_e。
+ * @param fb : 已采集的反馈，调用方保证非空。
+ * @param o : 输出载荷缓冲，须容纳所选分组和 2 字节掩码。
+ * @return : 已写入的载荷字节数。
+ */
 static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t *fb, uint8_t *o)
 {
 	uint16_t n = 0;
@@ -192,6 +210,7 @@ static volatile uint32_t s_rx_notify_count = 0;
 static volatile uint32_t s_rx_wakeup_count = 0;
 static volatile uint32_t s_rx_timeout_count = 0;
 
+/** @brief 按订阅使能及周期推送 UART 遥测。 */
 static void commun_uart_push_telemetry(dev_commun_uart_t *dev)
 {
 	jm_feedback_t fb;
@@ -214,6 +233,7 @@ static void commun_uart_push_telemetry(dev_commun_uart_t *dev)
 }
 
 /* ---------------- 调试通道绑定 ---------------- */
+/** @brief 将控制及通信观测量映射到上位机调试通道。 */
 static void jm_host_commun_update_debug(void)
 {
 	const motor_state_t *st = &usr.motor_state[M1];
@@ -250,6 +270,7 @@ static void jm_host_commun_update_debug(void)
 
 /* ---------------- 对外接口 ---------------- */
 
+/** @brief 初始化关节电机上位机串口通信(UART+DMA空闲中断) */
 void jm_host_commun_init(void)
 {
 	/* 关节电机串口通信(USART+DMA空闲中断): 初始化→注入业务回调→启动接收 */
@@ -266,6 +287,7 @@ void jm_host_commun_init(void)
 	dev_commun_uart.start(&dev_commun_uart);
 }
 
+/** @brief UART RX IDLE 中断唤醒通信线程 */
 void jm_host_commun_notify_rx(void)
 {
 	s_rx_notify_count++;
@@ -275,6 +297,7 @@ void jm_host_commun_notify_rx(void)
 	}
 }
 
+/** @brief 等待通信事件或周期超时 */
 void jm_host_commun_wait(uint32_t timeout_ms)
 {
 	if (s_rx_sem == NULL)
@@ -292,6 +315,7 @@ void jm_host_commun_wait(uint32_t timeout_ms)
 	}
 }
 
+/** @brief 通信周期处理(在通信线程主循环每拍调用) */
 void jm_host_commun_process(void)
 {
 	static uint8_t telemetry_tick = 0; /* 遥测上报分频计数 */
@@ -327,9 +351,11 @@ void jm_host_commun_process(void)
 #include "dev_commun_can.h"
 #include "main.h" /* HAL_GetTick (降级检查) */
 
-/* 双通道并发: 开发期关闭主控仲裁(JM_DUAL_CHANNEL_ARB_ENABLE=0),
+/**
+ * @brief 双通道并发: 开发期关闭主控仲裁(JM_DUAL_CHANNEL_ARB_ENABLE=0),
  * UART 和 CAN 可同时下发命令, motor_state 临界区(__disable_irq)保证原子性。
- * 两路各自独立 init/process, 互不干扰。*/
+ * 两路各自独立 init/process, 互不干扰。
+ */
 
 void jm_host_commun_can_init(void)
 {
@@ -339,6 +365,7 @@ void jm_host_commun_can_init(void)
 	dev_commun_can.start(&dev_commun_can);
 }
 
+/** @brief CAN 通信周期处理(在通信线程主循环每拍调用) */
 void jm_host_commun_can_process(void)
 {
 	static uint8_t telemetry_tick = 0; /* 遥测上报分频计数 */

@@ -22,7 +22,7 @@
 #include "fault_manager.h" /* 0xAA/0xAB 故障诊断 + 0xB0 历史清除 */
 #include "motor_info_storage.h" /* g_motor_info_storage: 0xD0[25] 存储状态位图 */
 
-/* 组织应答: reply[0]=cmd, 其后拷贝 body(可空), 设置 reply_len */
+/** @brief 组织应答: reply[0]=cmd, 其后拷贝 body(可空), 设置 reply_len */
 static void reply_set(jm_proto_t *p, uint8_t cmd, const uint8_t *body, uint16_t body_len)
 {
 	if (body_len > JM_PAYLOAD_MAX)
@@ -47,8 +47,10 @@ static void reply_set(jm_proto_t *p, uint8_t cmd, const uint8_t *body, uint16_t 
 		} \
 	} while (0)
 
-/* 组织 NACK 应答: [0xFE][失败的cmd][err_code][seq] (4B 格式)
- * seq: 异步命令的序列号, 同步命令填 0 */
+/**
+ * @brief 组织 NACK 应答: [0xFE][失败的cmd][err_code][seq] (4B 格式)
+ * seq: 异步命令的序列号, 同步命令填 0
+ */
 static jm_err_e reply_nack(jm_proto_t *p, uint8_t cmd, jm_err_e err)
 {
 	uint8_t body[3] = {cmd, (uint8_t)err, 0u}; /* seq=0 (同步命令) */
@@ -56,14 +58,14 @@ static jm_err_e reply_nack(jm_proto_t *p, uint8_t cmd, jm_err_e err)
 	return err;
 }
 
-/* 组织最简 ACK: [cmd][状态/0] */
+/** @brief 组织最简 ACK: [cmd][状态/0] */
 static jm_err_e reply_ack(jm_proto_t *p, uint8_t cmd, uint8_t status)
 {
 	reply_set(p, cmd, &status, 1);
 	return JM_ERR_OK;
 }
 
-/* 把实时反馈打包成应答载荷(串口全精度 f32) */
+/** @brief 把实时反馈打包成应答载荷(串口全精度 f32) */
 static uint16_t pack_feedback(const jm_feedback_t *fb, uint8_t *o)
 {
 	uint16_t n = 0;
@@ -82,6 +84,7 @@ static uint16_t pack_feedback(const jm_feedback_t *fb, uint8_t *o)
 	return n; /* 22 字节 */
 }
 
+/** @brief 初始化协议实例 */
 void jm_proto_init(jm_proto_t *proto, const jm_proto_ops_t *ops, uint8_t motor_id)
 {
 	if (proto == NULL)
@@ -91,50 +94,10 @@ void jm_proto_init(jm_proto_t *proto, const jm_proto_ops_t *ops, uint8_t motor_i
 	memset(proto, 0, sizeof(*proto));
 	proto->ops = ops;
 	proto->motor_id = motor_id;
-	/* async_seq 初始为 0(同步命令); 首次 alloc 返回 1 */
-}
-
-/* ===================== 异步命令序列号机制 ===================== */
-jm_err_e jm_proto_reply_nack_async(jm_proto_t *p, uint8_t cmd, jm_err_e err, uint8_t seq)
-{
-	uint8_t body[3] = {cmd, (uint8_t)err, seq}; /* [orig_cmd][err_code][seq] */
-	reply_set(p, JM_CMD_NACK, body, sizeof(body));
-	return err;
-}
-
-jm_err_e jm_proto_reply_pending(jm_proto_t *p, uint8_t cmd, uint8_t seq)
-{
-	/* PENDING 即时应答 = NACK with err_code=PENDING + seq */
-	return jm_proto_reply_nack_async(p, cmd, JM_ERR_PENDING, seq);
-}
-
-jm_err_e jm_proto_reply_ack_async(jm_proto_t *p, uint8_t cmd, uint8_t status, uint8_t seq)
-{
-	/* 异步最终 ACK 载荷: [seq][status] (2B), 加上 reply[0]=cmd 共 3B
-	 * 与同步 ACK(2B: [cmd][status]) 区别: 多 1 字节 seq, 上位机据此匹配 PENDING */
-	uint8_t body[2] = {seq, status};
-	reply_set(p, cmd, body, sizeof(body));
-	return JM_ERR_OK;
-}
-
-uint8_t jm_proto_async_alloc_seq(jm_proto_t *proto)
-{
-	uint8_t seq;
-	if (proto == NULL)
-	{
-		return 0;
-	}
-	/* 1~255 循环递增; 0 保留给同步命令 */
-	seq = (uint8_t)(proto->async_seq + 1u);
-	if (seq == 0u)
-	{
-		seq = 1u;
-	}
-	proto->async_seq = seq;
-	return seq;
 }
 
 /* ---- 反馈查询类 0xC0~0xC8 ---- */
+/** @brief 读取标准反馈并按读命令序列化应答。 */
 static jm_err_e handle_read(jm_proto_t *p, uint8_t cmd)
 {
 	jm_feedback_t fb;
@@ -204,6 +167,7 @@ static jm_err_e handle_read(jm_proto_t *p, uint8_t cmd)
 }
 
 /* ---- 参数读写类 0xE0~0xE5 ---- */
+/** @brief 校验参数命令载荷，调用单项或批量参数读写业务回调。 */
 static jm_err_e handle_param(jm_proto_t *p, uint8_t cmd, const uint8_t *pl, uint16_t len)
 {
 	const jm_proto_ops_t *ops = p->ops;
@@ -403,6 +367,7 @@ static jm_err_e handle_param(jm_proto_t *p, uint8_t cmd, const uint8_t *pl, uint
  * 协议层始终返回 28B 扩展格式; 老上位机读前 20B 即可, 后 8B 自动忽略。
  * JM_FEATURE_FLAGS_LO 在 jm_cmd_def.h 中根据 USE_CAN_FD_MODE 编译期决定,
  * 若板级未启用 FD, bit0(CAN_FD)=0, 上位机据此关闭 FD 模式适配。 */
+/** @brief 按设备信息、名称或心跳命令组织兼容应答。 */
 static jm_err_e handle_dev(jm_proto_t *p, uint8_t cmd)
 {
 	const jm_proto_ops_t *ops = p->ops;
@@ -474,6 +439,7 @@ static jm_err_e handle_dev(jm_proto_t *p, uint8_t cmd)
 }
 
 /* ---- 调试通道 0xC9: 通用 float[] 观测点, 无专用回调时回通用 ACK ---- */
+/** @brief 读取调试浮点通道并限制应答载荷长度。 */
 static jm_err_e handle_read_debug(jm_proto_t *p, uint8_t cmd)
 {
 	/* 无专用返回时按 CSV #88 约定回通用 ACK */
@@ -510,6 +476,7 @@ static jm_err_e handle_read_debug(jm_proto_t *p, uint8_t cmd)
 }
 
 /* ---- 主分发: 串口/CAN 解出 cmd+payload 后统一进这里 ---- */
+/** @brief 传输无关的命令分发(串口/CAN 解出 cmd+payload 后都调它) */
 jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payload, uint16_t len)
 {
 	if (proto == NULL)
@@ -987,7 +954,6 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 	{
 		return reply_nack(proto, cmd, JM_ERR_NOT_SUPPORTED);
 	}
-
 
 	/* PID 参数实时写 0xA5: 仅 DEBUG source 下允许, 直接写 profile, ISR 下一拍生效。
 	 * 载荷: ring(1) + param_type(1) + value(4)  = 6 字节

@@ -31,26 +31,34 @@ typedef enum
 
 typedef struct
 {
-	uint32_t sequence;
-	uint32_t control_tick;
-	uint32_t valid_mask;
-	uint8_t top_state;
-	uint8_t ctrl_type;
-	uint8_t reserved[2];
-	float id_ref;
-	float id;
-	float iq_ref;
-	float iq;
-	float vel_ref;
-	float vel;
-	float pos_ref;
-	float pos;
+	uint32_t sequence; /**< 发布序号，与双缓冲读取校验配合使用。 */
+	uint32_t control_tick; /**< 控制 ISR 累计拍号。 */
+	uint32_t valid_mask; /**< 本快照有效通道的 MOTOR_OBS_* 掩码。 */
+	uint8_t top_state; /**< 顶层状态 top_fsm_e。 */
+	uint8_t ctrl_type; /**< 本拍参考入口 ref_ctrl_type_e。 */
+	uint8_t reserved[2]; /**< 保留对齐字节。 */
+	float id_ref; /**< d 轴电流目标 A。 */
+	float id; /**< d 轴电流反馈 A。 */
+	float iq_ref; /**< q 轴电流目标 A。 */
+	float iq; /**< q 轴电流反馈 A。 */
+	float vel_ref; /**< 输出轴速度参考 rad/s。 */
+	float vel; /**< 输出轴速度反馈 rad/s。 */
+	float pos_ref; /**< 输出轴位置参考 rad。 */
+	float pos; /**< 输出轴位置反馈 rad。 */
 } motor_observer_snapshot_t;
 
-/* 在 motor_loop_isr() 之后调用一次；未激活波形时仅一次状态判断开销。 */
+/**
+ * @brief 在 motor_loop_isr() 之后调用一次；未激活波形时仅一次状态判断开销。
+ * @param loop : 本拍已执行 motor_loop_isr 的控制上下文。
+ * @note 在控制 ISR 尾部调用一次，发布降采样快照并按 TRACE 配置采样。
+ */
 void motor_observer_on_control_isr(const struct motor_loop_s *loop);
 
-/* 供遥测、绘图与 PID 观测读取的同步、降采样实时快照。 */
+/**
+ * @brief 供遥测、绘图与 PID 观测读取的同步、降采样实时快照。
+ * @param out : 输出完整反馈快照，须非空。
+ * @return : 0=取得一致快照；-1=参数无效、未发布或有限重试后仍发生读写竞争。
+ */
 int motor_observer_snapshot_read(motor_observer_snapshot_t *out);
 /**
  * @brief 坐标变化后立即发布运行期与遥测快照，避免继续显示旧坐标。
@@ -90,25 +98,58 @@ void motor_observer_position_resync(const struct motor_loop_s *loop);
 
 typedef struct
 {
-	uint16_t session_id;
-	uint32_t channel_mask;
-	uint32_t actual_rate_hz;
-	uint8_t packet_samples;
-	uint8_t channels;
-	uint16_t buffer_capacity;
-	uint32_t overflow_count;
-	uint8_t running;
+	uint16_t session_id; /**< TRACE 会话编号。 */
+	uint32_t channel_mask; /**< 实际采样通道掩码。 */
+	uint32_t actual_rate_hz; /**< 按整数分频得到的实际采样率 Hz。 */
+	uint8_t packet_samples; /**< 实际每包样本数。 */
+	uint8_t channels; /**< 实际通道数。 */
+	uint16_t buffer_capacity; /**< 环形缓冲样本容量。 */
+	uint32_t overflow_count; /**< 累计丢失样本数。 */
+	uint8_t running; /**< 本次会话正在采样标志。 */
 } motor_observer_trace_status_t;
 
+/**
+ * @brief 校验采样配置并启动独立 TRACE 会话，返回实际配置。
+ * @param channel_mask : 选中的 MOTOR_OBS_* 通道，至少一项且不得含未知位。
+ * @param rate_hz : 期望采样率，单位 Hz，须大于 0 且不超过 control_hz。
+ * @param packet_samples : 每包期望样本数，1~MOTOR_OBSERVER_TRACE_MAX_PACKET_SAMPLES。
+ * @param control_hz : 控制 ISR 实际频率，单位 Hz，须大于 0。
+ * @param session_id : 会话编号，原样写入后续数据包。
+ * @param status : 可选实际配置输出，允许 NULL；包样本数可能按载荷上限减小。
+ * @return : 0=启动成功；-1=配置非法；-2=会话仍在运行或排空。
+ */
 int motor_observer_trace_start(uint32_t channel_mask, uint32_t rate_hz,
 		uint8_t packet_samples, float control_hz, uint16_t session_id,
 		motor_observer_trace_status_t *status);
-/* 运行中动态调整采样率(扫频逐频点钳制写入速率, 防缓冲溢出)。 */
+/**
+ * @brief 运行中动态调整采样率(扫频逐频点钳制写入速率, 防缓冲溢出)。
+ * @param rate_hz : 请求采样率，单位 Hz，超出控制频率时钳到控制频率。
+ * @param control_hz : 控制 ISR 实际频率，单位 Hz。
+ * @return : 0=已更新；-1=频率无效或 TRACE 未运行。
+ */
 int motor_observer_trace_set_rate(uint32_t rate_hz, float control_hz);
+/**
+ * @brief 停止 TRACE 写入并丢弃未发送缓存。
+ * @return : 0，停止完成。
+ */
 int motor_observer_trace_stop(void);
-/* 停止写入但保留缓存，最后一包置 LAST 后自动转 STOPPED。 */
+/**
+ * @brief 停止写入但保留缓存，最后一包置 LAST 后自动转 STOPPED。
+ * @return : 0；缓存由后续 pop 排空，空缓存立即转为空闲。
+ */
 int motor_observer_trace_finish(void);
+/**
+ * @brief 查询 TRACE 是否仍在采样或等待排空。
+ * @return : 1=采样或排空尚未结束，0=空闲。
+ */
 int motor_observer_trace_is_busy(void);
+/**
+ * @brief 将缓存中的完整样本打包为一帧 TRACE 载荷。
+ * @param out : 输出载荷缓冲，至少 MOTOR_OBSERVER_TRACE_PAYLOAD_MAX 字节。
+ * @param out_len : 输出本包字节数。
+ * @return : 0=取得完整包；-1=指针无效、尚无完整包或包长度无效。
+ * @note 通信消费方串行调用；内部临界区保护与控制 ISR 的环形缓冲共享状态。
+ */
 int motor_observer_trace_pop(uint8_t *out, uint16_t *out_len);
 
 #ifdef __cplusplus

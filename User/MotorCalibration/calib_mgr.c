@@ -15,6 +15,18 @@ extern const calib_level_ops_t calib_level5_ops;
 extern const calib_level_ops_t calib_level6_ops;
 extern const calib_level_ops_t calib_level7_ops;
 
+/* 前置依赖仅由管理器查询，不放在公共头文件中复制到每个标定模块。 */
+static const uint64_t s_calib_dep_table[CALIB_LEVEL_MAX][8] = {
+	[CALIB_LEVEL2_MOTOR] = {
+		[CALIB_L2_INDUCTANCE_D] = CALIB_DONE_L2_RESISTANCE,
+		[CALIB_L2_INDUCTANCE_Q] = CALIB_DONE_L2_RESISTANCE,
+		[CALIB_L2_FLUX_LINKAGE] = CALIB_DONE_L2_RESISTANCE,
+	},
+	[CALIB_LEVEL3_ENCODER] = {
+		[CALIB_L3_DIRECTION] = CALIB_DONE_L3_ZERO_OFFSET,
+	},
+};
+
 /* ---- level → ops 调度表（索引 1-7，0 保留） ---- */
 static const calib_level_ops_t *s_level_table[CALIB_LEVEL_MAX] = {
 	[0] = NULL,
@@ -38,6 +50,7 @@ static struct
 static uint64_t s_done_mask = 0;   /* 已完成子模式位图（CALIB_DONE_*）*/
 static uint32_t s_global_tick = 0; /* 单次标定全局 tick 计数（超时保护）*/
 
+/** @brief 初始化标定管理器 */
 void calib_mgr_init(struct dev_motor *motor, motor_param_t *param, float dt)
 {
 	memset(&s_mgr, 0, sizeof(s_mgr));
@@ -47,11 +60,13 @@ void calib_mgr_init(struct dev_motor *motor, motor_param_t *param, float dt)
 	s_mgr.status.state = CALIB_STATE_IDLE;
 }
 
+/** @brief 获取标定硬件访问接口（供各 level 模块访问 dev_motor_t/param/dt） */
 const calib_io_t *calib_mgr_get_io(void)
 {
 	return &s_mgr.io;
 }
 
+/** @brief 启动一次标定 */
 bool calib_mgr_start(uint8_t level, uint8_t submode)
 {
 	if (level == 0 || level >= CALIB_LEVEL_MAX)
@@ -92,6 +107,7 @@ bool calib_mgr_start(uint8_t level, uint8_t submode)
 	return true;
 }
 
+/** @brief 周期推进标定（motor_control_loop 的 CALIB 态调用） */
 calib_state_e calib_mgr_poll(void)
 {
 	if (s_mgr.status.state != CALIB_STATE_RUNNING || s_mgr.active_ops == NULL)
@@ -129,26 +145,31 @@ calib_state_e calib_mgr_poll(void)
 	return st;
 }
 
+/** @brief 查询标定状态 */
 calib_status_t calib_mgr_get_status(void)
 {
 	return s_mgr.status;
 }
 
+/** @brief level 模块上报当前步骤号（单步标定用） */
 void calib_mgr_set_step(uint8_t step)
 {
 	s_mgr.status.step = step;
 }
 
+/** @brief level 模块上报具体失败原因（覆盖 calib_mgr 默认的 TIMEOUT） */
 void calib_mgr_set_fail_reason(calib_fail_reason_e reason)
 {
 	s_mgr.status.fail_reason = reason;
 }
 
+/** @brief 设置 0x97 细节码，用于区分同一个 fail_reason 下的具体分支。 */
 void calib_mgr_set_detail(calib_detail_e detail)
 {
 	s_mgr.status.detail = (uint8_t)detail;
 }
 
+/** @brief L7 上报序列进度（当前步骤索引 + 总步数） */
 void calib_mgr_set_l7_progress(uint8_t step, uint8_t step_total)
 {
 	s_mgr.status.step = step;
@@ -158,6 +179,7 @@ void calib_mgr_set_l7_progress(uint8_t step, uint8_t step_total)
 	 * L7 poll 内部推进子标定时若需细化, 可由 L7 直接调 calib_mgr_set_step。*/
 }
 
+/** @brief 强制中止当前标定 */
 void calib_mgr_abort(void)
 {
 	s_mgr.status.fail_reason = CALIB_FAIL_ABORTED; /* 标记为被中止 */
@@ -170,20 +192,9 @@ void calib_mgr_abort(void)
 }
 
 /* ---- 标定完成标志管理 ---- */
+/** @brief 标记某子模式已完成（标定 DONE 时由 level 模块或 calib_mgr_poll 调用） */
 void calib_mgr_mark_done(uint8_t level, uint8_t submode)
 {
 	if (level >= 1 && level <= 7 && submode >= 1 && submode <= 8)
 		s_done_mask |= CALIB_DONE_BIT(level, submode);
-}
-
-bool calib_mgr_is_done(uint8_t level, uint8_t submode)
-{
-	if (level >= 1 && level <= 7 && submode >= 1 && submode <= 8)
-		return (s_done_mask & CALIB_DONE_BIT(level, submode)) != 0;
-	return false;
-}
-
-void calib_mgr_clear_done(void)
-{
-	s_done_mask = 0;
 }

@@ -23,7 +23,11 @@
 /* 上电后丢弃的解算拍数默认值（等待编码器稳定） */
 #define MT_DEFAULT_SETTLE_TICKS 1000u
 
-/* 把角度归一化到 [0, 360) */
+/**
+ * @brief 把角度归一化到 [0, 360)
+ * @param angle : 待归一化角度，单位 deg；输入须有限且取整不超出 int 范围。
+ * @return : 归一化机械角，单位 deg，范围 [0,360)。
+ */
 static float normalize_angle(float angle)
 {
 	int n = (int)(angle / 360.0f);
@@ -31,7 +35,7 @@ static float normalize_angle(float angle)
 	return remainder >= 0.0f ? remainder : (remainder + 360.0f);
 }
 
-/* 把弧度差归一化到 (-pi, pi]，用于处理过零跳变 */
+/** @brief 把弧度差归一化到 (-pi, pi]，用于处理过零跳变 */
 static float wrap_rad_pi(float delta)
 {
 	while (delta > MT_PI)
@@ -41,7 +45,7 @@ static float wrap_rad_pi(float delta)
 	return delta;
 }
 
-/* 圆周距离：两个单圈位置 [0,1) 的最近角差，范围 [0, 0.5] */
+/** @brief 圆周距离：两个单圈位置 [0,1) 的最近角差，范围 [0, 0.5] */
 static float circular_dist(float a, float b)
 {
 	float d = a - b;
@@ -52,6 +56,13 @@ static float circular_dist(float a, float b)
 /* ------------------------------------------------------------------ */
 /* 软件累圈（掉电丢失）                                                 */
 /* ------------------------------------------------------------------ */
+/**
+ * @brief 累计相邻单圈角增量，稳定等待阶段返回零；此圈数掉电丢失。
+ * @param pobj : 多圈对象，非空。
+ * @param mechanical_angle : 本拍机械单圈角，单位 deg。
+ * @return : 累计电机轴位置 rad；编码器稳定等待期返回 0。
+ * @note 相邻有效采样的实际角增量应小于半圈，否则最短角差无法区分转向。
+ */
 static float multiturn_soft(multiturn_t *pobj, float mechanical_angle)
 {
 	uint16_t settle = (pobj->cfg.settle_ticks != 0u)
@@ -160,6 +171,13 @@ static float multiturn_nonius(multiturn_t *pobj, const float *gear_angles, uint8
 /* ------------------------------------------------------------------ */
 /* 更新分发                                                            */
 /* ------------------------------------------------------------------ */
+/**
+ * @brief 按配置选择游标或软件累圈；副齿轮不足时回退软件累圈。
+ * @param pobj : 多圈对象，须已初始化。
+ * @param gear_angles : 各齿轮机械角数组，单位 deg，首项为主齿轮。
+ * @param count : 输入齿轮角数量，至少 1。
+ * @return : 电机轴多圈位置 rad；空指针或 count=0 时返回 0。
+ */
 static float multiturn_update(multiturn_t *pobj, const float *gear_angles, uint8_t count)
 {
 	if (pobj == NULL || gear_angles == NULL || count < 1u)
@@ -185,21 +203,30 @@ static float multiturn_update(multiturn_t *pobj, const float *gear_angles, uint8
 	}
 }
 
+/**
+ * @brief 用单圈角推进软件累圈，返回电机轴累计位置 rad。
+ * @param pobj : 多圈对象，非空。
+ * @param mechanical_angle : 机械单圈角，单位 deg。
+ * @return : 软件累圈位置，单位电机轴 rad。
+ */
 static float multiturn_update_single(multiturn_t *pobj, float mechanical_angle)
 {
 	return multiturn_update(pobj, &mechanical_angle, 1u);
 }
 
+/** @brief 读取当前电机轴多圈位置，单位 rad。 */
 static float multiturn_get_position(multiturn_t *pobj)
 {
 	return pobj->position;
 }
 
+/** @brief 读取多圈对象当前记录的整圈数。 */
 static int32_t multiturn_get_turns(multiturn_t *pobj)
 {
 	return pobj->turns;
 }
 
+/** @brief 清零多圈位置，保留上一单圈角与稳定等待状态以保持增量连续。 */
 static void multiturn_reset_position(multiturn_t *pobj)
 {
 	/* 保留 last_single_rad 与 settle 状态: 下一拍增量连续, 不引入过零跳变 */
@@ -211,6 +238,7 @@ static void multiturn_reset_position(multiturn_t *pobj)
 /* ------------------------------------------------------------------ */
 /* 初始化                                                              */
 /* ------------------------------------------------------------------ */
+/** @brief 初始化多圈计数模块 */
 void multiturn_init(multiturn_t *pobj, const multiturn_config_t *cfg)
 {
 	if (pobj == NULL || cfg == NULL)

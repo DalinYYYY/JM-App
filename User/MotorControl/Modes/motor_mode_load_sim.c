@@ -20,7 +20,7 @@
 #define LOAD_SIM_DIR_CONFIRM_MS         50.0f
 #define LOAD_SIM_RELEASE_CONFIRM_MS     80.0f
 
-/* 进入负载模拟模式时复位运行时状态，由 run_state_switch 在过渡启动前调用 */
+/** @brief 进入负载模拟模式时复位运行时状态，由 run_state_switch 在过渡启动前调用 */
 void motor_load_sim_reset(motor_ctrl_t *ctrl)
 {
 	motor_load_sim_t *ls = &ctrl->load_sim;
@@ -40,7 +40,7 @@ void motor_load_sim_reset(motor_ctrl_t *ctrl)
 	ls->cooldown_ticks = 0u;
 }
 
-/* Backward-Euler first-order low-pass coefficient. */
+/** @brief Backward-Euler first-order low-pass coefficient. */
 static float load_filter_alpha(float dt)
 {
 	float x;
@@ -51,6 +51,7 @@ static float load_filter_alpha(float dt)
 	return x / (1.0f + x);
 }
 
+/** @brief 将负载模式保持时间从 ms 换算为控制拍数。 */
 static uint32_t load_time_to_ticks(float time_ms, float dt)
 {
 	float ticks;
@@ -63,6 +64,7 @@ static uint32_t load_time_to_ticks(float time_ms, float dt)
 	return (uint32_t)(ticks + 0.5f);
 }
 
+/** @brief 在速度死区之外判断运动方向，死区内返回零。 */
 static int load_velocity_sign(float velocity, float threshold)
 {
 	if (velocity >= threshold)
@@ -72,7 +74,7 @@ static int load_velocity_sign(float velocity, float threshold)
 	return 0;
 }
 
-/* Update the direction state machine with filtered velocity and time confirmation. */
+/** @brief Update the direction state machine with filtered velocity and time confirmation. */
 static void load_update_direction(motor_ctrl_t *ctrl, float velocity, float dead)
 {
 	motor_load_sim_t *ls = &ctrl->load_sim;
@@ -145,7 +147,7 @@ static void load_update_direction(motor_ctrl_t *ctrl, float velocity, float dead
 	}
 }
 
-/* 单值速率限制: 向 target 逼近, 每拍变化量 <= ramp*dt */
+/** @brief 单值速率限制: 向 target 逼近, 每拍变化量 <= ramp*dt */
 static float load_ramp_step(float current, float target, float ramp, float dt)
 {
 	float delta = target - current;
@@ -158,12 +160,14 @@ static float load_ramp_step(float current, float target, float ramp, float dt)
 	return target;
 }
 
-/* 被动恒转矩 0x60: T_out = ramp(-dir(ω)·t_set)
+/**
+ * @brief 被动恒转矩 0x60: T_out = ramp(-dir(ω)·t_set)
  * 两级防抖: 滞回方向判定 + 输出转矩速率限制。
  * 方向判定用滞回(进入阈值 dead / 退出阈值 dead/2)抑制 0↔±1 斩波;
  * 但机械震动会让速度反复越过换向阈值, 方向仍可能在 +1↔-1 间翻转,
  * 故输出级必须再加速率限制——给定转矩每拍只变一小步, 换向平滑过零,
- * 跳变的能量谱被斜坡滤除, 转矩建立约 t_set/ramp (0.1Nm→20ms)。 */
+ * 跳变的能量谱被斜坡滤除, 转矩建立约 t_set/ramp (0.1Nm→20ms)。
+ */
 static void load_passive_torque_run(motor_ctrl_t *ctrl)
 {
 	motor_param_t *p = ctrl->param;
@@ -217,6 +221,7 @@ static void load_passive_torque_run(motor_ctrl_t *ctrl)
 	ref->torque_ff = 0.0f;
 }
 
+/** @brief 根据选定负载模型生成受限的输出轴力矩参考。 */
 void motor_mode_load_sim_run(motor_ctrl_t *ctrl)
 {
 	switch (ctrl->run_state)

@@ -25,7 +25,7 @@
 #include "dev_power_monitor.h" /* 真实电机：SVPWM 归一化用 Vbus */
 #endif
 
-/* 判断浮点是否为有限值(排除 NaN/Inf)，异常时走安全输出路径 */
+/** @brief 判断浮点是否为有限值(排除 NaN/Inf)，异常时走安全输出路径 */
 static int cur_float_is_finite(float value)
 {
 	uint32_t bits;
@@ -33,7 +33,7 @@ static int cur_float_is_finite(float value)
 	return (bits & 0x7F800000u) != 0x7F800000u;
 }
 
-/* 占空比[0,1] → TIM 比较寄存器值，越界/非法输入钳位到安全值 */
+/** @brief 占空比[0,1] → TIM 比较寄存器值，越界/非法输入钳位到安全值 */
 static uint32_t cur_pwm_compare(float duty)
 {
 	if (!cur_float_is_finite(duty))
@@ -45,6 +45,7 @@ static uint32_t cur_pwm_compare(float duty)
 	return (uint32_t)(PWM_PERIOD * duty);
 }
 
+/** @brief 初始化电流环 */
 void cur_loop_init(cur_loop_t *cl, dev_motor_t *motor, motor_param_t *param, float dt)
 {
 	cl->diag_ud_pi = 0.0f;
@@ -66,6 +67,7 @@ void cur_loop_init(cur_loop_t *cl, dev_motor_t *motor, motor_param_t *param, flo
 	cur_loop_set_decoupling_config(cl); /* 从 param 构建初始解耦配置 */
 }
 
+/** @brief 设置解耦运行时配置（由 motor_param 字段构建） */
 void cur_loop_set_decoupling_config(cur_loop_t *cl)
 {
 	if (cl == NULL || cl->param == NULL)
@@ -76,12 +78,14 @@ void cur_loop_set_decoupling_config(cur_loop_t *cl)
 	cl->decoupling.deadtime_comp_enable = (cl->param->current_loop.deadtime_comp_enable != 0);
 }
 
+/** @brief 复位电流环 PID 状态 */
 void cur_loop_reset(cur_loop_t *cl)
 {
 	motor_pid_profile_reset_state(&cl->pid_id);
 	motor_pid_profile_reset_state(&cl->pid_iq);
 }
 
+/** @brief 电流采样零位校准 */
 void cur_loop_calibrate_offset(cur_loop_t *cl)
 {
 	/* 电机不通电、PWM 未启动时调用: 多次采样取均值标定 INA199B1 REF
@@ -91,6 +95,7 @@ void cur_loop_calibrate_offset(cur_loop_t *cl)
 	cl->motor->phase_current.calibrate_offset(&cl->motor->phase_current, 256);
 }
 
+/** @brief 运行一次电流环（在电流环中断中按基频调用） */
 void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *out)
 {
 	dev_motor_t *m = cl->motor;

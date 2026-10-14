@@ -4,6 +4,7 @@
  */
 #include "motor_mode.h"
 
+/** @brief 生成 PT 力矩目标和电流限制，轮廓斜率由过渡模块处理。 */
 void motor_mode_profile_torque_run(motor_ctrl_t *ctrl)
 {
 	motor_ref_t *ref = &ctrl->ref;

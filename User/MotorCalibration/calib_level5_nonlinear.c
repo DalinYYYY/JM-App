@@ -69,6 +69,7 @@ static struct
  * STEP 5: 等待稳态
  * STEP 6: 采样 id 均值，三点拟合 R 和 V_dt，校验写入
  * ===================================================================== */
+/** @brief 在三个稳态电压/电流点上拟合等效死区压降。 */
 static calib_state_e poll_deadtime_comp(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
@@ -206,7 +207,7 @@ static calib_state_e poll_deadtime_comp(void)
  * ===================================================================== */
 #if defined(USE_DEV_FLASH)
 
-/* 机械角环形差分(deg): 处理 [0,360) 界面 ±180 跳变 */
+/** @brief 机械角环形差分(deg): 处理 [0,360) 界面 ±180 跳变 */
 static float cog_mech_delta(float prev, float now)
 {
 	float d = now - prev;
@@ -217,7 +218,7 @@ static float cog_mech_delta(float prev, float now)
 	return d;
 }
 
-/* 失败清理: 撤销会话 + 恢复标定前补偿状态 */
+/** @brief 失败清理: 撤销会话 + 恢复标定前补偿状态 */
 static calib_state_e cog_fail(calib_fail_reason_e reason, const calib_io_t *io, dev_motor_t *m)
 {
 	calib_hw_exit(&s_l5.session);
@@ -230,6 +231,7 @@ static calib_state_e cog_fail(calib_fail_reason_e reason, const calib_io_t *io, 
 	return CALIB_STATE_FAILED;
 }
 
+/** @brief 推进齿槽转矩采样和补偿表提交；裁剪该功能时直接报告不支持。 */
 static calib_state_e poll_cogging(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
@@ -447,6 +449,7 @@ static calib_state_e poll_cogging(void)
 
 #else /* 无 Flash 存储: 保留桩 */
 
+/** @brief 推进齿槽转矩采样和补偿表提交；裁剪该功能时直接报告不支持。 */
 static calib_state_e poll_cogging(void)
 {
 	return CALIB_STATE_DONE;
@@ -454,15 +457,13 @@ static calib_state_e poll_cogging(void)
 
 #endif /* USE_DEV_FLASH */
 
-static calib_state_e poll_friction(void)
-{
-	return CALIB_STATE_DONE;
-}
-static calib_state_e poll_saturation(void)
-{
-	return CALIB_STATE_DONE;
-}
-
+/**
+ * @brief 校验 L5 非线性补偿子模式，并初始化本次标定状态。
+ * @param submode : L5 子模式，枚举定义见 calib_types.h。
+ * @param param : 本次标定关联的运行参数。
+ * @param dt : 标定控制周期，单位 s。
+ * @return : true=子模式已接受；false=子模式或启动条件无效。
+ */
 static bool calib_level5_start(uint8_t submode, motor_param_t *param, float dt)
 {
 	(void)param;
@@ -483,18 +484,24 @@ static bool calib_level5_start(uint8_t submode, motor_param_t *param, float dt)
 	}
 }
 
+/**
+ * @brief 按控制节拍推进当前 L5 非线性补偿子模式。
+ * @return : RUNNING=继续推进；DONE=成功；FAILED=失败；其他值表示未运行。
+ */
 static calib_state_e calib_level5_poll(void)
 {
 	switch (s_l5.submode)
 	{
 		case CALIB_L5_COGGING: return poll_cogging();
-		case CALIB_L5_FRICTION: return poll_friction();
+		case CALIB_L5_FRICTION:
+		case CALIB_L5_SATURATION:
+			return CALIB_STATE_DONE; /* 保留未实现子项的既有应答 */
 		case CALIB_L5_DEADTIME_COMP: return poll_deadtime_comp();
-		case CALIB_L5_SATURATION: return poll_saturation();
 		default: return CALIB_STATE_FAILED;
 	}
 }
 
+/** @brief 中止 L5 非线性补偿标定并复位该级运行状态。 */
 static void calib_level5_abort(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();

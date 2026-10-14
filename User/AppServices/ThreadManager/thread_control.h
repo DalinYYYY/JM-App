@@ -16,6 +16,11 @@
 
 #ifndef _THREAD_CONTROLLER_H_
 #define _THREAD_CONTROLLER_H_
+/**
+ * @brief 执行控制任务的线程调度和运行计数；三环计算由控制中断驱动。
+ * @param argument : RTOS 线程入口参数；当前实现未使用。
+ * @note 常驻线程入口，不返回；周期和优先级由 thread_config.h 配置。
+ */
 void control_thread(void const * argument);
 
 

@@ -245,16 +245,62 @@ extern "C"
 	void fault_mgr_clear(uint8_t flags);
 
 	/* ---- 查询接口(只读, 任意上下文) ---- */
+	/**
+	 * @brief 读取故障仲裁后的功率降额系数。
+	 * @return : 当前降额比例，无量纲；正常为 1，降额时由动作等级决定。
+	 */
 	float fault_mgr_get_derate(void);       /* 降功率系数 1.0/0.7/0.5 */
+	/**
+	 * @brief 读取当前最高优先级活动故障码。
+	 * @return : 最高优先级活动故障码，0 表示无活动故障。
+	 */
 	uint16_t fault_mgr_get_top_fault(void); /* 最高优先级活动故障码(0=无) */
+	/**
+	 * @brief 读取当前活动故障总数。
+	 * @return : 活动记录数量。
+	 */
 	uint16_t fault_mgr_active_count(void);  /* 活动故障总数 */
+	/**
+	 * @brief 读取各故障等级是否存在活动项的位掩码。
+	 * @return : bit0=故障级、bit1=异常级、bit2=警告级存在活动记录。
+	 */
 	uint32_t fault_mgr_level_active(void);  /* bit0/1/2=故障/异常/警告级有活动 */
+	/**
+	 * @brief 读取兼容遥测的异常和警告位掩码。
+	 * @return : 异常级占 bit0~15，警告级占 bit16~31。
+	 */
 	uint32_t fault_mgr_get_warn_mask(void); /* 警告掩码(异常级bit0-15/警告级bit16-31) */
+	/**
+	 * @brief 判断当前故障动作是否禁止电机使能。
+	 * @return : 1=禁止使能，0=无此限制。
+	 */
 	uint8_t fault_mgr_deny_enable(void);    /* 1=禁止使能(DENY: 未标定/低温) */
+	/**
+	 * @brief 判断是否有要求渐变停机的活动故障。
+	 * @return : 1=需要渐变停机，0=无此请求。
+	 */
 	uint8_t fault_mgr_ramp_stop_active(void); /* 1=电机过温需先走运行停机渐变 */
+	/**
+	 * @brief 取得故障管理配置，供参数加载服务更新阈值。
+	 * @return : 模块内部可写配置指针，不得释放。
+	 */
 	fault_cfg_t *fault_mgr_get_cfg(void);   /* 配置指针(FaultParam 加载用) */
+	/**
+	 * @brief 按故障码查询检测使能；未定义码返回未使能。
+	 * @param code : 待查询故障码，见 fault_code_e。
+	 * @return : 1=检测已使能；0=禁用或故障码未定义。
+	 */
 	uint8_t fault_mgr_is_enabled(uint16_t code); /* 检查故障是否使能(冷路径, 二分查索引; 热路径用 is_enabled_idx) */
+	/**
+	 * @brief 按元数据表索引查询检测使能，供快速检测避免重复查表。
+	 * @param idx : 故障元数据索引，热路径使用 FAULT_IDX_*。
+	 * @return : 1=检测已使能，0=禁用或索引无效。
+	 */
 	uint8_t fault_mgr_is_enabled_idx(uint8_t idx); /* O(1) 索引版(热路径, idx=FAULT_IDX_*) */
+	/**
+	 * @brief 加载三个等级的使能配置，并清除被整级禁用的记录。
+	 * @param mask : 三个等级的使能掩码数组；NULL 时无操作。
+	 */
 	void fault_mgr_set_enable_mask(const uint64_t mask[3]); /* 原子更新三级使能并清理已禁用级别活动故障 */
 
 	/*****************************************************************************
@@ -265,12 +311,13 @@ extern "C"
  *****************************************************************************/
 	void fault_mgr_clamp_pos(float *pos);
 
-	/*****************************************************************************
- * @brief   活动故障记录查询(优先级序)
- * @param   idx 序号(0=最高优先级, < fault_mgr_active_count)
- * @retval  记录指针(code 需经 fault_code_to_index 反查, 此处直接给出);
- *          越界返回 NULL
- *****************************************************************************/
+	/**
+	 * @brief   活动故障记录查询(优先级序)
+	 * @param   idx 序号(0=最高优先级, < fault_mgr_active_count)
+	 * @param code : 可选输出故障码，允许 NULL。
+	 * @retval  记录指针(code 需经 fault_code_to_index 反查, 此处直接给出);
+	 * 越界返回 NULL
+	 */
 	const fault_rec_t *fault_mgr_get_active(uint8_t idx, uint16_t *code);
 
 	/*****************************************************************************
@@ -279,17 +326,30 @@ extern "C"
  * @retval  历史条目指针; 越界返回 NULL
  *****************************************************************************/
 	const fault_hist_t *fault_mgr_get_history(uint8_t idx);
+	/**
+	 * @brief 读取环形故障历史中的有效记录数。
+	 * @return : 当前有效历史记录数量。
+	 */
 	uint16_t fault_mgr_history_count(void);
 
-	/*****************************************************************************
- * @brief   同步兼容字段到旧状态机结构(fault_check 每拍调用)
- * @note    sys->fault_code/fault_latched/fault_count/last_fault_code 从
- *          fault_mgr 派生, 保持旧 motor_loop_sync_state/协议 0xCA 遥测路径不变。
- *****************************************************************************/
+	/**
+	 * @brief   同步兼容字段到旧状态机结构(fault_check 每拍调用)
+	 * @param sys : 接收兼容故障字段的系统状态机，须非空。
+	 * @note    sys->fault_code/fault_latched/fault_count/last_fault_code 从
+	 * fault_mgr 派生, 保持旧 motor_loop_sync_state/协议 0xCA 遥测路径不变。
+	 */
 	void fault_mgr_sync_compat(struct system_state_s *sys);
 
 	/* ---- 检测实现(fault_detect_fast/slow.c, 由 poll 调用) ---- */
+	/**
+	 * @brief 执行电气和运动类快速检测，更新故障条件记录。
+	 * @param fm : 已初始化的故障管理上下文，由管理器调度。
+	 */
 	void fault_detect_fast(fault_mgr_t *fm);
+	/**
+	 * @brief 在线程节拍执行温度、持续过流和堵转等慢速检测。
+	 * @param fm : 已初始化的故障管理上下文，由管理器调度。
+	 */
 	void fault_detect_slow(fault_mgr_t *fm);
 
 	/* ---- 检测器记录接口(仅 fault_detect_*.c 使用) ----
@@ -297,18 +357,43 @@ extern "C"
 	 * 条件消失调用 clear(警告级/非停机异常级自动解除, 停机类锁存)。
 	 * _idx 版为 O(1) 热路径(10kHz 快检测): idx=FAULT_IDX_* 编译期绑定,
 	 *     免二分查找; code 版供慢速检测/外部上报等冷路径。 */
+	/**
+	 * @brief 按故障码上报条件成立和触发值，更新记录与历史。
+	 * @param code : 条件已成立的故障码。
+	 * @param value : 本次触发物理量，与该故障阈值同单位。
+	 */
 	void fault_mgr_internal_set(uint16_t code, float value);
+	/**
+	 * @brief 按故障码上报条件消失，由记录规则决定是否解除锁存。
+	 * @param code : 条件已消失的故障码。
+	 */
 	void fault_mgr_internal_clear(uint16_t code);
+	/**
+	 * @brief 按元数据索引上报故障条件和触发值，供检测器快速路径调用。
+	 * @param idx : 故障元数据索引，使用 FAULT_IDX_*。
+	 * @param value : 触发物理量，与该故障阈值同单位。
+	 */
 	void fault_mgr_internal_set_idx(uint8_t idx, float value);
+	/**
+	 * @brief 按元数据索引上报故障条件消失，供检测器快速路径调用。
+	 * @param idx : 故障元数据索引，使用 FAULT_IDX_*。
+	 */
 	void fault_mgr_internal_clear_idx(uint8_t idx);
 
 	/* 管理器单例(协议层 0xAA 直接读仲裁结果, 只读语义) */
 	extern fault_mgr_t g_fault_mgr;
 
-	/* 快速检测消抖阈值按采样周期换算(attach 时由 控制周期×FAULT_DET_FAST_DIV 计算) */
+	/**
+	 * @brief 快速检测消抖阈值按采样周期换算(attach 时由 控制周期×FAULT_DET_FAST_DIV 计算)
+	 * @param fm : 故障管理上下文。
+	 * @param sample_dt : 快速检测实际采样周期，单位 s，已包含调度分频。
+	 */
 	void fault_detect_fast_init_cycles(fault_mgr_t *fm, float sample_dt);
 
-	/* NaN 算法发散检测(每拍, 不受 FAULT_DET_FAST_DIV 分频; 编译开关 FAULT_DET_EN_ALGO_DIVERGE) */
+	/**
+	 * @brief NaN 算法发散检测(每拍, 不受 FAULT_DET_FAST_DIV 分频; 编译开关 FAULT_DET_EN_ALGO_DIVERGE)
+	 * @param fm : 已初始化的故障管理上下文，由管理器调度。
+	 */
 	void fault_detect_diverge(fault_mgr_t *fm);
 
 #ifdef __cplusplus

@@ -4,6 +4,7 @@
  */
 #include "motor_mode.h"
 
+/** @brief 生成 PV 速度目标，变化率由过渡轮廓模块统一限制。 */
 void motor_mode_profile_velocity_run(motor_ctrl_t *ctrl)
 {
 	motor_ref_t *ref = &ctrl->ref;

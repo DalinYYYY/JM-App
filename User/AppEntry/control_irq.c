@@ -1,3 +1,7 @@
+/**
+ * @file control_irq.c
+ * @brief ADC 注入转换完成中断到电机控制和观测模块的接入。
+ */
 
 #include "control_irq.h"
 #include "dev_dwt_counter.h"
@@ -5,7 +9,13 @@
 #include "motor_loop.h"
 #include "motor_observer.h"
 
-// 电流环中断任务 典型频率  10KHZ
+/**
+ * @brief 在 U 相 ADC 注入转换完成时执行电流控制、观测和耗时统计。
+ *
+ * 电流环中断任务 典型频率  10KHZ
+ * @param hadc : 完成注入转换的 ADC 句柄；仅 U 相 ADC 触发一次控制计算。
+ * @note 中断上下文执行，调用前设备及 motor_loop 必须已初始化。
+ */
 void CURRENT_LOOP_IRQ_TASK(ADC_HandleTypeDef *hadc)
 {
 	if (hadc->Instance == UVW_CURRENT_U_HANDLE.Instance)

@@ -44,6 +44,7 @@
 #include "tim.h"
 #endif
 
+/** @brief 按依赖顺序初始化存储、电源监控、故障管理及电机控制对象。 */
 static void hardware_init(void)
 {
 	/* 初始化DWT定时器 */
@@ -107,6 +108,7 @@ static void hardware_init(void)
 	usr.p_dev_commun_uart = &dev_commun_uart;
 }
 
+/** @brief 初始化运行数据和硬件，创建线程；虚拟电机模式下启动定时中断。 */
 void user_init(void)
 {
 	/* 先初始化运行数据和 MCU UID，后续硬件/协议服务均依赖 usr。 */
@@ -122,12 +124,14 @@ void user_init(void)
 #endif
 }
 
+/** @brief 保留定时回调接口；当前实现不执行控制动作。 */
 void user_control(void)
 {
 
 	//    motor_ctrl_loop();
 }
 
+/** @brief 在虚拟电机定时中断中执行控制与观测，并记录中断耗时。 */
 void motor_virtual_loop(void)
 {
 	// 在使用虚拟电机时，三环控制在中断里执行，主循环无需调用

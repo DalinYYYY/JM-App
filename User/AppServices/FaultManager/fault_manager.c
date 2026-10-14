@@ -78,7 +78,7 @@ static const fault_compat_map_t s_compat_map[] = {
 /*  内部工具                                                           */
 /* ------------------------------------------------------------------ */
 
-/* 历史环形缓冲更新: 同码最近 8 条内命中则刷新, 否则写新条(循环覆盖) */
+/** @brief 历史环形缓冲更新: 同码最近 8 条内命中则刷新, 否则写新条(循环覆盖) */
 static void fm_hist_update(fault_mgr_t *fm, uint16_t code, const fault_rec_t *rec, float value)
 {
 	fault_hist_t *h = NULL;
@@ -106,7 +106,7 @@ static void fm_hist_update(fault_mgr_t *fm, uint16_t code, const fault_rec_t *re
 	h->last_ms = fm->uptime_ms;
 }
 
-/* 触发/维持一条故障(短临界区写记录+历史; idx 由调用方保证有效) */
+/** @brief 触发/维持一条故障(短临界区写记录+历史; idx 由调用方保证有效) */
 static void fm_set_active_core(fault_mgr_t *fm, uint8_t idx, float value)
 {
 	fault_rec_t *rec = &fm->rec[idx];
@@ -135,9 +135,11 @@ static void fm_set_active_core(fault_mgr_t *fm, uint8_t idx, float value)
 	__set_PRIMASK(primask);
 }
 
-/* 条件消失处理: 非停机动作自动清除, 停机类保持锁存(需 CLEAR_FAULT)
+/**
+ * @brief 条件消失处理: 非停机动作自动清除, 停机类保持锁存(需 CLEAR_FAULT)
  * 判定依据级别策略覆盖后的有效动作(与 fm_eval 一致):
- * 故障级/异常级被 action_policy 覆盖为仅记录时, 条件消失即自动清除 */
+ * 故障级/异常级被 action_policy 覆盖为仅记录时, 条件消失即自动清除
+ */
 static void fm_set_inactive_core(fault_mgr_t *fm, uint8_t idx)
 {
 	const fault_meta_t *meta = &fault_meta_table[idx];
@@ -159,7 +161,7 @@ static void fm_set_inactive_core(fault_mgr_t *fm, uint8_t idx)
 		rec->status = FAULT_STATUS_CLEARED;
 }
 
-/* code 版入口(冷路径: 慢速检测/外部上报), 二分查索引后走 idx 核心 */
+/** @brief code 版入口(冷路径: 慢速检测/外部上报), 二分查索引后走 idx 核心 */
 static void fm_set_active(fault_mgr_t *fm, uint16_t code, float value)
 {
 	int16_t idx = fault_code_to_index(code);
@@ -172,6 +174,7 @@ static void fm_set_active(fault_mgr_t *fm, uint16_t code, float value)
 	fm_set_active_core(fm, (uint8_t)idx, value);
 }
 
+/** @brief 按故障码解除触发条件，锁存状态仍由统一规则处理。 */
 static void fm_set_inactive(fault_mgr_t *fm, uint16_t code)
 {
 	int16_t idx = fault_code_to_index(code);
@@ -181,8 +184,10 @@ static void fm_set_inactive(fault_mgr_t *fm, uint16_t code)
 	fm_set_inactive_core(fm, (uint8_t)idx);
 }
 
-/* 仲裁+动作执行: 遍历活动记录重算 top/derate/mask, 执行级别动作
- * 快速路径: 无活动故障且无记录变化时直接返回(空闲态 10kHz 零遍历开销) */
+/**
+ * @brief 仲裁+动作执行: 遍历活动记录重算 top/derate/mask, 执行级别动作
+ * 快速路径: 无活动故障且无记录变化时直接返回(空闲态 10kHz 零遍历开销)
+ */
 static void fm_eval(fault_mgr_t *fm)
 {
 	uint32_t compat = 0u, warn = 0u, latched = 0u, level = 0u;
@@ -296,6 +301,7 @@ static void fm_eval(fault_mgr_t *fm)
 /*  对外接口                                                           */
 /* ------------------------------------------------------------------ */
 
+/** @brief 初始化故障管理器 */
 void fault_mgr_init(void)
 {
 	/* 编译期断言：确保 fault_meta_table 大小与 FAULT_CODE_COUNT 匹配
@@ -322,6 +328,7 @@ void fault_mgr_init(void)
 	__HAL_RCC_CLEAR_RESET_FLAGS();
 }
 
+/** @brief 绑定系统状态机(动作执行需切换 FAULT 态) */
 void fault_mgr_attach(struct system_state_s *sys)
 {
 	g_fault_mgr.sys = sys;
@@ -332,6 +339,7 @@ void fault_mgr_attach(struct system_state_s *sys)
 		                              sys->motor.dt * (float)FAULT_DET_FAST_DIV);
 }
 
+/** @brief 快速故障检测与仲裁(错峰分频, 1kHz @10kHz 电流环) */
 void fault_mgr_poll_fast(void)
 {
 	fault_mgr_t *fm = &g_fault_mgr;
@@ -341,6 +349,7 @@ void fault_mgr_poll_fast(void)
 	fm_eval(fm);
 }
 
+/** @brief 慢速故障检测与仲裁(5ms 线程) */
 void fault_mgr_poll_slow(void)
 {
 	fault_mgr_t *fm = &g_fault_mgr;
@@ -350,6 +359,7 @@ void fault_mgr_poll_slow(void)
 	fm_eval(fm);
 }
 
+/** @brief 外部事件上报(任意上下文) */
 void fault_mgr_report(uint16_t code, float value)
 {
 	fault_mgr_t *fm = &g_fault_mgr;
@@ -364,6 +374,7 @@ void fault_mgr_report(uint16_t code, float value)
 	fm_eval(fm);
 }
 
+/** @brief 清除故障/历史 */
 void fault_mgr_clear(uint8_t flags)
 {
 	fault_mgr_t *fm = &g_fault_mgr;
@@ -404,41 +415,49 @@ void fault_mgr_clear(uint8_t flags)
 	}
 }
 
+/** @brief 读取故障仲裁后的功率降额系数。 */
 float fault_mgr_get_derate(void)
 {
 	return g_fault_mgr.derate;
 }
 
+/** @brief 读取当前最高优先级活动故障码。 */
 uint16_t fault_mgr_get_top_fault(void)
 {
 	return g_fault_mgr.top_fault;
 }
 
+/** @brief 读取当前活动故障总数。 */
 uint16_t fault_mgr_active_count(void)
 {
 	return g_fault_mgr.active_cnt;
 }
 
+/** @brief 读取各故障等级是否存在活动项的位掩码。 */
 uint32_t fault_mgr_level_active(void)
 {
 	return g_fault_mgr.level_active;
 }
 
+/** @brief 读取兼容遥测的异常和警告位掩码。 */
 uint32_t fault_mgr_get_warn_mask(void)
 {
 	return g_fault_mgr.warn_mask;
 }
 
+/** @brief 判断当前故障动作是否禁止电机使能。 */
 uint8_t fault_mgr_deny_enable(void)
 {
 	return g_fault_mgr.deny_enable;
 }
 
+/** @brief 判断是否有要求渐变停机的活动故障。 */
 uint8_t fault_mgr_ramp_stop_active(void)
 {
 	return g_fault_mgr.ramp_stop_active;
 }
 
+/** @brief 取得故障管理配置，供参数加载服务更新阈值。 */
 fault_cfg_t *fault_mgr_get_cfg(void)
 {
 	return &g_fault_mgr.cfg;
@@ -449,8 +468,8 @@ fault_cfg_t *fault_mgr_get_cfg(void)
  * @param code 故障码
  * @return 1=使能 0=禁用
  * @note  enable_mask[0/1/2] 按位粒度控制(64bit): bit=级别内序号, 由
- *        fault_param_generate.py 生成时直接绑定进 fault_meta_table
- *        (FAULT_META_LEVEL_BIT), 1=使能该故障 0=禁用; 未知故障默认使能
+ * fault_param_generate.py 生成时直接绑定进 fault_meta_table
+ * (FAULT_META_LEVEL_BIT), 1=使能该故障 0=禁用; 未知故障默认使能
  */
 uint8_t fault_mgr_is_enabled(uint16_t code)
 {
@@ -461,7 +480,7 @@ uint8_t fault_mgr_is_enabled(uint16_t code)
 	return fault_mgr_is_enabled_idx((uint8_t)idx);
 }
 
-/* O(1) 索引版: idx=FAULT_IDX_*(编译期绑定), 快检测热路径专用 */
+/** @brief O(1) 索引版: idx=FAULT_IDX_*(编译期绑定), 快检测热路径专用 */
 uint8_t fault_mgr_is_enabled_idx(uint8_t idx)
 {
 	const fault_meta_t *meta = &fault_meta_table[idx];
@@ -474,6 +493,7 @@ uint8_t fault_mgr_is_enabled_idx(uint8_t idx)
 	return (uint8_t)((g_fault_mgr.cfg.enable_mask[level - 1u] >> FAULT_META_LEVEL_BIT(meta)) & 1u);
 }
 
+/** @brief 加载三个等级的使能配置，并清除被整级禁用的记录。 */
 void fault_mgr_set_enable_mask(const uint64_t mask[3])
 {
 	fault_mgr_t *fm = &g_fault_mgr;
@@ -499,6 +519,7 @@ void fault_mgr_set_enable_mask(const uint64_t mask[3])
 	fm_eval(fm);
 }
 
+/** @brief 软限位钳制(CLAMP_POS 动作) */
 void fault_mgr_clamp_pos(float *pos)
 {
 	fault_mgr_t *fm = &g_fault_mgr;
@@ -513,6 +534,7 @@ void fault_mgr_clamp_pos(float *pos)
 		*pos = fm->cfg.soft_limit_min_rad;
 }
 
+/** @brief 活动故障记录查询(优先级序) */
 const fault_rec_t *fault_mgr_get_active(uint8_t idx, uint16_t *code)
 {
 	fault_mgr_t *fm = &g_fault_mgr;
@@ -538,6 +560,7 @@ const fault_rec_t *fault_mgr_get_active(uint8_t idx, uint16_t *code)
 	return NULL;
 }
 
+/** @brief 历史记录查询(时间倒序) */
 const fault_hist_t *fault_mgr_get_history(uint8_t idx)
 {
 	fault_mgr_t *fm = &g_fault_mgr;
@@ -549,11 +572,13 @@ const fault_hist_t *fault_mgr_get_history(uint8_t idx)
 	return &fm->hist[j];
 }
 
+/** @brief 读取环形故障历史中的有效记录数。 */
 uint16_t fault_mgr_history_count(void)
 {
 	return g_fault_mgr.hist_count;
 }
 
+/** @brief 同步兼容字段到旧状态机结构(fault_check 每拍调用) */
 void fault_mgr_sync_compat(struct system_state_s *sys)
 {
 	fault_mgr_t *fm = &g_fault_mgr;
@@ -572,17 +597,19 @@ void fault_mgr_sync_compat(struct system_state_s *sys)
 /*  (声明于此, 定义依赖 fault_mgr 单例; detect 文件 include 本头文件     */
 /*   无法访问 static, 故导出内部接口)                                   */
 /* ------------------------------------------------------------------ */
+/** @brief 按故障码上报条件成立和触发值，更新记录与历史。 */
 void fault_mgr_internal_set(uint16_t code, float value)
 {
 	fm_set_active(&g_fault_mgr, code, value);
 }
 
+/** @brief 按故障码上报条件消失，由记录规则决定是否解除锁存。 */
 void fault_mgr_internal_clear(uint16_t code)
 {
 	fm_set_inactive(&g_fault_mgr, code);
 }
 
-/* O(1) 热路径(10kHz 快检测): idx=FAULT_IDX_* 编译期绑定, 免二分查找 */
+/** @brief O(1) 热路径(10kHz 快检测): idx=FAULT_IDX_* 编译期绑定, 免二分查找 */
 void fault_mgr_internal_set_idx(uint8_t idx, float value)
 {
 	fault_mgr_t *fm = &g_fault_mgr;
@@ -594,6 +621,7 @@ void fault_mgr_internal_set_idx(uint8_t idx, float value)
 	fm_set_active_core(fm, idx, value);
 }
 
+/** @brief 按元数据索引上报故障条件消失，供检测器快速路径调用。 */
 void fault_mgr_internal_clear_idx(uint8_t idx)
 {
 	if (idx >= FAULT_CODE_COUNT)

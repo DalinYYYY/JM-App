@@ -24,7 +24,6 @@ extern "C"
 #endif /* __cplusplus  */
 
 	uint16_t crc16_calc(uint8_t *buf, int len);
-	uint16_t check_sum(uint8_t *buf, uint16_t len);
 
 #ifdef __cplusplus
 }

@@ -53,7 +53,6 @@ typedef enum
 static motor_param_t *s_param;
 static float s_dt;
 static uint8_t s_step;        /* 当前执行步骤索引（0..L7_SEQ_LEN）*/
-static uint8_t s_failed_step; /* 失败的步号（0xFF=无失败）*/
 static uint8_t s_retry_count; /* 当前步重试计数 */
 
 /* L7 内部子标定序列定义（由上面开关宏条件编译构造） */
@@ -131,7 +130,7 @@ static const calib_level_ops_t *s_l7_level_table[CALIB_LEVEL_MAX] = {
 	[CALIB_LEVEL6_SYSTEM] = &calib_level6_ops,
 };
 
-/* 启动当前步对应的子标定 */
+/** @brief 启动当前步对应的子标定 */
 static bool l7_start_current_step(void)
 {
 	const calib_level_ops_t *ops = s_l7_level_table[s_sequence[s_step].level];
@@ -140,7 +139,7 @@ static bool l7_start_current_step(void)
 	return ops->start(s_sequence[s_step].submode, s_param, s_dt);
 }
 
-/* 轮询当前步对应的子标定 */
+/** @brief 轮询当前步对应的子标定 */
 static calib_state_e l7_poll_current_step(void)
 {
 	const calib_level_ops_t *ops = s_l7_level_table[s_sequence[s_step].level];
@@ -149,7 +148,7 @@ static calib_state_e l7_poll_current_step(void)
 	return ops->poll();
 }
 
-/* 中止当前步对应的子标定（清理硬件）*/
+/** @brief 中止当前步对应的子标定（清理硬件） */
 static void l7_abort_current_step(void)
 {
 	if (s_step < L7_SEQ_LEN)
@@ -160,12 +159,18 @@ static void l7_abort_current_step(void)
 	}
 }
 
+/**
+ * @brief 校验 L7 全自动序列子模式，并初始化本次标定状态。
+ * @param submode : L7 子模式，枚举定义见 calib_types.h。
+ * @param param : 本次标定关联的运行参数。
+ * @param dt : 标定控制周期，单位 s。
+ * @return : true=子模式已接受；false=子模式或启动条件无效。
+ */
 static bool calib_level7_start(uint8_t submode, motor_param_t *param, float dt)
 {
 	s_param = param;
 	s_dt = dt;
 	s_step = 0;
-	s_failed_step = 0xFF;
 	s_retry_count = 0;
 
 	/* 上报 L7 序列总步数, 使 0x97 查询能看到 step_total */
@@ -181,6 +186,10 @@ static bool calib_level7_start(uint8_t submode, motor_param_t *param, float dt)
 	}
 }
 
+/**
+ * @brief 按控制节拍推进当前 L7 全自动序列子模式。
+ * @return : RUNNING=继续推进；DONE=成功；FAILED=失败；其他值表示未运行。
+ */
 static calib_state_e calib_level7_poll(void)
 {
 	/* 全部步骤已完成 */
@@ -212,7 +221,6 @@ static calib_state_e calib_level7_poll(void)
 	}
 	else if (st == CALIB_STATE_FAILED)
 	{
-		s_failed_step = s_step;
 		/* fail_reason 已由子级 poll 设置(如 CALIB_FAIL_OUT_OF_RANGE),
 		 * L7 不覆盖, 保留子级具体原因供上位机诊断 */
 		switch (CALIB_L7_STRATEGY)
@@ -255,12 +263,12 @@ static calib_state_e calib_level7_poll(void)
 	return CALIB_STATE_RUNNING;
 }
 
+/** @brief 中止 L7 全自动序列标定并复位该级运行状态。 */
 static void calib_level7_abort(void)
 {
 	/* 中止当前子标定（清理硬件），再重置 L7 状态 */
 	l7_abort_current_step();
 	s_step = 0;
-	s_failed_step = 0xFF;
 	s_retry_count = 0;
 	/* 清空 L7 进度, 避免 0x97 查询到残留的 step_total */
 	calib_mgr_set_l7_progress(0, 0);

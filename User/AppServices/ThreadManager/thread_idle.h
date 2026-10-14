@@ -16,6 +16,11 @@
 
 #ifndef _THREAD_IDLE_H_
 #define _THREAD_IDLE_H_
+/**
+ * @brief 在空闲服务线程处理延后写入等后台工作并累计运行次数。
+ * @param argument : RTOS 线程入口参数；当前实现未使用。
+ * @note 常驻线程入口，不返回；周期和优先级由 thread_config.h 配置。
+ */
 void idle_thread(void const * argument);
 #endif /* _THREAD_IDLE_H_ */
 

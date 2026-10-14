@@ -28,6 +28,7 @@
 #include "led_manager.h"
 #endif
 
+/** @brief 在线程周期刷新 LED 状态指示并累计任务运行次数。 */
 void display_thread(void const *argument)
 {
 	drv_rtos_delay_ms(INTO_THREAD_DELAY / 2);

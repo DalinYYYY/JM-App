@@ -25,9 +25,9 @@
  *              注入同一份 ops, 故两条链路命令处理完全一致。
  * @note        载荷布局严格依据 Protocol/docs/joint_motor_command_list.csv 与
  *              joint_motor_param_index.csv; 全部小端, 用 jm_proto.h 小端助手解析。
- * @note        线程模型: 本回调在通信线程上下文执行, 控制目标写入 motor_loop 的
- *              sys.motor.cmd 后由电流环 ISR 读取。单生产者(通信)单消费者(ISR)、
- *              且写入的是独立 float 字段, 沿用工程既有无锁约定。
+ * @note        回调沿绑定层上下文同步执行：UART 通信线程或 CAN 接收中断。
+ *              控制目标写入 sys.motor.cmd 后由控制 ISR 读取；整批参数提交
+ *              使用短中断临界区，同步调用方仍须遵守各命令的状态及互斥约束。
  */
 #include <stddef.h>
 #include <string.h>
@@ -85,7 +85,7 @@ static uint32_t s_last_tick_calib = 0;
 static uint32_t s_last_tick_motor_info_w = 0;
 static uint32_t s_last_tick_motor_info_s = 0;
 
-/* 检查速率限制: 返回 1=允许, 0=拒绝(超频) */
+/** @brief 检查速率限制: 返回 1=允许, 0=拒绝(超频) */
 static int jm_rate_check(uint32_t *last_tick, uint32_t min_interval_ms)
 {
 	uint32_t now = HAL_GetTick();
@@ -114,7 +114,7 @@ typedef struct
 } pid_debug_session_t;
 static pid_debug_session_t s_pid_debug;
 
-/* 退出 PID 调试会话：恢复快照的来源与 profile，使电机回到 IDLE */
+/** @brief 退出 PID 调试会话：恢复快照的来源与 profile，使电机回到 IDLE */
 static void app_pid_debug_abort(void)
 {
 	uint32_t primask;
@@ -139,6 +139,7 @@ static void app_pid_debug_abort(void)
 	s_pid_debug.active = 0u;
 }
 
+/** @brief PID DEBUG 会话租约检查: 通信线程每拍调用，超时自动回滚。 */
 void jm_app_pid_debug_poll(void)
 {
 	top_fsm_e top_state;
@@ -149,13 +150,14 @@ void jm_app_pid_debug_poll(void)
 		app_pid_debug_abort();
 }
 
+/** @brief 续期 PID 调试会话租约，避免活动会话被超时回滚。 */
 static void app_pid_debug_touch(void)
 {
 	if (s_pid_debug.active)
 		s_pid_debug.last_heartbeat = HAL_GetTick();
 }
 
-/* 进入 PID 调试会话：保存当前来源与 profile 快照并激活 */
+/** @brief 进入 PID 调试会话：保存当前来源与 profile 快照并激活 */
 static void app_pid_debug_begin(void)
 {
 	uint8_t i;
@@ -182,6 +184,7 @@ static void app_pid_debug_begin(void)
  * ==========================================================================*/
 #if defined(JM_CAN_AUTH_ENABLE) && (JM_CAN_AUTH_ENABLE == 1)
 #define JM_AUTH_CHECK(value_ptr, len_var) jm_auth_check((value_ptr), (len_var))
+/** @brief 按敏感操作认证开关检查载荷中的认证口令。 */
 static int jm_auth_check(const uint8_t *value, uint16_t len)
 {
 	if (len < 4)
@@ -236,12 +239,13 @@ static jm_err_e app_position_idle_check(void)
 	return app_position_stopped_check();
 }
 
-/* 把 set_mode 的目标量写入电机控制核心的指令缓冲(motor_cmd_t) */
+/** @brief 把 set_mode 的目标量写入电机控制核心的指令缓冲(motor_cmd_t) */
 static motor_cmd_t *app_motor_cmd(void)
 {
 	return &motor_loop_get()->sys.motor.cmd;
 }
 
+/** @brief 判断协议中的浮点值是否为有限数，拒绝 NaN 和无穷大。 */
 static int app_float_is_finite(float value)
 {
 	uint32_t bits;
@@ -249,6 +253,7 @@ static int app_float_is_finite(float value)
 	return (bits & 0x7F800000u) != 0x7F800000u;
 }
 
+/** @brief 按当前固件编译裁剪配置检查控制命令是否已实现。 */
 static int app_mode_is_supported(uint8_t cmd)
 {
 	switch (cmd)
@@ -297,6 +302,7 @@ static int app_mode_is_supported(uint8_t cmd)
 #if (JM_ENABLE_BODE_SWEEP == 1)
 static uint16_t s_sweep_session_id;
 
+/** @brief 校验扫频启停载荷，协调控制模式及 TRACE 会话并生成配置应答。 */
 static jm_err_e app_test_sweep(const uint8_t *pl, uint16_t len,
                                uint8_t *out, uint16_t *out_len)
 {
@@ -468,6 +474,7 @@ static uint8_t s_pp_last_seq;
 static uint8_t s_pp_last_flags;
 static float s_pp_last_pos;
 
+/** @brief 按轮廓字段检查速度、加减速度、限流和力矩斜率的合法范围。 */
 static uint8_t app_profile_field_valid(uint8_t field, float value)
 {
 	if (field < JM_PROFILE_PP_VEL || field > JM_PROFILE_FIELD_MAX ||
@@ -479,6 +486,7 @@ static uint8_t app_profile_field_valid(uint8_t field, float value)
 	return (value > 0.0f) ? 1u : 0u;
 }
 
+/** @brief 在候选轮廓配置上校验整批字段，全部通过后一次提交。 */
 static jm_err_e app_profile_config(const uint8_t *pl, uint16_t len,
 	                                uint8_t out[8], uint16_t *out_len)
 {
@@ -622,6 +630,7 @@ static jm_err_e app_profile_config(const uint8_t *pl, uint16_t len,
 	return JM_ERR_OUT_OF_RANGE;
 }
 
+/** @brief 校验模式载荷及运行条件，解码目标并提交控制命令。 */
 static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 {
 	motor_cmd_t *mc = app_motor_cmd();
@@ -1114,6 +1123,7 @@ done:
  *      基于辨识参数(R/L)用零极点对消法计算三环PID, 写入 ControlParam_t,
  *      按 ring_select 自动设 source=AUTOTUNE 并 reload。仅 IDLE 态可执行。
  * ==========================================================================*/
+/** @brief 按环选择执行理论整定，并将对应 PID 来源切为 AUTOTUNE。 */
 static jm_err_e app_pid_autotune(uint8_t ring_select, float cur_bw, float vel_bw, float pos_bw,
                                  uint8_t *out_fail_reason)
 {
@@ -1189,6 +1199,7 @@ static jm_err_e app_pid_autotune(uint8_t ring_select, float cur_bw, float vel_bw
  *      IDLE/READY 态可执行；READY 态 PWM 为零且控制器每拍复位，可安全 reload。
  *      source=3(DEBUG) 不持久化到 pid_source_mask, 重启自动消失。
  * ==========================================================================*/
+/** @brief 校验运行状态和来源选择，更新指定 PID 环来源并重新加载。 */
 static jm_err_e app_pid_source_set(uint8_t ring_select, uint8_t source)
 {
 	/* RUN/CALIB/FAULT 等状态禁止切换；READY 态 PWM 为零，可安全 reload。 */
@@ -1238,6 +1249,7 @@ static jm_err_e app_pid_source_set(uint8_t ring_select, uint8_t source)
  *  1d) PID 来源查询: CMD 0xA2  ->  pid_source_get
  *      返回三环当前 source 状态 (3字节: cur/vel/pos)
  * ==========================================================================*/
+/** @brief 读取电流、速度和位置三环的当前 PID 来源。 */
 static jm_err_e app_pid_source_get(uint8_t *out_cur, uint8_t *out_vel, uint8_t *out_pos)
 {
 	if (out_cur == NULL || out_vel == NULL || out_pos == NULL)
@@ -1269,6 +1281,7 @@ static const uint16_t s_smooth_pid_to_info[7] = {
 	MOTOR_INFO_PID_SOFTSTART_CURRENT_RATE	 /* 0x06 */
 };
 
+/** @brief 按参数 ID 解码并更新参考平滑配置。 */
 static jm_err_e app_smooth_cfg_set(uint8_t param_id, const uint8_t value4[4])
 {
 	/* v1.12: softstart thresh(0x07~0x0C)/fallback(0x0D) 已从 motor_info 删除,
@@ -1343,6 +1356,7 @@ static jm_err_e app_smooth_cfg_set(uint8_t param_id, const uint8_t value4[4])
 	return JM_ERR_OK;
 }
 
+/** @brief 按参数 ID 返回当前参考平滑配置的小端值及长度。 */
 static jm_err_e app_smooth_cfg_get(uint8_t param_id, uint8_t *out_value, uint16_t *out_len)
 {
 	if (out_value == NULL || out_len == NULL)
@@ -1460,6 +1474,7 @@ static jm_err_e app_smooth_cfg_get(uint8_t param_id, uint8_t *out_value, uint16_
  *      ring: 0=D轴 1=Q轴 2=速度 3=位置
  *      param_type: 1=kp 2=ki 3=kd 4=output_limit 5=integral_limit 6=output_filter_alpha 7=flags
  * ==========================================================================*/
+/** @brief 按 PID 环选择允许的输出上限，电流/速度/位置环分别为 V/A/rad/s。 */
 static float app_pid_output_limit(uint8_t ring)
 {
 	const motor_param_t *p = &usr.motor_param[M1];
@@ -1471,6 +1486,7 @@ static float app_pid_output_limit(uint8_t ring)
 	return p->motor_base.max_speed;
 }
 
+/** @brief 复位指定 PID 环的运行状态，避免修改参数后沿用旧积分。 */
 static void app_pid_reset_runtime(uint8_t ring)
 {
 	uint32_t primask = __get_PRIMASK();
@@ -1486,6 +1502,7 @@ static void app_pid_reset_runtime(uint8_t ring)
 	__set_PRIMASK(primask);
 }
 
+/** @brief 在允许的运行状态更新单项或整批 PID 参数，并同步控制配置。 */
 static jm_err_e app_pid_param_set(uint8_t ring, uint8_t param_type,
                                   const uint8_t *value, uint16_t value_len)
 {
@@ -1537,6 +1554,7 @@ static jm_err_e app_pid_param_set(uint8_t ring, uint8_t param_type,
  *  1f) PID 参数实时读: CMD 0xA6  ->  pid_param_get
  *      随时可读, 返回当前 profile 中的值 (4字节)。
  * ==========================================================================*/
+/** @brief 按环和字段类型读取当前 PID 配置的小端值。 */
 static jm_err_e app_pid_param_get(uint8_t ring, uint8_t param_type, uint8_t *out_value4)
 {
 	if (out_value4 == NULL || ring > 3 || param_type < 1 || param_type > 7)
@@ -1556,6 +1574,7 @@ static jm_err_e app_pid_param_get(uint8_t ring, uint8_t param_type, uint8_t *out
  *  2) 反馈/状态: CMD 0xC0~0xC8 / 0xD2  ->  get_feedback
  *     从运行时快照 usr.motor_state[M1] 单向读取, 不触碰控制层内部结构。
  * ==========================================================================*/
+/** @brief 读取实时反馈(供绑定层主动上报遥测复用, 与 ops.get_feedback 同源) */
 jm_err_e jm_app_get_feedback(jm_feedback_t *fb)
 {
 	const motor_state_t *m = &usr.motor_state[M1];
@@ -1597,6 +1616,7 @@ jm_err_e jm_app_get_feedback(jm_feedback_t *fb)
 	return JM_ERR_OK;
 }
 
+/** @brief 从公共反馈入口取得协议所需实时状态。 */
 static jm_err_e app_get_feedback(jm_feedback_t *fb)
 {
 	return jm_app_get_feedback(fb);
@@ -1727,6 +1747,7 @@ static const param_desc_t s_param_tbl[MOTOR_PARAM_PARAM_COUNT] = {
 	PARAM_ENT(load_sim_param, load_sim_param_t, load_sim_dead_zone_rad_s, JM_PT_F32),
 };
 
+/** @brief 按运行参数 ID 读取类型、长度及小端字段值。 */
 static jm_err_e app_param_read(uint16_t param_id, uint8_t *value,
                                uint8_t *out_type, uint8_t *out_len)
 {
@@ -1744,6 +1765,7 @@ static jm_err_e app_param_read(uint16_t param_id, uint8_t *value,
 	return JM_ERR_OK;
 }
 
+/** @brief 取得用于事务校验的运行参数副本。 */
 static void app_param_snapshot(motor_param_t *shadow)
 {
 	uint32_t primask = __get_PRIMASK();
@@ -1752,6 +1774,7 @@ static void app_param_snapshot(motor_param_t *shadow)
 	__set_PRIMASK(primask);
 }
 
+/** @brief 校验候选运行参数后在临界区提交，并同步控制配置。 */
 static jm_err_e app_param_commit(const motor_param_t *shadow)
 {
 	motor_loop_t *m = motor_loop_get();
@@ -1806,6 +1829,7 @@ static jm_err_e app_param_commit(const motor_param_t *shadow)
 	return JM_ERR_OK;
 }
 
+/** @brief 校验单项参数类型及长度，在候选副本上修改后提交。 */
 static jm_err_e app_param_write(uint16_t param_id, const uint8_t *value, uint8_t len)
 {
 	const param_desc_t *d;
@@ -1853,11 +1877,13 @@ __attribute__((weak))
 #elif defined(__CC_ARM) || defined(__ARMCC_VERSION)
 __weak
 #endif
+/** @brief 参数持久化钩子(可由 Flash 驱动层实现以提供真正掉电保存) */
 int jm_app_param_storage_save(const motor_param_t *cfg)
 {
 	return motor_param_validate(cfg); /* 0=全部通过, 否则首个越界 param_id(>0) */
 }
 
+/** @brief 校验当前运行参数并调用持久化钩子，存储失败映射为协议错误。 */
 static jm_err_e app_param_save(void)
 {
 	/* 速率限制: 0xE4 PARAM_SAVE 1s 间隔 (防 Flash 频繁擦写) */
@@ -1873,6 +1899,7 @@ static jm_err_e app_param_save(void)
 	return (rc > 0) ? JM_ERR_OUT_OF_RANGE : JM_ERR_FLASH;
 }
 
+/** @brief 恢复指定运行参数或全部参数的默认值，并提交候选配置。 */
 static jm_err_e app_param_reset(uint16_t param_id)
 {
 	motor_param_t def;
@@ -1908,6 +1935,7 @@ static jm_err_e app_param_reset(uint16_t param_id)
 /* ---- 批量读参数 0xE2: 复用 s_param_tbl, 按 [type:u8][value] 顺序打包 ----
  * 应答体布局: [start_id:u16][count:u8][[type:u8][value]...] (count 为实际读到的个数,
  * 越界或超单帧容量时截断; 主机据每个 type 的字节数顺序解析至帧尾)。*/
+/** @brief 按连续运行参数 ID 打包类型及字段值，容量不足时截断读取。 */
 static jm_err_e app_param_read_bulk(uint16_t start_id, uint16_t count,
                                     uint8_t *out, uint16_t *out_len)
 {
@@ -1951,7 +1979,8 @@ static jm_err_e app_param_read_bulk(uint16_t start_id, uint16_t count,
 
 /* ---- 批量写参数 0xE3: values 为按参数表类型逐个拼接的原始字节 ----
  * 每个值长度由 (start_id+i) 的类型决定(字符串亦按完整 size=16); 不足则 LENGTH。
- * 任一参数越界则整体失败回 BAD_PARAM_ID(已写入的前序值不回滚, 由主机重读校正)。*/
+ * 参数 ID、长度或范围校验失败时不提交副本；全部通过后一次提交整批运行参数。*/
+/** @brief 在运行参数副本上完成整批解码和校验，全部通过后提交。 */
 static jm_err_e app_param_write_bulk(uint16_t start_id, uint16_t count,
                                      const uint8_t *values, uint16_t len)
 {
@@ -1996,6 +2025,7 @@ static jm_err_e app_param_write_bulk(uint16_t start_id, uint16_t count,
 #define JM_VER_PACK(maj, min, pat, bld) \
 	(((uint32_t)(maj) << 24) | ((uint32_t)(min) << 16) | ((uint32_t)(pat) << 8) | (uint32_t)(bld))
 
+/** @brief 读取硬件版本、固件版本和 96 位 MCU UID。 */
 static jm_err_e app_get_dev_info(uint32_t *hw_ver, uint32_t *fw_ver, uint8_t uid[12])
 {
 	*hw_ver = JM_VER_PACK(HW_VERSION_MAJOR, HW_VERSION_MINOR, HW_VERSION_PATCH, HW_VERSION_BUILD);
@@ -2004,6 +2034,7 @@ static jm_err_e app_get_dev_info(uint32_t *hw_ver, uint32_t *fw_ver, uint8_t uid
 	return JM_ERR_OK;
 }
 
+/** @brief 取得编译配置中的设备名称字符串。 */
 static const char *app_get_dev_name(void)
 {
 	const char *name = (&usr.motor_param[M1])->motor_instance.motor_name;
@@ -2023,6 +2054,7 @@ static uint8_t s_tlm_enable = 0u;     /* 周期上报总开关: 0=停止, 1=启�
 static uint16_t s_tlm_mask = 0xFFFFu; /* 默认订阅全部组 */
 static uint16_t s_tlm_period_ms = 0u; /* 0 表示沿用绑定层默认周期 */
 
+/** @brief 更新遥测使能、订阅位掩码及发送周期。 */
 static jm_err_e app_set_telemetry(uint8_t enable, uint16_t mask, uint16_t period_ms)
 {
 	const uint16_t supported_mask = (uint16_t)(JM_TLM_POS_VEL | JM_TLM_DQ | JM_TLM_PHASE | JM_TLM_BUS | JM_TLM_TEMP | JM_TLM_MULTITURN | JM_TLM_TORQUE | JM_TLM_FAULT | JM_TLM_STATE | JM_TLM_DEBUG | JM_TLM_CURRENT_TARGET | JM_TLM_MOTION_TARGET);
@@ -2043,16 +2075,19 @@ static jm_err_e app_set_telemetry(uint8_t enable, uint16_t mask, uint16_t period
 	return JM_ERR_OK;
 }
 
+/** @brief 周期遥测上报总开关(SET_TELEMETRY 0xCB 的 enable 字段写入) */
 uint8_t jm_app_telemetry_enabled(void)
 {
 	return s_tlm_enable;
 }
 
+/** @brief 当前遥测订阅掩码(SET_TELEMETRY 0xCB 写入), 0 表示订阅全部 */
 uint16_t jm_app_telemetry_mask(void)
 {
 	return s_tlm_mask;
 }
 
+/** @brief 当前遥测上报周期(ms, SET_TELEMETRY 0xCB 写入), 0 表示沿用默认 */
 uint16_t jm_app_telemetry_period_ms(void)
 {
 	return s_tlm_period_ms;
@@ -2062,6 +2097,7 @@ uint16_t jm_app_telemetry_period_ms(void)
  *  6) 调试通道: CMD 0xC9  ->  get_debug
  *     直接读 jm_dbg[JM_DBG_CH](任意处可写的观测点), 与 0xCA 遥测 DEBUG 组同源。
  * ==========================================================================*/
+/** @brief 读取调试浮点通道，输出数量不超过调用方提供的容量。 */
 static jm_err_e app_get_debug(float *out, uint8_t *out_count, uint8_t max_count)
 {
 	uint8_t i;
@@ -2079,6 +2115,7 @@ static jm_err_e app_get_debug(float *out, uint8_t *out_count, uint8_t max_count)
 	return JM_ERR_OK;
 }
 
+/** @brief 校验 TRACE 配置并启停观测会话，返回实际采样配置。 */
 static jm_err_e app_trace_config(uint8_t enable, uint16_t session_id,
                                  uint32_t channel_mask, uint32_t rate_hz, uint8_t packet_samples,
                                  uint8_t flags, uint8_t *out, uint16_t *out_len)
@@ -2116,6 +2153,7 @@ static jm_err_e app_trace_config(uint8_t enable, uint16_t session_id,
 	return JM_ERR_OK;
 }
 
+/** @brief TRACE 通信服务从环形缓冲取一批数据。返回 JM_ERR_STATE_DENY 表示当前无完整数据包。 */
 jm_err_e jm_app_trace_pop(uint8_t *out, uint16_t *out_len)
 {
 	return (motor_observer_trace_pop(out, out_len) == 0) ? JM_ERR_OK : JM_ERR_STATE_DENY;
@@ -2125,8 +2163,7 @@ jm_err_e jm_app_trace_pop(uint8_t *out, uint16_t *out_len)
  *  7) CAN 管理: CMD 0xF0/0xF1  ->  set_can_id / set_baudrate
  *     CAN ID 原子写入 motor_info Flash, 由 CAN 绑定层在下次启动时加载。
  * ==========================================================================*/
-static uint8_t s_can_baud_code = 0u; /* 0=1M(默认) 1=500K 2=250K 3=125K */
-
+/** @brief 在 IDLE 状态校验新 CAN 地址，持久化成功后更新链路地址。 */
 static jm_err_e app_set_can_id(uint8_t new_id)
 {
 	if (motor_loop_get()->sys.top_state != TOP_FSM_IDLE)
@@ -2172,6 +2209,7 @@ static jm_err_e app_set_can_id(uint8_t new_id)
 #endif
 }
 
+/** @brief 请求状态灯进行指定时长的物理识别指示。 */
 static jm_err_e app_identify_can_device(uint8_t duration_100ms)
 {
 #if defined(USE_DEV_LED) || defined(USE_DEV_RGB_LED)
@@ -2183,31 +2221,29 @@ static jm_err_e app_identify_can_device(uint8_t duration_100ms)
 #endif
 }
 
+/** @brief 对波特率设置请求限频并应答；当前不改变底层串口配置。 */
 static jm_err_e app_set_baudrate(uint8_t baud_code)
 {
 	/* 速率限制: 0xF1 SET_BAUDRATE 复用 PARAM_WRITE 间隔 */
 	if (!JM_RATE_CHECK(&s_last_tick_param_write, JM_RATE_MIN_INTERVAL_PARAM_WRITE_MS))
 		return JM_ERR_RATE_LIMIT;
 
-	s_can_baud_code = baud_code;
+	(void)baud_code;
 	return JM_ERR_OK;
 }
 
-uint8_t jm_app_can_baudrate(void)
-{
-	return s_can_baud_code;
-}
-
-/* 0xF3 SET_FD_MODE: 切换 CAN FD 运行期模式(纯软件操作, 不重新初始化 FDCAN 外设)。
+/**
+ * @brief 0xF3 SET_FD_MODE: 切换 CAN FD 运行期模式(纯软件操作, 不重新初始化 FDCAN 外设)。
  * - CAN 模式(USE_DEV_COMMUN_CAN): 调用 jm_proto_can_set_fd_mode, 同步 dev_commun_can.use_fd_runtime
  * - UART 模式或未启用 CAN: 返回 cap=0
  * ACK 时序: jm_proto_can_set_fd_mode 在 c->use_fd_runtime 写入后立即返回,
- *           但 ACK 由 can_emit_payload 用旧模式发出(因 ACK 在 dispatch 中设置 reply 后才发送,
- *           而 jm_can_tx 读取的是已切换后的 use_fd_runtime)。
- *           为保证"ACK 用旧模式发出", 这里在调用 set_fd_mode 前先记录 ack_enable,
- *           然后延迟到 ACK 发送完成后再切换 —— 但当前架构 ACK 发送在 dispatch 返回后,
- *           无法在 ACK 发送后回调。简化: 双方都遵循"收到 ACK 后切换自身模式",
- *           切换瞬间收发模式短暂不一致由 FD 控制器硬件兼容性兜底(FD 控制器可收经典帧)。*/
+ * 但 ACK 由 can_emit_payload 用旧模式发出(因 ACK 在 dispatch 中设置 reply 后才发送,
+ * 而 jm_can_tx 读取的是已切换后的 use_fd_runtime)。
+ * 为保证"ACK 用旧模式发出", 这里在调用 set_fd_mode 前先记录 ack_enable,
+ * 然后延迟到 ACK 发送完成后再切换 —— 但当前架构 ACK 发送在 dispatch 返回后,
+ * 无法在 ACK 发送后回调。简化: 双方都遵循"收到 ACK 后切换自身模式",
+ * 切换瞬间收发模式短暂不一致由 FD 控制器硬件兼容性兜底(FD 控制器可收经典帧)。
+ */
 static jm_err_e app_set_fd_mode(uint8_t enable, uint8_t *out_ack_enable, uint8_t *out_cap)
 {
 	if (out_ack_enable == NULL || out_cap == NULL)
@@ -2254,6 +2290,7 @@ __attribute__((weak))
 #elif defined(__CC_ARM) || defined(__ARMCC_VERSION)
 __weak
 #endif
+/** @brief 提供 motor_info 固化弱钩子；默认只校验，真实存储由同名强实现覆盖。 */
 motor_info_storage_status_t jm_app_motor_info_storage_save(const motor_info_t *cfg, uint32_t flags)
 {
 	(void)flags;
@@ -2261,7 +2298,7 @@ motor_info_storage_status_t jm_app_motor_info_storage_save(const motor_info_t *c
 }
 #endif                                                            /* USE_DEV_FLASH */
 
-/* dispatch 返回码 -> jm_err_e */
+/** @brief dispatch 返回码 -> jm_err_e */
 static jm_err_e mi_dispatch_to_err(int rc)
 {
 	switch (rc)
@@ -2284,8 +2321,10 @@ static jm_err_e mi_dispatch_to_err(int rc)
  *      jm_proto_dispatch 对 ops->motor_info_xxx 已做 NULL 检查并返回 NACK。---- */
 #if defined(USE_DEV_FLASH)
 
-/* motor_info 写线程与电流环 ISR 并发运行；补偿参数成组更新时暂时屏蔽
- * 中断，避免 ISR 看到新旧字段混合的配置。 */
+/**
+ * @brief motor_info 写线程与电流环 ISR 并发运行；补偿参数成组更新时暂时屏蔽
+ * 中断，避免 ISR 看到新旧字段混合的配置。
+ */
 static void app_motor_info_sync_control(void)
 {
 	uint32_t primask = __get_PRIMASK();
@@ -2294,8 +2333,10 @@ static void app_motor_info_sync_control(void)
 	__set_PRIMASK(primask);
 }
 
-/* motor_info 的板级标定字段也被电流环直接读取；E7/E9/EB 热修改后
- * 立即镜像到 motor_param，保证自动死区补偿不必等到下次重启。 */
+/**
+ * @brief motor_info 的板级标定字段也被电流环直接读取；E7/E9/EB 热修改后
+ * 立即镜像到 motor_param，保证自动死区补偿不必等到下次重启。
+ */
 static void app_motor_info_sync_timing(void)
 {
 	const motor_info_t *info = motor_info_storage_get();
@@ -2314,6 +2355,7 @@ static void app_motor_info_sync_timing(void)
 }
 
 /* ---- 0xE6 读单个电机配置 ---- */
+/** @brief 按 motor_info 参数 ID 读取字段类型、长度及小端值。 */
 static jm_err_e app_motor_info_read(uint16_t param_id, uint8_t *value4,
                                     uint8_t *out_type, uint8_t *out_len)
 {
@@ -2365,6 +2407,7 @@ static void app_position_sync_info(uint16_t pid)
 }
 
 /* ---- 0xE7 写单个电机配置(RAM, 需 0xEA 固化) ---- */
+/** @brief 校验 motor_info 单项写入，并同步相关控制及坐标状态。 */
 static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, uint8_t len)
 {
 	if (motor_loop_get()->position_config_busy)
@@ -2421,7 +2464,6 @@ static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, u
 										motor_info_storage_get());
 	}
 
-
 	/* 三级故障使能掩码(ID 148~153, 低/高32位对拼 u64): 写后热应用到 fault_mgr。
 	 * 0=关闭该级别，非0=启用；全零也是合法配置。 */
 	if (param_id >= MOTOR_INFO_PID_MASK_CRITICAL1 &&
@@ -2445,6 +2487,7 @@ static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, u
 /* ---- 0xEA 把 motor_info 固化到 EEPROM(默认) / 追加 Flash 备份 ----
  * flags: 协议载荷字节, bit0(JM_MOTOR_INFO_SAVE_FLAG_FLASH)=1 追加写 Flash 备份,
  *        默认仅写 EEPROM(上电优先加载)。 */
+/** @brief 按协议保存标志固化 motor_info，并上报存储结果。 */
 static jm_err_e app_motor_info_save(uint8_t flags)
 {
 	if (motor_loop_get()->position_config_busy)
@@ -2611,6 +2654,7 @@ static jm_err_e app_position_config(const uint8_t *pl, uint16_t len, uint8_t out
 }
 
 /* ---- 0xE8 批量读(块内连续ID有效, 跨块间隔返回 BAD_PARAM_ID) ---- */
+/** @brief 按连续 motor_info 参数 ID 序列打包批量读取结果。 */
 static jm_err_e app_motor_info_read_bulk(uint16_t start_id, uint16_t count,
                                          uint8_t *out, uint16_t *out_len)
 {
@@ -2657,6 +2701,7 @@ static jm_err_e app_motor_info_read_bulk(uint16_t start_id, uint16_t count,
 }
 
 /* ---- 0xE9 批量写(块内连续ID有效) ---- */
+/** @brief 校验 motor_info 批量载荷后事务性写入，并同步控制配置。 */
 static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
                                           const uint8_t *values, uint16_t len)
 {
@@ -2734,6 +2779,7 @@ static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
 }
 
 /* ---- 0xEB 恢复默认(param_id=0xFFFF 全部; 单参从默认实例回写) ---- */
+/** @brief 恢复指定 motor_info 字段或整份配置，并同步运行期参数。 */
 static jm_err_e app_motor_info_reset(uint16_t param_id)
 {
 	motor_info_t *cfg = motor_info_storage_get();
@@ -2806,6 +2852,7 @@ static jm_err_e app_motor_info_reset(uint16_t param_id)
 /* ---- 0xEC 清除标定状态以便重新标定（保留电机本体参数）----
  * 清除 is_calibrated + 编码器字段（enc_offset/elec_angle_bias/enc_direction），
  * 保留电气字段和限幅字段。仅清 RAM，不自动落盘，上位机需随后发 0xEA 固化。*/
+/** @brief 清除标定状态和编码器字段，保留电机身份参数；仅更新 RAM。 */
 static jm_err_e app_motor_info_recalib_reset(void)
 {
 	jm_err_e e = app_position_idle_check();
@@ -2820,6 +2867,7 @@ static jm_err_e app_motor_info_recalib_reset(void)
 /* ---- 0xED 固化清零: 擦除 EEPROM 全部参数(魔数由协议层校验) ----
  * 擦除后下次上电 magic 不符, 走路径B(默认值重建); RAM 同步恢复默认,
  * 与下次上电状态一致(免重启即可重新配置)。 */
+/** @brief 清除持久化参数并重建 RAM 默认配置，供重新配置使用。 */
 static jm_err_e app_motor_info_erase(void)
 {
 #if defined(USE_DEV_EEPROM)
@@ -2866,6 +2914,7 @@ static jm_err_e app_motor_info_erase(void)
 static uint8_t s_reset_pending = 0u;
 static uint32_t s_reset_deadline = 0u;
 
+/** @brief 校验复位口令，安全停机并登记延迟复位请求以留出 ACK 发送时间。 */
 static jm_err_e app_soft_reset(uint32_t magic)
 {
 	uint32_t primask;
@@ -2887,6 +2936,7 @@ static jm_err_e app_soft_reset(uint32_t magic)
 	return JM_ERR_OK;
 }
 
+/** @brief 软件复位执行检查: 通信线程每拍调用, 0x07 命令置位并到期后 NVIC_SystemReset。 */
 void jm_app_soft_reset_poll(void)
 {
 	if (s_reset_pending && (int32_t)(HAL_GetTick() - s_reset_deadline) >= 0)
@@ -2948,6 +2998,7 @@ static const jm_proto_ops_t s_app_ops = {
 	.soft_reset = app_soft_reset,
 };
 
+/** @brief 获取应用层业务回调集(单例) */
 const jm_proto_ops_t *jm_app_ops_get(void)
 {
 	return &s_app_ops;

@@ -1,3 +1,7 @@
+/**
+ * @file ctrl_transition.h
+ * @brief 运行参考混合、变化率估算和参考平滑。
+ */
 #ifndef __TRANSITION_H__
 #define __TRANSITION_H__
 

@@ -14,6 +14,7 @@
 #define PI 3.14159265358979f
 #endif
 
+/** @brief 初始化交流注入会话 */
 void calib_ac_injection_init(calib_ac_injection_t *ctx, calib_hw_session_t *session)
 {
 	ctx->session = session;
@@ -39,6 +40,7 @@ void calib_ac_injection_init(calib_ac_injection_t *ctx, calib_hw_session_t *sess
  * 注入频率派生), 修正 Flash 后以多次中值评估残余。*/
 #define CALIB_AC_DELAY_COMPENSATION_S (1.4f / CALIB_TICKS_PER_SEC)
 
+/** @brief 每 tick 调用：施加交流电压 + 累加相敏检测 */
 void calib_ac_injection_poll(calib_ac_injection_t *ctx)
 {
 	struct dev_motor *m = ctx->session->motor;
@@ -82,6 +84,7 @@ void calib_ac_injection_poll(calib_ac_injection_t *ctx)
 	ctx->tick++;
 }
 
+/** @brief 计算结果：从相敏检测累加器提取 R 和 Ld */
 void calib_ac_injection_result(const calib_ac_injection_t *ctx, float *r, float *ld)
 {
 	if (ctx->sample_cnt == 0)
@@ -108,9 +111,7 @@ void calib_ac_injection_result(const calib_ac_injection_t *ctx, float *r, float 
 		*ld = 0.0f;
 		return;
 	}
-	float i_res = i_sin;  /* 阻性分量 */
-	float i_rea = -i_cos; /* 感性分量(电流滞后为正) */
 	float omega = 2.0f * PI * ctx->freq_hz;
-	*r = (ctx->ud_ac * i_res) / i2;
-	*ld = (ctx->ud_ac * i_rea) / (omega * i2);
+	*r = (ctx->ud_ac * i_sin) / i2;
+	*ld = (ctx->ud_ac * (-i_cos)) / (omega * i2);
 }

@@ -48,7 +48,7 @@ static int check_calib_ready(const motor_info_t *info)
 	return 1;
 }
 
-/* current_lim/peak_current 仅影响生成的积分限幅 */
+/** @brief current_lim/peak_current 仅影响生成的积分限幅 */
 static float autotune_current_limit(const motor_info_t *info)
 {
 	float limit = info->blocks.motor_calib.current_lim;
@@ -60,6 +60,7 @@ static float autotune_current_limit(const motor_info_t *info)
 	return 1.0f;
 }
 
+/** @brief 电流环理论估计（d/q 双轴，零极点对消法） */
 int motor_pid_autotune_current(const motor_info_t *info, float bandwidth_hz,
                                autotune_result_t *out_d, autotune_result_t *out_q)
 {
@@ -103,6 +104,7 @@ int motor_pid_autotune_current(const motor_info_t *info, float bandwidth_hz,
 	return 0;
 }
 
+/** @brief 速度环理论估计（二阶最佳阻尼 ξ=0.707） */
 int motor_pid_autotune_velocity(const motor_info_t *info, float bandwidth_hz,
                                 autotune_result_t *out)
 {
@@ -141,6 +143,7 @@ int motor_pid_autotune_velocity(const motor_info_t *info, float bandwidth_hz,
 	return 0;
 }
 
+/** @brief 位置环理论估计（纯比例，带宽 = Kp） */
 int motor_pid_autotune_position(const motor_info_t *info, float bandwidth_hz,
                                 autotune_result_t *out)
 {
@@ -163,6 +166,7 @@ int motor_pid_autotune_position(const motor_info_t *info, float bandwidth_hz,
 	return 0;
 }
 
+/** @brief 事务性应用：按 ring_mask 计算指定环并写入 ControlParam_t */
 int motor_pid_autotune_apply(motor_info_t *info, uint8_t ring_mask,
                              float current_bw_hz, float velocity_bw_hz, float position_bw_hz)
 {

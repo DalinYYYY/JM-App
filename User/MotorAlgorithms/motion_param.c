@@ -50,10 +50,14 @@
 		}                                                                                                                                                                                              \
 	} while (0)
 
-/* 把角度归一化到 [0, 360)
+/**
+ * @brief 把角度归一化到 [0, 360)
  * 热路径优化: fmodf 为软浮点库调用(商较大时内部多次迭代), 电流环每拍
  * 调用 3 次(电角度×2 + PLL 归一化); 改为一次乘法取整+减法, 再做一次
- * 浮点舍入修正。输入为有限值即可保证正确, 极端大角度由取整自然覆盖。 */
+ * 浮点舍入修正。输入须有限，且取整结果在 int 可表示范围内。
+ * @param angle : 待归一化角度，单位 deg；输入须有限且取整不超出 int 范围。
+ * @return : 归一化机械角，单位 deg，范围 [0,360)。
+ */
 static float normalize_angle(float angle)
 {
 	if (angle >= 360.0f || angle < 0.0f)
@@ -70,6 +74,11 @@ static float normalize_angle(float angle)
 /* ------------------------------------------------------------------ */
 /* 轻量滑动平均滤波器                                                   */
 /* ------------------------------------------------------------------ */
+/**
+ * @brief 复位滑动平均状态，并将窗口限制在一至最大容量之间。
+ * @param f : 滑动平均状态，非空。
+ * @param size : 期望窗口长度，0 按 1 处理，超容量时钳制。
+ */
 static void slide_filter_init(motion_slide_filter_t *f, uint16_t size)
 {
 	if (size == 0u)
@@ -80,6 +89,12 @@ static void slide_filter_init(motion_slide_filter_t *f, uint16_t size)
 	f->size = size;
 }
 
+/**
+ * @brief 用环形缓冲更新滑动平均，填充期按已有样本数归一化。
+ * @param f : 已初始化的滑动平均状态，非空。
+ * @param sample : 新样本，须与已有样本使用相同单位。
+ * @return : 已有窗口样本的均值，与输入同单位。
+ */
 static float slide_filter_calc(motion_slide_filter_t *f, float sample)
 {
 	/* 环形缓冲：减去被覆盖的旧样本，加上新样本，避免每次重新求和 */
@@ -106,21 +121,25 @@ static float slide_filter_calc(motion_slide_filter_t *f, float sample)
 /* ------------------------------------------------------------------ */
 /* 状态接口                                                            */
 /* ------------------------------------------------------------------ */
+/** @brief 读取运动对象的电角度更新标志。 */
 static bool motor_get_eleangle_update_status(struct motion_param *pobj)
 {
 	return pobj->ele_angle_update_status;
 }
 
+/** @brief 设置运动对象的电角度更新标志。 */
 static void motor_set_eleangle_update_status(struct motion_param *pobj, bool status)
 {
 	pobj->ele_angle_update_status = status;
 }
 
+/** @brief 设置运动对象的速度更新标志。 */
 static void motor_set_speed_update_state(struct motion_param *pobj, bool status)
 {
 	pobj->rpm_update_status = status;
 }
 
+/** @brief 读取运动对象的速度更新标志。 */
 static bool motor_get_speed_update_state(struct motion_param *pobj)
 {
 	return pobj->rpm_update_status;
@@ -129,6 +148,7 @@ static bool motor_get_speed_update_state(struct motion_param *pobj)
 /* ------------------------------------------------------------------ */
 /* 电角度 / 电弧度                                                     */
 /* ------------------------------------------------------------------ */
+/** @brief 由机械角和极对数更新电角度，并返回电角度 rad。 */
 static float update_ele_radian(struct motion_param *pobj)
 {
 	pobj->ele_angle = normalize_angle(pobj->mechanical_angle * (float)pobj->poles);
@@ -140,12 +160,13 @@ static float update_ele_radian(struct motion_param *pobj)
 /* ------------------------------------------------------------------ */
 /* 速度 / 加速度                                                       */
 /* ------------------------------------------------------------------ */
+/** @brief 将当前机械速度换算为整数 deg/s。 */
 static void update_deg_s(struct motion_param *pobj)
 {
 	pobj->deg_s = (int32_t)(pobj->rad_s * MOTION_RAD2DEG);
 }
 
-/* 处理 ±180° 跳变，返回归一化到 (-180,180] 的角度增量(deg) */
+/** @brief 处理 ±180° 跳变，返回归一化到 (-180,180] 的角度增量(deg) */
 static float wrap_delta_deg(float delta)
 {
 	if (fabsf(delta) > 180.0f)
@@ -155,7 +176,7 @@ static float wrap_delta_deg(float delta)
 	return delta;
 }
 
-/* 方法一：后向差分 + 滑动平均。out_raw 返回未滤波速度，函数返回滤波后速度，单位 rad/s */
+/** @brief 方法一：后向差分 + 滑动平均。out_raw 返回未滤波速度，函数返回滤波后速度，单位 rad/s */
 static float vel_calc_diff(struct motion_param *pobj, float mechanical_angle, float *out_raw)
 {
 	float freq = (float)pobj->update_freq_hz;
@@ -167,8 +188,10 @@ static float vel_calc_diff(struct motion_param *pobj, float mechanical_angle, fl
 }
 
 // 算法设计参考：https://k0uhb8quijf.feishu.cn/wiki/Tw7qwWYvkiwY9LkX8TRc6WPunVf
-/* 方法二：N 点最小二乘差分（对最近 N 个角度拟合直线，斜率即速度）。
- * 角度先去跳变累加成连续序列，避免 360° 折返污染拟合。返回 rad/s。 */
+/**
+ * @brief 方法二：N 点最小二乘差分（对最近 N 个角度拟合直线，斜率即速度）。
+ * 角度先去跳变累加成连续序列，避免 360° 折返污染拟合。返回 rad/s。
+ */
 static float vel_calc_lsq(struct motion_param *pobj, float mechanical_angle)
 {
 	float freq = (float)pobj->update_freq_hz;
@@ -222,8 +245,10 @@ static float vel_calc_lsq(struct motion_param *pobj, float mechanical_angle)
 }
 
 // 算法设计参考：https://k0uhb8quijf.feishu.cn/wiki/Bth6wWwTii7YhWknRvEcAYYknmc
-/* 方法三：PLL/龙伯格二阶观测器。位置误差驱动 PI，速度状态积分得位置。
- * 返回 rad/s（取观测器速度状态 pll_omega）。 */
+/**
+ * @brief 方法三：PLL/龙伯格二阶观测器。位置误差驱动 PI，速度状态积分得位置。
+ * 返回 rad/s（取观测器速度状态 pll_omega）。
+ */
 static float vel_calc_pll(struct motion_param *pobj, float mechanical_angle)
 {
 	float dt = 1.0f / (float)pobj->update_freq_hz;
@@ -296,6 +321,7 @@ static void update_rad_s(struct motion_param *pobj, float mechanical_angle)
 	motor_set_speed_update_state(pobj, true);
 }
 
+/** @brief 由当前机械速度更新整数 rpm，并返回该值。 */
 static float update_rpm(struct motion_param *pobj)
 {
 	pobj->rpm = (int32_t)(pobj->rad_s * MOTION_RAD2DEG * 60.0f / 360.0f);
@@ -305,21 +331,24 @@ static float update_rpm(struct motion_param *pobj)
 /* ------------------------------------------------------------------ */
 /* 获取接口                                                            */
 /* ------------------------------------------------------------------ */
+/** @brief 读取机械单圈角，单位 deg。 */
 static float get_mechanical_angle(struct motion_param *pobj)
 {
 	return pobj->mechanical_angle;
 }
+/** @brief 读取最近一次解算的电角度，单位 rad。 */
 static float get_ele_radian(struct motion_param *pobj)
 {
 	return pobj->ele_radian;
 }
 
+/** @brief 设置运动解算频率，零输入回退为 1 Hz。 */
 static void set_update_freq(struct motion_param *pobj, uint32_t freq_hz)
 {
 	pobj->update_freq_hz = (freq_hz == 0u) ? 1u : freq_hz;
 }
 
-/* 由带宽/阻尼算 PLL 二阶增益：ωn=2π·bw, Kp=2ζωn, Ki=ωn^2 */
+/** @brief 由带宽/阻尼算 PLL 二阶增益：ωn=2π·bw, Kp=2ζωn, Ki=ωn^2 */
 static void pll_set_gains(struct motion_param *pobj, float bandwidth_hz, float damping)
 {
 	if (bandwidth_hz <= 0.0f)
@@ -331,7 +360,7 @@ static void pll_set_gains(struct motion_param *pobj, float bandwidth_hz, float d
 	pobj->pll_ki = wn * wn;
 }
 
-/* 运行时切换速度解算方法：复位相关状态，下一帧按首次重新初始化，避免切换瞬间尖峰 */
+/** @brief 运行时切换速度解算方法：复位相关状态，下一帧按首次重新初始化，避免切换瞬间尖峰 */
 static void set_vel_method(struct motion_param *pobj, motion_vel_method_e method)
 {
 	pobj->vel_method = method;
@@ -349,6 +378,12 @@ static void set_vel_method(struct motion_param *pobj, motion_vel_method_e method
 /* ------------------------------------------------------------------ */
 /* 前馈补偿                                                            */
 /* ------------------------------------------------------------------ */
+/**
+ * @brief 对连续目标角做差分及滤波，生成速度和加速度前馈。
+ * @param pobj : 运动参数对象，非空且更新频率已配置。
+ * @param expect_angle : 连续目标角，单位 rad；不能传入有单圈跳变的编码器角。
+ * @note 首次调用只记录角度；后续按 update_freq_hz 差分，生成滤波速度和加速度。
+ */
 static void feedforword_compute(struct motion_param *pobj, float expect_angle)
 {
 	float freq = (float)pobj->update_freq_hz;
@@ -379,10 +414,12 @@ static void feedforword_compute(struct motion_param *pobj, float expect_angle)
 	pobj->ff_prev_rad_s = pobj->ff_slide_rad_s;
 }
 
+/** @brief 读取滤波后的速度前馈，单位 rad/s。 */
 static float feedforword_get_vel(struct motion_param *pobj)
 {
 	return pobj->ff_slide_rad_s;
 }
+/** @brief 读取滤波后的加速度前馈，单位 rad/s^2。 */
 static float feedforword_get_acc(struct motion_param *pobj)
 {
 	return pobj->ff_slide_acc;
@@ -391,6 +428,12 @@ static float feedforword_get_acc(struct motion_param *pobj)
 /* ------------------------------------------------------------------ */
 /* 更新分发                                                            */
 /* ------------------------------------------------------------------ */
+/**
+ * @brief 按更新类型解算电角度或运动量，并保存机械角输入。
+ * @param pobj : 运动参数对象；NULL 时无操作。
+ * @param type : 本拍需要更新的运动量类型。
+ * @param mechanical_angle : 机械单圈角，单位 deg。
+ */
 static void motor_param_handle(struct motion_param *pobj, motion_type_e type, float mechanical_angle)
 {
 	MOTION_GUARD(pobj != NULL);
@@ -424,6 +467,7 @@ static void motor_param_handle(struct motion_param *pobj, motion_type_e type, fl
 /* ------------------------------------------------------------------ */
 /* 初始化                                                              */
 /* ------------------------------------------------------------------ */
+/** @brief 初始化运动参数模块（推荐：配置结构方式） */
 void motion_param_init_cfg(motion_param_t *pobj, const motion_param_config_t *cfg)
 {
 	MOTION_GUARD(pobj != NULL);
@@ -447,7 +491,7 @@ void motion_param_init_cfg(motion_param_t *pobj, const motion_param_config_t *cf
 		pobj->lsq_size = lw;
 	}
 
-	/* PLL 增益：由带宽/阻尼算出（0 走默认 50Hz / ζ=1） */
+	/* PLL 增益：由带宽/阻尼算出（非正配置走默认 30Hz / ζ=1） */
 	pll_set_gains(pobj, cfg->pll_bandwidth_hz, cfg->pll_damping);
 
 	/* 滤波器：速度用配置窗口，加速度/前馈用固定小窗口（沿用原值 5） */
@@ -480,6 +524,7 @@ void motion_param_init_cfg(motion_param_t *pobj, const motion_param_config_t *cf
 	pobj->feedforword_get_acc = feedforword_get_acc;
 }
 
+/** @brief 初始化运动参数模块（兼容旧签名） */
 void motion_param_init(motion_param_t *pobj, uint8_t poles, uint16_t slide_window_size, float (*unused_compensation_callback)(void))
 {
 	motion_param_config_t cfg;

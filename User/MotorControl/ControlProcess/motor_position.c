@@ -64,18 +64,6 @@ bool motor_position_zero_candidate(const motor_position_t *p, bool current,
 	return isfinite(*zero) != 0;
 }
 
-/** @brief 提交已验证的新零位并同步当前位置，保持原始累计角连续。 */
-void motor_position_apply_zero(motor_position_t *p, float zero, bool saved)
-{
-	if (!isfinite(zero))
-		return;
-	p->zero = zero;
-	p->configured = true;
-	p->saved = saved;
-	p->valid = p->ready;
-	p->pos = p->raw_motor * p->inv_ratio - zero;
-}
-
 /** @brief 用已知输出轴位置选择最近电机圈号，不修改单圈测量值和保存零位。 */
 bool motor_position_restore(motor_position_t *p, float known_joint_position)
 {
@@ -97,7 +85,11 @@ bool motor_position_restore(motor_position_t *p, float known_joint_position)
 	return true;
 }
 
-/** @brief 打包偏移有效、坐标可用、编码器就绪及零位已保存四个运行期状态位。 */
+/**
+ * @brief 打包偏移有效、坐标可用、编码器就绪及零位已保存四个运行期状态位。
+ * @param p : 位置坐标对象，调用方保证非空。
+ * @return : 0x08 坐标状态位，位定义见 MOTOR_POSITION_FLAG_*。
+ */
 uint8_t motor_position_flags(const motor_position_t *p)
 {
 	return (uint8_t)((p->configured ? MOTOR_POSITION_FLAG_CONFIGURED : 0u) |

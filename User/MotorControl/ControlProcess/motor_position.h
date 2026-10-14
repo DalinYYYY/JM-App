@@ -67,14 +67,6 @@ bool motor_position_zero_candidate(const motor_position_t *p, bool current,
 	float old_joint_point, float *zero);
 
 /**
- * @brief 提交零位偏移并更新位置；本函数不执行实际存储写入。
- * @param p 坐标对象，调用方保证非空。
- * @param zero 新零位偏移，输出轴 rad；非有限值不提交。
- * @param saved 新零位是否已保存，持久化调用方在写入校验成功后置 true。
- */
-void motor_position_apply_zero(motor_position_t *p, float zero, bool saved);
-
-/**
  * @brief 按已知关节位置选择最近的电机圈号，保留实测单圈相位和配置零位。
  * @param p 坐标对象，调用方保证非空。
  * @param known_joint_position 已知位置，相对设备零位的输出轴 rad。
@@ -83,7 +75,11 @@ void motor_position_apply_zero(motor_position_t *p, float zero, bool saved);
  */
 bool motor_position_restore(motor_position_t *p, float known_joint_position);
 
-/** @brief 返回 0x08 状态位；p 非空，位定义见 MOTOR_POSITION_FLAG_*。 */
+/**
+ * @brief 返回 0x08 状态位；p 非空，位定义见 MOTOR_POSITION_FLAG_*。
+ * @param p : 位置坐标对象，调用方保证非空。
+ * @return : 0x08 坐标状态位，位定义见 MOTOR_POSITION_FLAG_*。
+ */
 uint8_t motor_position_flags(const motor_position_t *p);
 
 #endif

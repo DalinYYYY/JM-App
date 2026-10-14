@@ -10,6 +10,7 @@
 
 #if FRICTION_COMP_EN
 
+/** @brief 计算摩擦前馈电流 iq_ff = smoothsign(vel)·(Tf + B·|vel|)/Kt */
 float friction_comp_current(float kt, float coulomb, float viscous, float vel)
 {
 	float abs_vel;

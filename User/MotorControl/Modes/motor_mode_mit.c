@@ -4,6 +4,7 @@
  */
 #include "motor_mode.h"
 
+/** @brief 组合 MIT 位置、速度、刚度、阻尼和前馈力矩参考。 */
 void motor_mode_mit_run(motor_ctrl_t *ctrl)
 {
 	motor_param_t *p = ctrl->param;

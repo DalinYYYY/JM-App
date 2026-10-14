@@ -59,6 +59,7 @@ static float s_virtual_mt_offset = 0.0f; /* 虚拟多圈零点偏移(rad) */
  * dq 物理模型推进
  *==========================================================================*/
 
+/** @brief 将虚拟模型电角度归一化到 [0,2pi)。 */
 static float virt_wrap_2pi(float a)
 {
 	while (a >= M_2PI)
@@ -183,6 +184,7 @@ static int virt_half_bridge_set_3pwm(struct dev_half_bridge *hb, uint32_t ccr1, 
  * motion_param 虚拟实现：直接由物理模型给出运动量，不做编码器解算
  *==========================================================================*/
 
+/** @brief 由物理模型刷新虚拟角度和速度，不对编码器角做差分解算。 */
 static void virt_motion_update(struct motion_param *mp, motion_type_e type, float mechanical_angle)
 {
 	dev_motor_t *m = s_virtual_self;
@@ -196,6 +198,7 @@ static void virt_motion_update(struct motion_param *mp, motion_type_e type, floa
 	mp->slide_rad_s = m->model.omega;
 }
 
+/** @brief 读取虚拟运动对象当前电角度，单位 rad。 */
 static float virt_motion_get_ele_radian(struct motion_param *mp)
 {
 	return mp->ele_radian;
@@ -205,6 +208,7 @@ static float virt_motion_get_ele_radian(struct motion_param *mp)
  * multiturn 虚拟实现：连续累计机械角(rad)即绝对多圈位置，不做齿轮解算
  *==========================================================================*/
 
+/** @brief 由虚拟模型连续机械角减去位置基准，刷新多圈位置。 */
 static float virt_multiturn_update(struct multiturn *mt, const float *gear_angles, uint8_t count)
 {
 	dev_motor_t *m = s_virtual_self;
@@ -219,17 +223,20 @@ static float virt_multiturn_update(struct multiturn *mt, const float *gear_angle
 	return mt->position;
 }
 
+/** @brief 通过单路角度接口推进虚拟多圈位置。 */
 static float virt_multiturn_update_single(struct multiturn *mt, float mechanical_angle)
 {
 	(void)mechanical_angle;
 	return virt_multiturn_update(mt, NULL, 0u);
 }
 
+/** @brief 读取虚拟电机累计位置，单位电机轴 rad。 */
 static float virt_multiturn_get_position(struct multiturn *mt)
 {
 	return mt->position;
 }
 
+/** @brief 清零虚拟多圈位置基准。 */
 static void virt_multiturn_reset_position(struct multiturn *mt)
 {
 	dev_motor_t *m = s_virtual_self;
@@ -244,6 +251,7 @@ static void virt_multiturn_reset_position(struct multiturn *mt)
  * 初始化与公开接口
  *==========================================================================*/
 
+/** @brief 设置虚拟模型积分步长（电流环周期） */
 void virtual_motor_set_period(dev_motor_t *pobj, float dt)
 {
 	if (pobj == NULL || dt <= 0.0f)
@@ -261,6 +269,7 @@ void virtual_motor_set_period(dev_motor_t *pobj, float dt)
 	pobj->model.substeps = n;
 }
 
+/** @brief 注入外部负载转矩（调试用） */
 void virtual_motor_set_load(dev_motor_t *pobj, float load_nm)
 {
 	if (pobj == NULL)
@@ -268,6 +277,7 @@ void virtual_motor_set_load(dev_motor_t *pobj, float load_nm)
 	pobj->model.Tload = load_nm;
 }
 
+/** @brief dev_motor 初始化（虚拟版，签名与真实头一致） */
 void dev_motor_init(dev_motor_t *pobj, motor_id_e id,
                     focCurrent_t (*current_callback)(void),
                     float (*ele_radian_callback)(void))

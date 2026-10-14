@@ -1,12 +1,18 @@
+/**
+ * @file ctrl_transition.c
+ * @brief 运行参考混合、变化率估算和参考平滑。
+ */
 #include "ctrl_transition.h"
 #include <string.h>
 
+/** @brief 初始化过渡引擎 */
 void transition_init(transition_t *trans)
 {
 	memset(trans, 0, sizeof(transition_t));
 	trans->state = TRANSITION_IDLE;
 }
 
+/** @brief 启动模式切换过渡 */
 void transition_start(transition_t *trans, uint32_t duration, const motor_ref_t *old_ref, transition_shape_e shape)
 {
 	trans->state = TRANSITION_IN_PROGRESS;
@@ -56,7 +62,7 @@ static float blend_vel_accel(const transition_t *t, const motor_ref_t *new_ref,
 	return slope / dt;
 }
 
-/* 状态机参考渐变：按累计调用次数推进混合，量纲变化时数值仍渐变 */
+/** @brief 状态机参考渐变：按累计调用次数推进混合，量纲变化时数值仍渐变 */
 bool transition_update(transition_t *trans, const motor_ref_t *new_ref, motor_ref_t *out_ref, float dt)
 {
 	if (trans->state != TRANSITION_IN_PROGRESS)
@@ -126,6 +132,7 @@ bool transition_update(transition_t *trans, const motor_ref_t *new_ref, motor_re
 	return false;
 }
 
+/** @brief 强制完成过渡 */
 void transition_force_complete(transition_t *trans)
 {
 	trans->state = TRANSITION_COMPLETED;
@@ -134,6 +141,7 @@ void transition_force_complete(transition_t *trans)
 
 /* ===== 同模式目标值渐变 ===== */
 
+/** @brief 用默认值初始化渐变配置 */
 void ref_smooth_cfg_init_defaults(ref_smooth_cfg_t *cfg)
 {
 	/* 总开关：false 时同模式目标渐变完全禁用（目标值直接透传） */
@@ -163,6 +171,7 @@ void ref_smooth_cfg_init_defaults(ref_smooth_cfg_t *cfg)
 	cfg->shape = TRANSITION_SHAPE_SCURVE;
 }
 
+/** @brief 取参考平滑判据使用的浮点绝对值。 */
 static float ref_smooth_absf(float v)
 {
 	return (v < 0.0f) ? -v : v;
@@ -247,7 +256,7 @@ static bool ref_smooth_run_state_enabled(run_state_e s)
 	}
 }
 
-/* 同模式目标值渐变检测：单拍突变超阈值则启动参考渐变过渡 */
+/** @brief 同模式目标值渐变检测：单拍突变超阈值则启动参考渐变过渡 */
 bool transition_ref_smooth_check(transition_t *trans,
                                  run_state_e run_state,
                                  const motor_ref_t *raw_ref,

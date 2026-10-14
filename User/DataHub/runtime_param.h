@@ -18,30 +18,12 @@ struct motor_info_storage; /* motor_info_storage.h: motor_info_storage_t    */
 struct dev_power_monitor;  /* dev_power_monitor.h:  dev_power_monitor_t（原具名）*/
 struct dev_commun_uart;    /* dev_commun_uart.h:    dev_commun_uart_t（原具名）*/
 
-#define OFFSET_LUT_NUM 128
-#define DT             (1.0f / 10000.0f)
-
 /************************************* 枚举变量 *************************************/
 typedef enum
 {
 	M1 = 0,
 	MOTOR_MAX,
 } motor_num_e;
-
-typedef enum
-{
-	MOTOR_INFO_CTRL_IDLE = 0,      // 空闲
-	MOTOR_INFO_CTRL_UPDATE = 0x01, // 保存参数
-	MOTOR_INFO_CTRL_AMEND = 0x02,  // 修改参数
-	MOTOR_INFO_CTRL_CLEAR = 0x03,  // 清空参数
-	MOTOR_INFO_CTRL_MAX,
-} motor_info_ctrl_e;
-
-typedef enum
-{
-	ENCODER_DIR_NOCHANGE = 0, // 方向未变化
-	ENCODER_MODE_CHANGE = 1,  // 方向已变化
-} encoder_dir_e;
 
 /* DWT 耗时打点槽位索引(start/stop 区间存入 dwt_timer.duration_us[i])
  * 槽位按电流环 ISR 执行顺序排列; 分频槽位(位置环/速度环)在非执行拍保持上次值,
@@ -83,20 +65,6 @@ typedef struct sys_version_
 	base_version_t app;
 	base_version_t hardware;
 } sys_version_t;
-
-typedef struct
-{
-	float zero_ud;
-	float zero_ud_offset;
-	float uq;
-	float iq;
-	float id;
-	float velocity;
-	float pos_rad;
-	float target_pos_rad;
-	float target_velocity;
-	float target_current;
-} sys_control_data_t;
 
 /*****************************************************************************
  * @brief   运行时反馈/遥测量(按功能拆分, 由控制层/采集层周期刷新)
@@ -196,15 +164,6 @@ typedef struct task_count_
 	uint32_t period_cnt;
 	uint32_t display_cnt;
 	uint32_t idle_cnt;
-	uint32_t foc_open_static_cnt;
-	uint32_t foc_open_dynamic_cnt;
-	uint32_t foc_open_velocity_cnt;
-	uint32_t foc_current_cnt;
-	uint32_t foc_velocity_cnt;
-	uint32_t foc_position_cnt;
-	uint32_t foc_position_variable_freq_cnt;
-	uint32_t vofa_update_cnt;
-	uint32_t vofa_default_cnt;
 } system_task_cnt_t;
 
 /* 运行时系统量: 对应 READ_DEV_INFO(0xD0) / HEARTBEAT(0xD2) */

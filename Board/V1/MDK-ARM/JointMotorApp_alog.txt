@@ -6,7 +6,7 @@
 [Found keyword]: ----------Execution Region----------
 [name]:  ER_IROM1 
 [Exec base]: 0x8000000
-[Size]: 0x20014
+[Size]: 0x1ff9c
 [Max]: 0x4e000
 [Found keyword]: ----------Execution Region----------
 [name]:  RW_CCMRAM 
@@ -16,7 +16,7 @@
 [Found keyword]: ----------Execution Region----------
 [name]:  RW_IRAM1 
 [Exec base]: 0x20000000
-[Size]: 0x131b8
+[Size]: 0x13160
 [Max]: 0x18000
 [Found keyword]: ----------Execution Region----------
 [name]:  ER_IROM2 
@@ -26,19 +26,19 @@
 [Found keyword]: ----------Execution Region----------
 [name]:  ER_IROM3 
 [Exec base]: 0x8050000
-[Size]: 0x1fa0
+[Size]: 0x1f40
 [Max]: 0x30000
 [parse_keil_map over printf bar]: 
   RW_CCMRAM :0x10000000
    32.00 KB :|¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö___|   87.79 % (   28.09 KB /    32.00 KB) [4000 B]
   RW_IRAM1 :0x20000000
-   96.00 KB :|¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö_____|   79.61 % (   76.43 KB /    96.00 KB) [20040 B]
+   96.00 KB :|¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö_____|   79.52 % (   76.34 KB /    96.00 KB) [20128 B]
   ER_IROM1 :0x8000000
-  312.00 KB :|¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö____________|   41.03 % (  128.02 KB /   312.00 KB) [188396 B]
+  312.00 KB :|¡ö¡ö¡ö¡ö¡ö¡ö¡ö¡ö____________|   40.99 % (  127.90 KB /   312.00 KB) [188516 B]
   ER_IROM2 :0x804e800
     6.00 KB :|____________________|    0.00 % (    0.00 KB /     6.00 KB) [6144 B]
   ER_IROM3 :0x8050000
-  192.00 KB :|____________________|    4.12 % (    7.91 KB /   192.00 KB) [188512 B]
+  192.00 KB :|____________________|    4.07 % (    7.81 KB /   192.00 KB) [188608 B]
 [export csv]: ./JointMotorApp_sort_by_flash.csv
 [export csv]: ./JointMotorApp_sort_by_ram.csv
 [export xlsx]: JointMotorApp_analysis.xlsx

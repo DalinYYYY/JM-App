@@ -127,6 +127,12 @@ typedef struct foc
 	float calib_prev_iq; /* iq 的 LPF 状态（两种模式都更新）*/
 } foc_t;
 
+/**
+ * @brief 清零 FOC 状态，绑定电流、电角度回调及坐标变换方法。
+ * @param pobj : FOC 对象，调用方保证非空。
+ * @param current_cb : 返回三相电流 A 的回调，运行时必须有效。
+ * @param ele_radian_cb : 返回电角度 rad 的回调，运行时必须有效。
+ */
 void foc_init(foc_t *pobj, focCurrent_t (*current_cb)(void), float (*ele_radian_cb)(void));
 
 #endif // _BLDC_FOC_H

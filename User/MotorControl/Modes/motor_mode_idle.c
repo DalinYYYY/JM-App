@@ -4,6 +4,7 @@
  */
 #include "motor_mode.h"
 
+/** @brief 生成 IDLE 参考，记录当前位置；输出撤销由电流环处理。 */
 void motor_mode_idle_run(motor_ctrl_t *ctrl)
 {
 	motor_ref_t *ref = &ctrl->ref;

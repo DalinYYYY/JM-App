@@ -164,7 +164,6 @@ extern "C"
 		motor_info_storage_status_t (*load)(struct motor_info_storage *pobj, motor_info_t *cfg); /* 从 Flash 加载 */
 		motor_info_storage_status_t (*save)(struct motor_info_storage *pobj, const motor_info_t *cfg,
 		                                    uint32_t flags);                                     /* 保存: flags 见 MOTORINFO_SAVE_FLAG_* */
-		void (*deinit)(struct motor_info_storage *pobj);                                         /* 反初始化 */
 	} motor_info_storage_ops_t;
 
 	/**
@@ -218,14 +217,6 @@ extern "C"
  */
 	motor_info_storage_status_t motor_info_storage_init(void);
 
-	/**
- * @brief  反初始化 motor_info 存储设备对象（包装 ops->deinit）
- * @details 清零内部状态标志，下一次 init 可重新加载。
- *          不释放资源（无动态内存），不擦除 Flash。
- * @note   调用后 get/load/save 不得再调用（行为未定义）。
- */
-	void motor_info_storage_deinit(void);
-
 	/* ===== 对外包装函数（包装 ops 方法，集中处理 pobj/ops 检查） ===== */
 
 	/**
@@ -236,20 +227,6 @@ extern "C"
  *         不阻塞；可在任意线程/上下文调用。
  */
 	motor_info_t *motor_info_storage_get(void);
-
-	/**
- * @brief  从 Flash 加载 motor_info 配置（包装 ops->load，覆盖传入 cfg）
- * @param  cfg  目标参数区指针（成功时整块覆盖 1024B）
- * @return MOTOR_INFO_STORAGE_OK            加载成功且校验通过;
- *         MOTOR_INFO_STORAGE_NO_DATA       Flash 无有效数据(首次上电);
- *         MOTOR_INFO_STORAGE_CRC_FAIL      CRC 校验失败;
- *         MOTOR_INFO_STORAGE_RANGE_FAIL    字段范围校验失败;
- *         MOTOR_INFO_STORAGE_ERR_ARG       cfg 为空;
- *         MOTOR_INFO_STORAGE_ERR_FLASH     Flash 读取失败;
- *         MOTOR_INFO_STORAGE_ERR_INIT      服务未初始化.
- * @note   不阻塞（Flash 读取无擦写）。可在主线程/通信线程调用。
- */
-	motor_info_storage_status_t motor_info_storage_load(motor_info_t *cfg);
 
 	/**
  * @brief  将 motor_info 配置保存到 EEPROM/Flash（包装 ops->save）

@@ -4,6 +4,7 @@
  */
 #include "motor_mode.h"
 
+/** @brief 生成受额定电压限制的开环 d/q 电压参考。 */
 void motor_mode_open_loop_run(motor_ctrl_t *ctrl)
 {
 	motor_param_t *p = ctrl->param;

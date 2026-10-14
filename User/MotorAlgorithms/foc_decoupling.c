@@ -68,6 +68,7 @@ static void decouple_feedback(const foc_decoupling_in_t *in,
 static const foc_decouple_ops_t s_ops_feedforward = { decouple_feedforward };
 static const foc_decouple_ops_t s_ops_feedback    = { decouple_feedback };
 
+/** @brief 按 algo 获取 ops 表 */
 const foc_decouple_ops_t *foc_decouple_get_ops(foc_decouple_algo_e algo)
 {
     switch (algo)
@@ -147,6 +148,7 @@ static void deadtime_compensate(const foc_decoupling_in_t *in,
     out->uq += uq_comp;
 }
 
+/** @brief 模块主入口：依次执行 交叉解耦 → 反电势前馈 → 死区补偿 */
 void foc_decoupling_run(const foc_decoupling_in_t *in,
                         foc_decoupling_out_t *out,
                         const foc_decoupling_config_t *config,
