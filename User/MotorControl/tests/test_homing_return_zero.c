@@ -93,6 +93,8 @@ void fault_mgr_clear(uint8_t flags) { (void)flags; }
 uint8_t fault_mgr_deny_enable(void) { return 0u; }
 uint8_t fault_mgr_ramp_stop_active(void) { return 0u; }
 uint8_t cogging_comp_get_write_state(void) { return 0u; }
+void cogging_comp_get_diagnostics(cogging_comp_diag_t *diag, uint8_t enable, float gain)
+{ (void)enable; (void)gain; memset(diag, 0, sizeof(*diag)); }
 float fault_mgr_get_derate(void) { return 1.0f; }
 fault_cfg_t *fault_mgr_get_cfg(void) { static fault_cfg_t cfg; return &cfg; }
 void fault_mgr_set_enable_mask(const uint64_t mask[3]) { (void)mask; }

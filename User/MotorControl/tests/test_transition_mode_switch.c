@@ -2,6 +2,7 @@
  * Build with ctrl_transition.c, ctrl_transition_mgr.c and
  * ctrl_transition_profile.c using the same include paths as test_handoff_modes.c. */
 #include "system_state.h"
+#include "motor_info.h"
 #include <assert.h>
 #include <math.h>
 #include <string.h>
@@ -195,6 +196,45 @@ static void test_moving_target_feedforward(void)
 	assert(fabsf(mixed_ref.accel - 1.28125f) < 1.0e-5f);
 }
 
+static void test_softstart_valid_runtime_selection(void)
+{
+	transition_mgr_t mgr;
+	motor_info_t info = {0};
+	transition_mgr_init(&mgr, 0.0001f);
+	ref_smooth_cfg_t defaults = mgr.smooth_cfg;
+	info.blocks.advanced.softstart_valid = 1u;
+	info.blocks.advanced.softstart_enable = 0u;
+	info.blocks.advanced.softstart_shape = 0u;
+	info.blocks.advanced.softstart_duration = 900u;
+	info.blocks.advanced.softstart_pos_rate = 1.25f;
+	info.blocks.advanced.softstart_vel_rate = 2.5f;
+	info.blocks.advanced.softstart_torque_rate = 0.75f;
+	info.blocks.advanced.softstart_current_rate = 3.0f;
+	transition_mgr_apply_softstart(&mgr, &info);
+	assert(!mgr.smooth_cfg.enable && mgr.smooth_cfg.shape == TRANSITION_SHAPE_LINEAR);
+	assert(mgr.smooth_cfg.smooth_duration == 900u && mgr.smooth_cfg.pos_rate == 1.25f);
+	assert(mgr.smooth_cfg.vel_rate == 2.5f && mgr.smooth_cfg.torque_rate == 0.75f);
+	assert(mgr.smooth_cfg.current_rate == 3.0f);
+	mgr.trans.state = TRANSITION_IN_PROGRESS;
+	mgr.trans.elapsed = 37u;
+	mgr.trans.duration = 100u;
+	transition_t active = mgr.trans;
+	info.blocks.advanced.softstart_valid = 0u;
+	transition_mgr_apply_softstart(&mgr, &info);
+	assert(mgr.smooth_cfg.enable == defaults.enable && mgr.smooth_cfg.shape == defaults.shape);
+	assert(mgr.smooth_cfg.smooth_duration == defaults.smooth_duration);
+	assert(mgr.smooth_cfg.pos_rate == defaults.pos_rate && mgr.smooth_cfg.vel_rate == defaults.vel_rate);
+	assert(mgr.smooth_cfg.torque_rate == defaults.torque_rate && mgr.smooth_cfg.current_rate == defaults.current_rate);
+	assert(mgr.smooth_cfg.pos_thresh == defaults.pos_thresh && mgr.smooth_cfg.vel_thresh == defaults.vel_thresh);
+	assert(memcmp(&mgr.trans, &active, sizeof(active)) == 0);
+	assert(info.blocks.advanced.softstart_pos_rate == 1.25f);
+	info.blocks.advanced.softstart_valid = 1u;
+	transition_mgr_apply_softstart(&mgr, &info);
+	assert(mgr.smooth_cfg.pos_rate == 1.25f);
+	transition_mgr_apply_softstart(NULL, &info);
+	transition_mgr_apply_softstart(&mgr, NULL);
+}
+
 int main(void)
 {
 	test_dynamic_pp_completes();
@@ -204,5 +244,6 @@ int main(void)
 	test_same_mode_buffer_policy();
 	test_sweep_zero_duration_policy();
 	test_moving_target_feedforward();
+	test_softstart_valid_runtime_selection();
 	return 0;
 }

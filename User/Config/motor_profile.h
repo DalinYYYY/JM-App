@@ -5,6 +5,12 @@
 #include "motor_info.h"   /* motor_info_t：sync_to_param 参数类型 */
 #include "board_select.h" /* 板级电机选型 MOTOR_PROFILE_BOARD */
 
+/** @brief 从实际补偿表刷新运行时诊断；不修改或保存 motor_info。 */
+void motor_profile_sync_cogging_diagnostics(motor_param_t *param);
+
+/** @brief 重建配置默认值，保留固化次数及累计运行时间。 */
+void motor_profile_reset_info_config(motor_info_t *info);
+
 /* ===================== 电机参数配置文件（首次上电 fallback 默认值）=====================
  * 本文件提供电机电气身份参数的编译期默认值，仅在以下场景使用：
  *   1. 首次上电（Flash 无有效数据）：apply_info_default() 用 MOTOR_* 宏初始化 motor_info

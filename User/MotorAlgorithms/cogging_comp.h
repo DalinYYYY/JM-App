@@ -3,12 +3,12 @@
  * @brief   齿槽转矩补偿（查表前馈 + Flash 表存储，纯查表热路径 ISR 安全）
  * @note    齿槽转矩 T_cog(θm) 为机械角度周期函数，标定表存"补偿电流(mA，
  *          按标定时 Kt)"，运行时按机械角线性插值前馈。表由 L5.1 标定生成
- *          （正反双程恒速扫描，正反平均自动抵消库仑摩擦），存独立 Flash 区
+ *          （位置爬行/静态逐点/速度闭环，正反平均减小摩擦偏差），存独立 Flash 区
  *          （COGGING_FLASH_* 板级宏，默认 motor_info 扇区紧邻下方）。
  *
  *          模块裁剪：COGGING_COMP_EN=0 时函数替换为恒 0 static inline，
  *          调用方无需条件编译，常量折叠后零 ROM/RAM/时间开销。
- *          实时性：current() 纯算术无阻塞（约 35 周期 @M4F），可在 ISR/控制环
+ *          实时性：current() 纯算术无阻塞，可在 ISR/控制环
  *          调用；reload()/flash_write() 含 Flash 擦写阻塞，严禁在控制环调用。
  *          通用性：全角度均匀索引，不假设极槽配合（1024 点级分辨率对
  *          LCM≤252 的常见极槽配合全谐波覆盖，见方案文档覆盖矩阵）。
@@ -31,7 +31,8 @@
 #define COGGING_TABLE_N     1008u                          /* 点数（非 2 幂，环绕用条件修正）*/
 #define COGGING_TABLE_BYTES (COGGING_TABLE_N * 2u)         /* int16 表字节数 2016B */
 #define COGGING_MAGIC       0x31474743u                    /* "CGG1" 小端 */
-#define COGGING_VER         1u
+/* v2: 表电流按真实转子角采样；拒绝旧强制坐标表，需重新标定。 */
+#define COGGING_VER         2u
 
 /* ===== 存储区板级配置（dev_config_board.h 可按板覆盖）=====
  * 默认 G474 双 Bank: 0x0804E000 单页 2KB 直写（无磨损均衡, 标定写入频率
@@ -51,10 +52,19 @@
 
 /* ===== 存储记录布局（2040B 页数据区上限内，共 2032B）=====
  *   u64 [0]: 头部 magic32("CGG1") | table_n<<32 | ver<<48
- *   u64 [1]: crc32(低32, 覆盖全部 254 u64、本字段置零计算) | 保留高32
+ *   u64 [1]: crc32(低32, 计算时仅低32置零) | method:u8 | asym_ma:u16 | reserved:u8
  *   252 u64: 1008 × int16 补偿电流(mA, 按标定时 Kt)                     */
 
 #if COGGING_COMP_EN
+
+typedef struct
+{
+	uint32_t method;   /* 0=旧扫描表/未知, 1=位置爬行, 2=静态逐点, 3=速度闭环 */
+	uint32_t crc32;    /* 记录 CRC32C, 含表和方法元数据 */
+	uint32_t rms_ma;
+	uint32_t asym_ma;  /* 正反均值差的一半, mA */
+	uint32_t status;   /* bit0有效 1输出条件 2落盘失败 3旧格式 4CRC损坏 5待写 */
+} cogging_comp_diag_t;
 
 /**
  * @brief  从 Flash 加载齿槽表并校验（magic/点数/CRC），更新 RAM 表与有效标志
@@ -77,6 +87,12 @@ uint8_t cogging_comp_flash_write(const int16_t *table_ma);
  * @note   可在标定 ISR 调用；实际擦写由 cogging_comp_flush() 在线程上下文完成。
  */
 void cogging_comp_request_write(const int16_t *table_ma);
+
+/** @brief 登记表及标定来源；沿用 v2 页布局，元数据也受 CRC32C 保护。 */
+void cogging_comp_request_write_ex(const int16_t *table_ma, uint8_t method, uint16_t asym_ma);
+
+/** @brief 查询已加载表的诊断；待写新表不会覆盖旧表的来源与 RMS。 */
+void cogging_comp_get_diagnostics(cogging_comp_diag_t *out, uint8_t enable, float gain);
 
 /**
  * @brief  待写表落盘（若有登记）：擦写 Flash + 校验 + reload
@@ -108,18 +124,24 @@ void cogging_comp_clear_write_state(void);
 uint8_t cogging_comp_is_valid(void);
 
 /**
- * @brief  查表前馈电流：线性插值 + 增益，theta 环绕 mod 2π
+ * @brief  在 bin 中心线性插值前馈电流，theta 环绕 mod 2π
  * @param  theta_mech 编码器机械单圈角(rad, 与 L5.1 标定分桶同源:
  *                    encoder.mechanical_angle×π/180)。勿传多圈累计位置——
  *                    其零点为上电位姿且可被 reset_position 清零, 会整体错相
  * @param  enable     运行期使能（PID184, 0=恒返回 0）
- * @param  gain       补偿增益（PID185, 0~1.5; 0=恒返回 0）
+ * @param  gain       补偿增益（PID185, -1.5~1.5; 负值反相，0=恒返回 0）
  * @return 前馈电流(A)；表无效/未使能/gain=0 时恒 0
- * @note   纯算术 ~35 周期 @M4F, 可在 ISR/控制环调用。
+ * @note   纯算术无阻塞，可在 ISR/控制环调用。
  */
 float cogging_comp_current(float theta_mech, uint8_t enable, float gain);
 
 #else /* 裁剪：恒 0 内联，零开销 */
+
+typedef struct { uint32_t method, crc32, rms_ma, asym_ma, status; } cogging_comp_diag_t;
+static inline void cogging_comp_request_write_ex(const int16_t *t, uint8_t m, uint16_t a)
+{ (void)t; (void)m; (void)a; }
+static inline void cogging_comp_get_diagnostics(cogging_comp_diag_t *out, uint8_t en, float gain)
+{ cogging_comp_diag_t empty = {0}; (void)en; (void)gain; if (out) *out = empty; }
 
 /** @brief 功能裁剪入口；恒返回 0。 */
 static inline uint8_t cogging_comp_reload(void) { return 0u; }

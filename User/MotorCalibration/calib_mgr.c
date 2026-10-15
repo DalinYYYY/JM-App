@@ -5,6 +5,7 @@
 #include "calib_mgr.h"
 #include "calib_config.h"
 #include <string.h>
+#include <math.h>
 
 /* ---- 各级别模块导出的 ops（前向声明） ---- */
 extern const calib_level_ops_t calib_level1_ops;
@@ -49,6 +50,7 @@ static struct
 
 static uint64_t s_done_mask = 0;   /* 已完成子模式位图（CALIB_DONE_*）*/
 static uint32_t s_global_tick = 0; /* 单次标定全局 tick 计数（超时保护）*/
+static uint32_t s_timeout_ticks;
 
 /** @brief 初始化标定管理器 */
 void calib_mgr_init(struct dev_motor *motor, motor_param_t *param, float dt)
@@ -69,10 +71,24 @@ const calib_io_t *calib_mgr_get_io(void)
 /** @brief 启动一次标定 */
 bool calib_mgr_start(uint8_t level, uint8_t submode)
 {
+	uint8_t method = level == CALIB_LEVEL5_NONLINEAR && submode == CALIB_L5_COGGING
+		? CALIB_COG_VELOCITY : 0u;
+	return calib_mgr_start_method(level, submode, method);
+}
+
+bool calib_mgr_start_method(uint8_t level, uint8_t submode, uint8_t method)
+{
 	if (level == 0 || level >= CALIB_LEVEL_MAX)
 		return false;
 	if (s_mgr.status.state == CALIB_STATE_RUNNING)
 		return false;
+	if (s_mgr.io.motor == NULL || s_mgr.io.param == NULL ||
+	    !isfinite(s_mgr.io.dt) || s_mgr.io.dt < 0.00001f) return false;
+	if (level == CALIB_LEVEL5_NONLINEAR && submode == CALIB_L5_COGGING)
+	{
+		if (method < CALIB_COG_POSITION_CRAWL || method > CALIB_COG_VELOCITY) return false;
+	}
+	else if (method != 0u) return false;
 
 	/* 前置依赖检查（submode 越界则跳过，交由 level 的 start 校验 submode 合法性）*/
 	if (submode >= 1 && submode < CALIB_LEVEL_MAX)
@@ -92,6 +108,7 @@ bool calib_mgr_start(uint8_t level, uint8_t submode)
 		return false;
 
 	/* start 返回 false 表示 submode 不支持 */
+	s_mgr.io.method = method;
 	if (!ops->start(submode, s_mgr.io.param, s_mgr.io.dt))
 		return false;
 
@@ -104,6 +121,12 @@ bool calib_mgr_start(uint8_t level, uint8_t submode)
 	s_mgr.status.fail_reason = CALIB_FAIL_NONE; /* 启动成功，清失败原因 */
 	s_mgr.status.detail = CALIB_DETAIL_NONE;
 	s_global_tick = 0;                          /* 重置全局超时计数 */
+	{
+		float timeout = CALIB_CFG_GLOBAL_TIMEOUT_S;
+		if (method == CALIB_COG_STATIC_POINT) timeout = CALIB_CFG_L5_COG_STATIC_TIMEOUT_S;
+		else if (method == CALIB_COG_POSITION_CRAWL) timeout = CALIB_CFG_L5_COG_CRAWL_TIMEOUT_S;
+		s_timeout_ticks = (uint32_t)(timeout / s_mgr.io.dt);
+	}
 	return true;
 }
 
@@ -114,7 +137,7 @@ calib_state_e calib_mgr_poll(void)
 		return s_mgr.status.state;
 
 	/* 全局超时保护 */
-	if (++s_global_tick >= CALIB_CFG_GLOBAL_TIMEOUT_TICKS)
+	if (++s_global_tick >= s_timeout_ticks)
 	{
 		s_mgr.status.state = CALIB_STATE_FAILED;
 		s_mgr.status.fail_reason = CALIB_FAIL_TIMEOUT;
@@ -155,6 +178,12 @@ calib_status_t calib_mgr_get_status(void)
 void calib_mgr_set_step(uint8_t step)
 {
 	s_mgr.status.step = step;
+}
+
+void calib_mgr_set_progress(uint8_t progress)
+{
+	if (s_mgr.status.level != CALIB_LEVEL7_AUTO)
+		s_mgr.status.progress = progress > 99u ? 99u : progress;
 }
 
 /** @brief level 模块上报具体失败原因（覆盖 calib_mgr 默认的 TIMEOUT） */

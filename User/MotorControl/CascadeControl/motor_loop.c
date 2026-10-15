@@ -96,6 +96,7 @@ void motor_loop_init(float current_freq_hz)
 
 	/* 齿槽补偿表上电加载（独立 Flash 扇区, CRC 校验, 无效则补偿自动旁路）*/
 	cogging_comp_reload();
+	motor_profile_sync_cogging_diagnostics(param);
 #else
 	/* 未启用 Flash 存储: 用 motor_param 默认值 + motor_profile 覆盖, 不加载 Flash 标定参数 */
 	motor_pid_load_boot(param, NULL);
@@ -146,7 +147,7 @@ void motor_loop_init(float current_freq_hz)
 
 #if defined(USE_DEV_FLASH)
 	// 缓启动渐变配置: motor_info(EEPROM优先加载) → 运行时 smooth_cfg
-	// (softstart_valid=0 时跳过, 保持 ref_smooth_cfg_init_defaults 编译期默认)
+	// (softstart_valid=0 时恢复 ref_smooth_cfg_init_defaults 编译期默认)
 	transition_mgr_apply_softstart(&m->sys.trans_mgr, motor_info_storage_get());
 
 	// 故障管理配置重新加载: 补偿 fault_mgr_init 在前执行时 cfg 被默认值覆盖

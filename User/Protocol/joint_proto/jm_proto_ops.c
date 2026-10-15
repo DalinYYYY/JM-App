@@ -1003,7 +1003,7 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 			break;
 		}
 
-		/* ---- 标定启动 0x90-0x96: payload[0]=子模式 ---- */
+		/* 标定启动: payload[0]=子模式；L5.1 payload[1]=方案(旧单字节默认3)。 */
 		case JM_CMD_CALIB_LEVEL1:
 		case JM_CMD_CALIB_LEVEL2:
 		case JM_CMD_CALIB_LEVEL3:
@@ -1026,7 +1026,14 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 
 			uint8_t level = cmd - JM_CMD_CALIB_LEVEL1 + 1;
 			uint8_t submode = pl[0];
-			if (!calib_mgr_start(level, submode))
+			uint8_t method = 0u;
+			if (level == CALIB_LEVEL5_NONLINEAR && submode == CALIB_L5_COGGING)
+			{
+				method = len >= 2u ? pl[1] : CALIB_COG_VELOCITY;
+				if (method < CALIB_COG_POSITION_CRAWL || method > CALIB_COG_VELOCITY)
+				{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			}
+			if (!calib_mgr_start_method(level, submode, method))
 			{
 				/* 区分失败原因：已在标定中 → BUSY，前置依赖未完成 → STATE_DENY，
 				 * 其余（submode 越界/不支持）→ OUT_OF_RANGE */
@@ -1314,12 +1321,10 @@ static jm_err_e app_smooth_cfg_set(uint8_t param_id, const uint8_t value4[4])
 
 	/* 镜像写 motor_info（含范围校验）+ 置 valid 标志 */
 #if defined(USE_DEV_FLASH)
-	if (motor_info_write_u32(motor_info_storage_get(),
-							  MOTOR_INFO_PID_SOFTSTART_VALID, 1u) != 0)
-		return JM_ERR_FLASH;
 	if (motor_info_dispatch_write(s_smooth_pid_to_info[param_id],
 								  motor_info_storage_get(), value4, 4) != 0)
 		return JM_ERR_OUT_OF_RANGE;
+	motor_info_storage_get()->blocks.advanced.softstart_valid = 1u;
 	/* 从镜像全量应用到运行时（与启动加载同一函数，保证语义一致） */
 	transition_mgr_apply_softstart(&motor_loop_get()->sys.trans_mgr,
 									motor_info_storage_get());
@@ -1646,7 +1651,7 @@ typedef struct
 		(uint16_t)(offsetof(motor_param_t, grp) + offsetof(subtype, field)), \
 		(uint8_t)(ptype), (uint8_t)PT_SZ(ptype)}
 
-/* 索引即 param_id(0~84), 顺序严格对齐 joint_motor_param_index.csv */
+/* 索引即 param_id(0~89), 顺序严格对齐 joint_motor_param_index.csv。 */
 static const param_desc_t s_param_tbl[MOTOR_PARAM_PARAM_COUNT] = {
 	/* 0~1 实例标识 */
 	PARAM_ENT(motor_instance, motor_instance_t, motor_id, JM_PT_U8),
@@ -1745,7 +1750,18 @@ static const param_desc_t s_param_tbl[MOTOR_PARAM_PARAM_COUNT] = {
 	PARAM_ENT(protection_param, protection_param_t, protect_enable, JM_PT_U32),
 	/* 84 负载模拟 */
 	PARAM_ENT(load_sim_param, load_sim_param_t, load_sim_dead_zone_rad_s, JM_PT_F32),
+	/* 85~89 只读诊断，不属于 motor_info 掉电配置。 */
+	PARAM_ENT(cogging_diag, cogging_diagnostics_t, cogging_comp_crc32, JM_PT_U32),
+	PARAM_ENT(cogging_diag, cogging_diagnostics_t, cogging_comp_mode, JM_PT_U32),
+	PARAM_ENT(cogging_diag, cogging_diagnostics_t, cogging_comp_rms_ma, JM_PT_U32),
+	PARAM_ENT(cogging_diag, cogging_diagnostics_t, cogging_comp_asym_ma, JM_PT_U32),
+	PARAM_ENT(cogging_diag, cogging_diagnostics_t, cogging_comp_status, JM_PT_U32),
 };
+
+static bool app_param_readonly(uint16_t pid)
+{
+	return pid >= MOTOR_PARAM_PID_COGGING_COMP_CRC32 && pid <= MOTOR_PARAM_PID_COGGING_COMP_STATUS;
+}
 
 /** @brief 按运行参数 ID 读取类型、长度及小端字段值。 */
 static jm_err_e app_param_read(uint16_t param_id, uint8_t *value,
@@ -1758,6 +1774,7 @@ static jm_err_e app_param_read(uint16_t param_id, uint8_t *value,
 	{
 		return JM_ERR_BAD_PARAM_ID;
 	}
+	if (app_param_readonly(param_id)) motor_profile_sync_cogging_diagnostics(&usr.motor_param[M1]);
 	d = &s_param_tbl[param_id];
 	memcpy(value, base + d->offset, d->size); /* 内存即小端, 直接拷出 */
 	*out_type = d->type;
@@ -1848,6 +1865,7 @@ static jm_err_e app_param_write(uint16_t param_id, const uint8_t *value, uint8_t
 	{
 		return JM_ERR_BAD_PARAM_ID;
 	}
+	if (app_param_readonly(param_id)) return JM_ERR_READ_ONLY;
 	d = &s_param_tbl[param_id];
 	app_param_snapshot(&shadow);
 	base = (uint8_t *)&shadow;
@@ -1916,6 +1934,7 @@ static jm_err_e app_param_reset(uint16_t param_id)
 	{
 		return JM_ERR_BAD_PARAM_ID;
 	}
+	if (app_param_readonly(param_id)) return JM_ERR_READ_ONLY;
 	/* 单参数恢复: 取默认实例对应字段覆盖当前值 */
 	if (motor_param_init(&def) != 0)
 	{
@@ -1948,6 +1967,7 @@ static jm_err_e app_param_read_bulk(uint16_t start_id, uint16_t count,
 	{
 		return JM_ERR_BAD_PARAM_ID;
 	}
+	motor_profile_sync_cogging_diagnostics(&usr.motor_param[M1]);
 	/* 头部: start_id(2) + count(1), count 字节稍后回填 */
 	jm_wr_u16(&out[0], start_id);
 	n = 3;
@@ -2002,6 +2022,7 @@ static jm_err_e app_param_write_bulk(uint16_t start_id, uint16_t count,
 		{
 			return JM_ERR_BAD_PARAM_ID;
 		}
+		if (app_param_readonly(pid)) return JM_ERR_READ_ONLY;
 		d = &s_param_tbl[pid];
 		if ((uint32_t)off + d->size > len)
 		{
@@ -2456,8 +2477,8 @@ static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, u
 		app_motor_info_sync_timing();
 	}
 
-	/* softstart PID 写后同步到运行时 smooth_cfg（valid=1 才应用，
-	 * 与 0xA3/启动加载共用同一应用函数，保证两条写入路径语义一致） */
+	/* 配置表写入保留用户指定的 valid；0 恢复运行时默认，1 应用镜像。
+	 * 专用缓启页 0xA3 仍在成功写参数后自动置 valid=1。 */
 	if (param_id >= MOTOR_INFO_PID_SOFTSTART_VALID &&
 		param_id <= MOTOR_INFO_PID_SOFTSTART_CURRENT_RATE)
 	{
@@ -2734,6 +2755,10 @@ static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
 	for (i = 0u; i < count; i++)
 	{
 		uint16_t pid = (uint16_t)(start_id + i);
+		/* 先检查整批权限和范围，避免遇到只读项时留下前半批修改。 */
+		int rc = motor_info_check_write(pid, &values[i * 4u], 4u);
+		if (rc != MOTOR_INFO_DISPATCH_OK)
+			return mi_dispatch_to_err(rc);
 		if (app_position_info_pid(pid))
 		{
 			jm_err_e e = app_position_idle_check();
@@ -2751,7 +2776,7 @@ static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
 		int rc = motor_info_dispatch_write(pid, cfg, &values[i * 4u], 4u);
 		if (rc != MOTOR_INFO_DISPATCH_OK)
 		{
-			/* 首个失败即终止, 返回对应错误码(已写部分保留) */
+			/* 正常情况已通过整批预检；防御性处理分发表错误。 */
 			return mi_dispatch_to_err(rc);
 		}
 		if (app_position_info_pid(pid))
@@ -2773,9 +2798,11 @@ static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
 		app_motor_info_sync_control();
 	if (timing_touched)
 		app_motor_info_sync_timing();
-	/* 涉及 softstart PID 时同步运行时（valid=1 才应用） */
+	/* 整批写完再按 valid 同步；不覆盖批内显式写入的 0/1。 */
 	if (softstart_touched)
+	{
 		transition_mgr_apply_softstart(&motor_loop_get()->sys.trans_mgr, cfg);
+	}
 	return JM_ERR_OK;
 }
 
@@ -2795,8 +2822,7 @@ static jm_err_e app_motor_info_reset(uint16_t param_id)
 
 	if (param_id == 0xFFFFu)
 	{
-		motor_info_init(cfg);
-		motor_profile_apply_info_default(cfg);
+		motor_profile_reset_info_config(cfg);
 		app_position_sync_info(MOTOR_INFO_PID_ENC_OFFSET);
 		app_motor_info_sync_control();
 		app_motor_info_sync_timing();
@@ -2840,7 +2866,7 @@ static jm_err_e app_motor_info_reset(uint16_t param_id)
 		{
 			app_motor_info_sync_timing();
 		}
-		/* softstart PID 恢复默认后同步（单参恢复 valid 仍为 1 时按默认值应用） */
+		/* valid 单项恢复为 0 时立即恢复运行时默认；其余项按现有 valid 应用。 */
 		if (param_id >= MOTOR_INFO_PID_SOFTSTART_VALID &&
 			param_id <= MOTOR_INFO_PID_SOFTSTART_CURRENT_RATE)
 		{
@@ -2884,8 +2910,7 @@ static jm_err_e app_motor_info_erase(void)
 	/* RAM 同步恢复默认: init(清零+块索引) + apply_info(零值fallback+版本标记) */
 	{
 		motor_info_t *cfg = motor_info_storage_get();
-		(void)motor_info_init(cfg);
-		motor_profile_apply_info_default(cfg);
+		motor_profile_reset_info_config(cfg);
 		app_position_sync_info(MOTOR_INFO_PID_ENC_OFFSET);
 		app_motor_info_sync_control();
 		app_motor_info_sync_timing();

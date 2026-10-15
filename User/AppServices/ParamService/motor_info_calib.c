@@ -155,7 +155,8 @@ int motor_info_calib_mark_calibrated(void)
 	motor_info_t *p = get_info_checked();
 	if (p == NULL)
 		return -1;
-	return motor_info_write_u32(p, MOTOR_INFO_PID_IS_CALIBRATED, 1U);
+	p->blocks.motor_calib.is_calibrated = 1U; /* 固件内部状态，外部参数接口只读。 */
+	return 0;
 }
 
 /* ===== 重置标定状态 ===== */
@@ -166,7 +167,7 @@ int motor_info_calib_reset(void)
 	if (p == NULL)
 		return -1;
 
-	(void)motor_info_write_u32(p, MOTOR_INFO_PID_IS_CALIBRATED, 0U);
+	p->blocks.motor_calib.is_calibrated = 0U;
 	(void)motor_info_write_f32(p, MOTOR_INFO_PID_PHASE_RESISTANCE, 0.0f);
 	(void)motor_info_write_f32(p, MOTOR_INFO_PID_PHASE_INDUCTANCE_D, 0.0f);
 	(void)motor_info_write_f32(p, MOTOR_INFO_PID_PHASE_INDUCTANCE_Q, 0.0f);
@@ -189,7 +190,7 @@ int motor_info_calib_reset_for_recalibration(void)
 		return -1;
 
 	/* 清除标定状态标志 */
-	(void)motor_info_write_u32(p, MOTOR_INFO_PID_IS_CALIBRATED, 0U);
+	p->blocks.motor_calib.is_calibrated = 0U;
 	/* 清除编码器标定字段（L3 标定结果）*/
 	(void)motor_info_write_f32(p, MOTOR_INFO_PID_ELEC_ANGLE_BIAS, 0.0f);
 	(void)motor_info_write_f32(p, MOTOR_INFO_PID_ENC_OFFSET, 0.0f);

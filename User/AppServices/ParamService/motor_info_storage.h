@@ -228,6 +228,9 @@ extern "C"
  */
 	motor_info_t *motor_info_storage_get(void);
 
+	/** @brief 累计电机 RUN/CALIB 工作时间；不主动写入存储。 */
+	void motor_info_storage_poll_runtime(uint32_t now_ms, bool running);
+
 	/**
  * @brief  将 motor_info 配置保存到 EEPROM/Flash（包装 ops->save）
  * @param  cfg  源参数区指针

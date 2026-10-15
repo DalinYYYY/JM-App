@@ -8,6 +8,7 @@
 #include "thread_idle.h"
 #include "thread_config.h"
 #include "runtime_param.h"
+#include "motor_profile.h"
 #include "cogging_comp.h" /* 标定表异步落盘(线程上下文) + 落盘状态 */
 #if defined(USE_DEV_FLASH)
 #include "motor_info_storage.h" /* 落盘结果回写 motor_info 使能位 */
@@ -57,6 +58,7 @@ void idle_thread(void const *argument)
 #endif
 				cogging_comp_clear_write_state();
 			}
+			motor_profile_sync_cogging_diagnostics(&usr.motor_param[M1]);
 		}
 	}
 }

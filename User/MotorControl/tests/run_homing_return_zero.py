@@ -58,6 +58,7 @@ sources += [root / "User/MotorControl/ControlProcess" / name for name in (
     "ctrl_transition.c", "ctrl_transition_mgr.c", "ctrl_transition_profile.c")]
 sources += [root / "User/MotorControl/CascadeControl/cascade_control.c",
             root / "User/Config/motor_profile.c",
+            root / "User/DataHub/motor_info.c",
             root / "User/DataHub/motor_param.c",
             root / "User/MotorControl/PidManager/motor_pid_profile.c",
             root / "User/Common/pid_core.c",

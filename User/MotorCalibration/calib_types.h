@@ -56,6 +56,11 @@ typedef enum
 	CALIB_DETAIL_FLUX_SUBMIT_FAILED = 11,
 	CALIB_DETAIL_FLUX_NOT_STABLE = 12,
 	CALIB_DETAIL_FLUX_DRIVE_LIMIT = 13, /* 限流/限压下无法达到目标转速 */
+	CALIB_DETAIL_COG_PARAM_INVALID = 14,
+	CALIB_DETAIL_COG_BIN_MISSING = 15,
+	CALIB_DETAIL_COG_POINT_TIMEOUT = 16,
+	CALIB_DETAIL_COG_DRIVE_LIMIT = 17,
+	CALIB_DETAIL_COG_NOT_STABLE = 18,
 } calib_detail_e;
 
 /* ===================== 标定级别常量 ===================== */
@@ -103,6 +108,10 @@ typedef enum
 #define CALIB_L5_DEADTIME_COMP 3 /* 逆变器死区补偿 */
 #define CALIB_L5_SATURATION    4 /* 电感磁饱和补偿 */
 
+#define CALIB_COG_POSITION_CRAWL 1u
+#define CALIB_COG_STATIC_POINT   2u
+#define CALIB_COG_VELOCITY       3u
+
 /* ===================== L6 子模式: 负载系统级 ===================== */
 #define CALIB_L6_INERTIA      1 /* 负载惯量 */
 #define CALIB_L6_DAMPING      2 /* 负载阻尼 */
@@ -148,6 +157,7 @@ typedef struct
 	struct dev_motor *motor; /* 底层电机设备（FOC/编码器/半桥） */
 	motor_param_t *param;    /* 电机参数（标定结果写入目标） */
 	float dt;                /* 控制周期(s) */
+	uint8_t method;          /* L5.1 方案；0=默认速度闭环，其余级别不用 */
 } calib_io_t;
 
 /* ===================== 标定完成标志位图 =====================

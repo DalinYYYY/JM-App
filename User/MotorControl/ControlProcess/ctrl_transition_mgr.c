@@ -165,14 +165,19 @@ void transition_mgr_cancel_stop(transition_mgr_t *mgr)
 
 /**
  * @brief motor_info → 运行时 smooth_cfg 全量应用（启动加载 / 0xA3 镜像写 / 0xE7 hook 共用）。
- * softstart_valid=0（老配置迁移或未配置）时跳过，保持编译期默认。
+ * softstart_valid=0 时恢复编译期默认；=1 时应用配置表参数。
  */
 void transition_mgr_apply_softstart(transition_mgr_t *mgr, const motor_info_t *info)
 {
-	const AdvancedAlgoParam_t *ss = &info->blocks.advanced;
-
-	if (mgr == NULL || info == NULL || ss->softstart_valid == 0u)
+	if (mgr == NULL || info == NULL)
 		return;
+
+	const AdvancedAlgoParam_t *ss = &info->blocks.advanced;
+	if (ss->softstart_valid == 0u)
+	{
+		ref_smooth_cfg_init_defaults(&mgr->smooth_cfg);
+		return;
+	}
 
 	ref_smooth_cfg_t *cfg = &mgr->smooth_cfg;
 	cfg->enable = (ss->softstart_enable != 0u);

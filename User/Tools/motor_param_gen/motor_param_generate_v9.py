@@ -49,6 +49,7 @@ GROUP_STRUCT_NAMES = {
     'ThermalConfig':    ('thermal_model_t', 'thermal_model'),
     'Protection':       ('protection_param_t', 'protection_param'),
     'LoadSimConfig':    ('load_sim_param_t', 'load_sim_param'),
+    'CoggingDiagnostics': ('cogging_diagnostics_t', 'cogging_diag'),
 }
 
 GROUP_COMMENTS = {
@@ -64,6 +65,7 @@ GROUP_COMMENTS = {
     'ThermalConfig':    '热模型参数',
     'Protection':       '保护参数配置',
     'LoadSimConfig':    '负载模拟参数',
+    'CoggingDiagnostics': '齿槽运行时诊断（只读，不掉电保存）',
 }
 
 GROUP_COMMENTS_EN = {
@@ -79,6 +81,7 @@ GROUP_COMMENTS_EN = {
     'ThermalConfig':    'Thermal Model',
     'Protection':       'Protection Config',
     'LoadSimConfig':    'Load Simulation Config',
+    'CoggingDiagnostics': 'Cogging Runtime Diagnostics',
 }
 
 # CSV 必需列
@@ -263,6 +266,9 @@ def generate_h(params, groups, output_h, module_name, config_type):
     L.append('/* ===== 自动生成元信息 ===== */')
     L.append(f'#define {prefix}_GEN_DATE   "{datetime.now().strftime("%Y-%m-%d")}"')
     L.append(f'#define {prefix}_PARAM_COUNT {len(params)}')
+    for index, p in enumerate(params):
+        if p['group'] == 'CoggingDiagnostics':
+            L.append(f'#define {prefix}_PID_{p["param_name"].upper()} {index}u')
     L.append('')
 
     # 前向声明
@@ -286,6 +292,14 @@ def generate_h(params, groups, output_h, module_name, config_type):
                 L.append(f'    {data_type} {p["param_name"]}[{array_size}]; /* {comment} */')
             else:
                 L.append(f'    {data_type} {p["param_name"]}; /* {comment} */')
+        # 这两个已有内部运行字段由 motor_info ID184/185 同步，不另占 0xE0 ID。
+        # 保持旧 position_loop_t 布局，避免重新生成时丢掉补偿开关/增益。
+        if group_name == 'PositionLoop':
+            names = {p['param_name'] for p in gp}
+            if 'cogging_comp_enable' not in names:
+                L.append('    uint8_t cogging_comp_enable; /* 齿槽使能，由持久配置 ID184 同步 */')
+            if 'cogging_comp_gain' not in names:
+                L.append('    float cogging_comp_gain; /* 齿槽增益，由持久配置 ID185 同步 */')
         L.append(f'}} {struct_name};')
         L.append('')
 

@@ -24,6 +24,9 @@
 #include "thread_config.h"
 #include "dev_power_monitor.h"
 #include "fault_manager.h"
+#if defined(USE_DEV_FLASH)
+#include "motor_info_storage.h"
+#endif
 
 /** @brief 按分频更新电源监控和遥测缓存，每次调用执行慢速故障检测。 */
 void power_monitor_update(void)
@@ -70,6 +73,11 @@ void period_thread(void const *argument)
 
 		/* 电源监控刷新 */
 		power_monitor_update();
+#if defined(USE_DEV_FLASH)
+		/* 工作时间在5ms线程采样，仅更新RAM，不增加EEPROM/Flash擦写。 */
+		motor_info_storage_poll_runtime(drv_rtos_get_tick_ms(),
+			usr.motor_state[M1].top_state == TOP_FSM_RUN || usr.motor_state[M1].top_state == TOP_FSM_CALIB);
+#endif
 
 		usr.sys.task_cnt.period_cnt++;
 	}

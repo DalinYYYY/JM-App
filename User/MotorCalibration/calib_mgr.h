@@ -23,6 +23,12 @@ void calib_mgr_init(struct dev_motor *motor, motor_param_t *param, float dt);
  */
 bool calib_mgr_start(uint8_t level, uint8_t submode);
 
+/** @brief 带方案启动；L5.1 method=1/2/3，其余子项 method=0。 */
+bool calib_mgr_start_method(uint8_t level, uint8_t submode, uint8_t method);
+
+/** @brief 子项按真实行程/点数上报进度；保留 L7 外层序列进度。 */
+void calib_mgr_set_progress(uint8_t progress);
+
 /**
  * @brief 周期推进标定（motor_control_loop 的 CALIB 态调用）
  * @return 当前标定状态

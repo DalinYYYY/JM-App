@@ -40,6 +40,15 @@ void calib_hw_enter(calib_hw_session_t *s, struct dev_motor *m)
 	m->foc.calib_prev_iq = 0.0f;
 }
 
+void calib_hw_enter_rotor(calib_hw_session_t *s, struct dev_motor *m)
+{
+	s->motor = m;
+	s->orig_ele_cb = m->ele_radian_callback;
+	s->forced_ele_angle = 0.0f;
+	m->foc.calib_raw_mode = 1u;
+	m->foc.calib_prev_id = m->foc.calib_prev_iq = 0.0f;
+}
+
 /** @brief 退出标定电压会话：撤销 PWM 输出，恢复原始电角度回调 */
 void calib_hw_exit(calib_hw_session_t *s)
 {
@@ -93,6 +102,26 @@ void calib_hw_apply_voltage(calib_hw_session_t *s, float ud, float uq, float the
 	                        (uint32_t)(PWM_PERIOD * m->foc.svpwm.ta),
 	                        (uint32_t)(PWM_PERIOD * m->foc.svpwm.tb),
 	                        (uint32_t)(PWM_PERIOD * m->foc.svpwm.tc));
+}
+
+/** @brief 采样真实转子坐标下的力矩电流，保留强制角度的电压驱动会话。 */
+bool calib_hw_read_rotor_current(calib_hw_session_t *s, float *id, float *iq)
+{
+	float (*drive_cb)(void);
+	struct dev_motor *m;
+	if (s == NULL || s->motor == NULL || s->orig_ele_cb == NULL ||
+	    id == NULL || iq == NULL)
+		return false;
+	m = s->motor;
+	m->phase_current.update(&m->phase_current);
+	drive_cb = m->foc.ele_radian_callback;
+	m->foc.ele_radian_callback = s->orig_ele_cb;
+	m->foc.clarke(&m->foc);
+	m->foc.park(&m->foc);
+	m->foc.ele_radian_callback = drive_cb;
+	*id = m->foc.i_dq.d;
+	*iq = m->foc.i_dq.q;
+	return isfinite(*id) && isfinite(*iq);
 }
 
 /** @brief 撤销电压输出（PWM 三相置零） */

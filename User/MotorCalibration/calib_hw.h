@@ -27,6 +27,9 @@ typedef struct
  */
 void calib_hw_enter(calib_hw_session_t *s, struct dev_motor *m);
 
+/** @brief 闭环标定会话：保留转子角回调，旁路电流采样 LPF。配对调用 exit。 */
+void calib_hw_enter_rotor(calib_hw_session_t *s, struct dev_motor *m);
+
 /**
  * @brief 退出标定电压会话：撤销 PWM 输出，恢复原始电角度回调
  * @param s : 已经进入的硬件会话。
@@ -43,6 +46,17 @@ void calib_hw_exit(calib_hw_session_t *s);
  * @note 绕过电流 PI；按母线电压归一化后提交 PWM。
  */
 void calib_hw_apply_voltage(calib_hw_session_t *s, float ud, float uq, float theta);
+
+/**
+ * @brief 在标定电压会话中按原转子角度采样 dq 电流。
+ * @param s : 已进入的会话，原电角度回调必须有效。
+ * @param id : 输出转子 d 轴电流(A)。
+ * @param iq : 输出转子 q 轴电流(A)，与运行时力矩电流同坐标。
+ * @return : true=采样有限；false=会话/回调无效或电流异常。
+ * @note 先刷新 ADC，再临时使用原角度进行 Park；返回前恢复拖动角度
+ *       回调，后续电压输出仍使用强制角度。仅在该标定的控制上下文调用。
+ */
+bool calib_hw_read_rotor_current(calib_hw_session_t *s, float *id, float *iq);
 
 /**
  * @brief 撤销电压输出（PWM 三相置零）

@@ -95,8 +95,8 @@ void transition_mgr_cancel_stop(transition_mgr_t *mgr);
 /**
  * @brief motor_info → 运行时 smooth_cfg 全量应用
  * @details 启动加载 / 0xA3 镜像写 / 0xE7 写 softstart PID 后的同步 hook 三方共用。
- *          softstart_valid=0（老配置迁移或未配置）时跳过，保持编译期默认。
- *          含 g_run_state_trans_count（跨模式兜底时长）。
+ *          softstart_valid=0 时恢复编译期默认，=1 时使用配置表参数。
+ *          不修改进行中的过渡和独立的跨模式兜底时长。
  * @param mgr 管理器指针
  * @param info motor_info 持久化镜像（读 advanced 块 softstart 字段）
  */

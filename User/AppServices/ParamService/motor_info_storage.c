@@ -41,6 +41,9 @@ motor_info_storage_t g_motor_info_storage;
  * 导致主栈(2KB)溢出触发 MemManage_Handler。
  * 单线程使用(初始化阶段 + 命令处理), 无需重入保护。*/
 static motor_info_t s_crc_tmp;
+static uint32_t s_runtime_last_ms;
+static uint16_t s_runtime_fraction_ms;
+static bool s_runtime_started;
 
 #if defined(USE_DEV_EEPROM)
 /* EEPROM 回读校验独立缓冲: 与 s_crc_tmp(写入源)分离, 使全量比对成为可能——
@@ -206,6 +209,9 @@ static motor_info_storage_status_t motorinfo_ops_save(struct motor_info_storage 
 {
 /* 最大重试次数 */
 #define MOTOR_INFO_SAVE_MAX_RETRY 3u
+#if !MOTORINFO_FLASH_BACKUP_ENABLE
+	(void)flags;
+#endif
 
 	if (cfg == NULL)
 		return MOTOR_INFO_STORAGE_ERR_ARG;
@@ -241,7 +247,9 @@ static motor_info_storage_status_t motorinfo_ops_save(struct motor_info_storage 
 	/* 2. 固化次数自增并超限保护: 每次固化(0xEA 保存)都递增, 记录固化总次数。
 	 *    (无论是否写 Flash 备份, 默认 EEPROM 保存也算一次固化) */
 	memcpy(&s_crc_tmp, cfg, PARAM_AREA_SIZE);
-	uint32_t new_save_count = s_crc_tmp.blocks.system.save_count;
+	/* 计数从存储服务的当前实例取得，外部 staged 配置不能清零或伪造。 */
+	uint32_t new_save_count = pobj->motor_info.blocks.system.save_count;
+	uint32_t runtime_s = pobj->motor_info.blocks.system.total_runtime_s;
 	if (new_save_count >= MOTORINFO_SAVE_LIMIT)
 		return MOTOR_INFO_STORAGE_ERR_SAVE_LIMIT;
 	new_save_count += 1u;
@@ -254,6 +262,7 @@ static motor_info_storage_status_t motorinfo_ops_save(struct motor_info_storage 
 	 *    (复用 s_crc_tmp 避免栈上 1024B 分配) */
 	memcpy(&s_crc_tmp, cfg, PARAM_AREA_SIZE);
 	s_crc_tmp.blocks.system.save_count = new_save_count;
+	s_crc_tmp.blocks.system.total_runtime_s = runtime_s;
 	s_crc_tmp.blocks.system.config_version = MOTOR_PROFILE_CONFIG_VERSION;
 	s_crc_tmp.blocks.header.reserved[0] = MOTORINFO_EEPROM_MAGIC;
 	s_crc_tmp.blocks.header.crc32 = 0U;
@@ -279,6 +288,7 @@ static motor_info_storage_status_t motorinfo_ops_save(struct motor_info_storage 
 			/* 重新构造 s_crc_tmp（固化计数 + 版本强制 + 内嵌 magic + 重算 CRC），EEPROM 已完成的写入不受影响 */
 			memcpy(&s_crc_tmp, cfg, PARAM_AREA_SIZE);
 			s_crc_tmp.blocks.system.save_count = new_save_count;
+			s_crc_tmp.blocks.system.total_runtime_s = runtime_s;
 			s_crc_tmp.blocks.system.config_version = MOTOR_PROFILE_CONFIG_VERSION;
 			s_crc_tmp.blocks.header.reserved[0] = MOTORINFO_EEPROM_MAGIC;
 			s_crc_tmp.blocks.header.crc32 = 0U;
@@ -314,18 +324,20 @@ static motor_info_storage_status_t motorinfo_ops_save(struct motor_info_storage 
 	}
 #endif /* MOTORINFO_FLASH_BACKUP_ENABLE */
 
-	/* 6. 把本次固化次数回写 RAM，保证上位机 0xE6 读到的计数与存储一致。 */
-	pobj->motor_info.blocks.system.save_count = new_save_count;
-
-	/* 7. 返回：EEPROM(主)已启用则以 EEPROM 结果为准（成功即固化成功）；
+	/* 6. EEPROM(主)已启用则以 EEPROM 结果为准（成功即固化成功）；
 	 *    未启用时回退 Flash 结果。 */
+	motor_info_storage_status_t result;
 	if (eeprom_ready)
-		return eeprom_ret;
+		result = eeprom_ret;
 #if MOTORINFO_FLASH_BACKUP_ENABLE
-	return flash_ret;
+	else result = flash_ret;
 #else
-	return MOTOR_INFO_STORAGE_ERR_INIT; /* 不可达: eeprom_ready=false 已提前拦截 */
+	else result = MOTOR_INFO_STORAGE_ERR_INIT; /* 不可达: eeprom_ready=false 已提前拦截 */
 #endif
+	/* 只统计写入并回读校验成功的固化请求，失败不增加计数。 */
+	if (result == MOTOR_INFO_STORAGE_OK)
+		pobj->motor_info.blocks.system.save_count = new_save_count;
+	return result;
 }
 
 /* ===== 共享 static const ops 方法表（进 Flash 只读，所有实例共享） ===== */
@@ -416,6 +428,28 @@ motor_info_t *motor_info_storage_get(void)
 	if (pobj == NULL || pobj->ops == NULL || pobj->ops->get == NULL)
 		return NULL;
 	return pobj->ops->get(pobj);
+}
+
+/** @brief 累计 RUN/CALIB 工作秒数，仅更新 RAM，由正常固化请求持久化。 */
+void motor_info_storage_poll_runtime(uint32_t now_ms, bool running)
+{
+	motor_info_t *cfg = motor_info_storage_get();
+	if (cfg == NULL) return;
+	if (!s_runtime_started)
+	{
+		s_runtime_last_ms = now_ms;
+		s_runtime_started = true;
+		return;
+	}
+	uint32_t elapsed_ms = now_ms - s_runtime_last_ms; /* 支持 tick 32位回绕。 */
+	s_runtime_last_ms = now_ms;
+	if (!running) return;
+	uint32_t seconds = elapsed_ms / 1000u;
+	uint32_t fraction = elapsed_ms % 1000u + s_runtime_fraction_ms;
+	if (fraction >= 1000u) { seconds++; fraction -= 1000u; }
+	s_runtime_fraction_ms = (uint16_t)fraction;
+	uint32_t value = cfg->blocks.system.total_runtime_s;
+	cfg->blocks.system.total_runtime_s = seconds > UINT32_MAX - value ? UINT32_MAX : value + seconds;
 }
 
 /** @brief 将 motor_info 配置保存到 EEPROM/Flash（包装 ops->save） */

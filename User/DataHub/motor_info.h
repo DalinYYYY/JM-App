@@ -1,7 +1,7 @@
 /**
  * @file    motor_info.h
  * @brief   MotorInfo 配置参数 API 接口（1024B 整块空间）
- * @date    2026-10-09
+ * @date    2026-10-15
  *
  * @warning 【自动生成文件，请勿手动修改】
  *          本文件由脚本 motor_info_generate.py 根据 motor_info.csv 自动生成，
@@ -40,7 +40,7 @@ extern "C"
 #endif
 
 /* ===== 自动生成元信息 ===== */
-#define MOTOR_INFO_GEN_DATE      "2026-10-09"
+#define MOTOR_INFO_GEN_DATE      "2026-10-15"
 #define MOTOR_INFO_PARAM_COUNT   113
 #define MOTOR_INFO_VERSION_MAJOR 1
 #define MOTOR_INFO_VERSION_MINOR 0
@@ -86,12 +86,12 @@ extern "C"
  */
 	typedef struct __ALIGNED_8
 	{
-		uint32_t config_version;    /* 配置版本号  [参数表版本号 主.次=(高16位.低16位) 升级时比对校验] */
+		uint32_t config_version;    /* 配置版本号  [配置格式版本由固件维护 仅供读取 不允许上位机改写] */
 		uint32_t enable_uart;       /* 接口使能  [通信接口使能掩码 bit0:UART bit1:CAN bit2:CANFD bit3:USB] */
 		uint32_t enable_bus_sensor; /* 总线传感器使能  [使能母线传感器(母线电压/电流监测反馈)] */
 		uint32_t safety_limit;      /* 安全限制使能  [安全限幅使能 0禁1启 调试期建议关闭] */
-		uint32_t total_runtime_s;   /* 累计运行时间 (s)  [累计运行时间 掉电保存 运维统计 定期写入防频繁擦写] */
-		uint32_t save_count;        /* 固化次数  [固化(保存)次数 每次0xEA保存成功自增 达寿命阈值拒绝写入] */
+		uint32_t total_runtime_s;   /* 累计运行时间 (s)  [累计电机运行时间 RUN和CALIB态按秒累计 固化时掉电保存 上位机只读] */
+		uint32_t save_count;        /* 固化次数  [成功固化次数由存储服务维护 每次保存成功自增 上位机只读] */
 		uint32_t reserved[10];      /* 预留 40B */
 	} SystemParam_t;
 
@@ -101,7 +101,7 @@ extern "C"
  */
 	typedef struct __ALIGNED_8
 	{
-		uint32_t is_calibrated;             /* 电机是否校准  [电机标定标记 0未校准 1已校准] */
+		uint32_t is_calibrated;             /* 电机是否校准  [全流程标定完成状态由标定服务维护 重新标定使用专用命令 上位机只读] */
 		uint32_t pole_pairs;                /* 电机极对数 p (pairs)  [电机极对数 电角度=机械角×极对数] */
 		uint32_t motor_type;                /* 电机类型  [电机类型 0:SPMSM 1:IPMSM 2:BLDC] */
 		uint32_t direction;                 /* 电机方向  [电机输出方向 0正向 1反向] */
@@ -181,7 +181,7 @@ extern "C"
 		uint32_t decouple_algo;          /* 交叉解耦算法  [交叉解耦算法 0:NONE 1:FEEDFORWARD 2:FEEDBACK] */
 		uint32_t bemf_ff_enable;         /* 反电势前馈使能  [反电势前馈使能 0禁1启] */
 		uint32_t deadtime_comp_enable;   /* 死区补偿使能  [死区补偿使能 0禁1启] */
-		uint32_t pid_source_mask;        /* PID来源位掩码  [PID来源掩码 bit[3:0]电流环 bit[7:4]速度环 bit[11:8]位置环 0默认 1Flash 2理论] */
+		uint32_t pid_source_mask;        /* PID来源位掩码  [PID来源配置由0xA1专用接口维护 bit[3:0]电流环 bit[7:4]速度环 bit[11:8]位置环 上位机配置表只读] */
 		uint32_t reserved[54];           /* 预留 216B */
 	} ControlParam_t;
 
@@ -231,10 +231,10 @@ extern "C"
 		float force_ki;                /* 力控积分增益 (A/(Nm·s))  [力控积分增益 消除稳态力矩误差] */
 		float force_limit;             /* 力控力矩限制 (Nm)  [力控输出力矩上限] */
 		uint32_t force_control_enable; /* 力控使能  [力控使能 0禁1启] */
-		uint32_t homing_method;        /* 回零方法  [0回到已有设备零点，1~10预留未实现] */
+		uint32_t homing_method;        /* 回零方法  [回零方式 0回到已有设备零点 1~10预留未实现] */
 		float homing_speed;            /* 回零速度 (rad/s)  [回零运动速度] */
 		float homing_offset;           /* 回零偏移 (rad)  [回零后位置偏移补偿] */
-		uint32_t softstart_valid;      /* 缓启动配置有效标志  [缓启动配置迁移标志 0未配置(用编译期默认) 首次0xA3写入置1] */
+		uint32_t softstart_valid;      /* 缓启动配置有效标志  [0使用固件默认缓启配置 1使用本表缓启参数 支持上位机读写 缓启页写入成功自动置1] */
 		uint32_t softstart_enable;     /* 缓启动总开关  [缓启动渐变总开关 0禁用(目标直接透传) 1启用] */
 		uint32_t softstart_shape;      /* 缓启动渐变形状  [渐变形状 0线性恒斜率 1S曲线(起停柔和时长×1.5)] */
 		uint32_t softstart_duration;   /* 缓启动固定时长 (次)  [兜底渐变时长(控制环调用次数) 仅rate全禁用时生效] */
@@ -449,6 +449,9 @@ extern "C"
  * @return 0=成功, -1=未知pid/空指针, -2=越界, -3=只读
  */
 	int motor_info_dispatch_write(uint16_t pid, motor_info_t *cfg, const uint8_t in8[8], uint8_t len);
+
+	/** @brief 检查写权限、长度及范围，不修改配置；用于批量写入预检。 */
+	int motor_info_check_write(uint16_t pid, const uint8_t in8[8], uint8_t len);
 
 	/* Generic typed accessors for internal code paths. No field-level get/set API is generated. */
 	int motor_info_param_size(uint16_t pid, uint8_t *size);

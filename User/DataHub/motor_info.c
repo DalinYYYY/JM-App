@@ -1,7 +1,7 @@
 /**
  * @file    motor_info.c
  * @brief   MotorInfo 配置参数 API 实现
- * @date    2026-10-09
+ * @date    2026-10-15
  *
  * @warning 【自动生成文件，请勿手动修改】
  *          本文件由脚本 motor_info_generate.py 根据 motor_info.csv 自动生成，
@@ -601,7 +601,7 @@ static const uint8_t s_pid_to_desc_index[MOTOR_INFO_MAX_PID + 1u] = {
 
 static const motor_info_param_desc_t s_motor_info_desc[MOTOR_INFO_PARAM_COUNT] = {
 	/* config_version */
-	{0u,   (uint16_t)offsetof(motor_info_t, blocks.system.config_version),                    MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{0u,   (uint16_t)offsetof(motor_info_t, blocks.system.config_version),                    MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 4294967295U}},
 	/* enable_uart */
 	{1u,   (uint16_t)offsetof(motor_info_t, blocks.system.enable_uart),                       MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 15U}        },
 	/* enable_bus_sensor */
@@ -609,11 +609,11 @@ static const motor_info_param_desc_t s_motor_info_desc[MOTOR_INFO_PARAM_COUNT] =
 	/* safety_limit */
 	{3u,   (uint16_t)offsetof(motor_info_t, blocks.system.safety_limit),                      MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 1U}         },
 	/* total_runtime_s */
-	{4u,   (uint16_t)offsetof(motor_info_t, blocks.system.total_runtime_s),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{4u,   (uint16_t)offsetof(motor_info_t, blocks.system.total_runtime_s),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 4294967295U}},
 	/* save_count */
-	{5u,   (uint16_t)offsetof(motor_info_t, blocks.system.save_count),                        MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{5u,   (uint16_t)offsetof(motor_info_t, blocks.system.save_count),                        MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 4294967295U}},
 	/* is_calibrated */
-	{16u,  (uint16_t)offsetof(motor_info_t, blocks.motor_calib.is_calibrated),                MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 1U}         },
+	{16u,  (uint16_t)offsetof(motor_info_t, blocks.motor_calib.is_calibrated),                MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 1U}         },
 	/* pole_pairs */
 	{17u,  (uint16_t)offsetof(motor_info_t, blocks.motor_calib.pole_pairs),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 1U},         {.u32 = 128U}       },
 	/* motor_type */
@@ -737,7 +737,7 @@ static const motor_info_param_desc_t s_motor_info_desc[MOTOR_INFO_PARAM_COUNT] =
 	/* deadtime_comp_enable */
 	{88u,  (uint16_t)offsetof(motor_info_t, blocks.control.deadtime_comp_enable),             MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 1U}         },
 	/* pid_source_mask */
-	{127u, (uint16_t)offsetof(motor_info_t, blocks.control.pid_source_mask),                  MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{127u, (uint16_t)offsetof(motor_info_t, blocks.control.pid_source_mask),                  MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 4294967295U}},
 	/* protect_enable */
 	{128u, (uint16_t)offsetof(motor_info_t, blocks.protect_comm.protect_enable),              MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, 4u, MOTOR_INFO_DESC_HAS_RANGE, {.u32 = 0U},         {.u32 = 1U}         },
 	/* over_current_A */
@@ -911,9 +911,9 @@ int motor_info_dispatch_read(uint16_t pid, const motor_info_t *cfg, uint8_t out8
 	return 0;
 }
 
-int motor_info_dispatch_write(uint16_t pid, motor_info_t *cfg, const uint8_t in8[8], uint8_t len)
+int motor_info_check_write(uint16_t pid, const uint8_t in8[8], uint8_t len)
 {
-	if (cfg == NULL || in8 == NULL)
+	if (in8 == NULL)
 		return -1;
 	const motor_info_param_desc_t *desc = motor_info_find_desc(pid);
 	if (desc == NULL)
@@ -924,6 +924,17 @@ int motor_info_dispatch_write(uint16_t pid, motor_info_t *cfg, const uint8_t in8
 		return -2;
 	if (!motor_info_raw_in_range(desc, in8))
 		return -2;
+	return 0;
+}
+
+int motor_info_dispatch_write(uint16_t pid, motor_info_t *cfg, const uint8_t in8[8], uint8_t len)
+{
+	if (cfg == NULL)
+		return -1;
+	int rc = motor_info_check_write(pid, in8, len);
+	if (rc != 0)
+		return rc;
+	const motor_info_param_desc_t *desc = motor_info_find_desc(pid);
 	memcpy(&cfg->raw[desc->offset], in8, desc->size);
 	return 0;
 }

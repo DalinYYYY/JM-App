@@ -11,6 +11,7 @@
 #include "motor_profile.h"
 #include "motor_param.h"
 #include "motor_info.h"
+#include "cogging_comp.h"
 #if defined(JM_BOARD_V1) || defined(JM_BOARD_SFOC_V2)
 #include "fault_manager.h" /* fault_mgr_get_cfg: ProtectComm 故障段加载 */
 #endif
@@ -18,6 +19,34 @@
 
 /* 电机时间常数 τ = L/R（秒），用于派生标定时间参数 */
 #define MOTOR_TAU_S (MOTOR_LD / MOTOR_R)
+
+void motor_profile_reset_info_config(motor_info_t *info)
+{
+	if (info == NULL) return;
+	uint32_t save_count = info->blocks.system.save_count;
+	uint32_t runtime_s = info->blocks.system.total_runtime_s;
+	(void)motor_info_init(info);
+	motor_profile_apply_info_default(info);
+	info->blocks.system.save_count = save_count;
+	info->blocks.system.total_runtime_s = runtime_s;
+}
+
+void motor_profile_sync_cogging_diagnostics(motor_param_t *p)
+{
+	if (p == NULL) return;
+#if defined(USE_DEV_FLASH)
+	cogging_comp_diag_t diag;
+	cogging_comp_get_diagnostics(&diag, p->position_loop.cogging_comp_enable,
+		p->position_loop.cogging_comp_gain);
+	p->cogging_diag.cogging_comp_crc32 = diag.crc32;
+	p->cogging_diag.cogging_comp_mode = diag.method;
+	p->cogging_diag.cogging_comp_rms_ma = diag.rms_ma;
+	p->cogging_diag.cogging_comp_asym_ma = diag.asym_ma;
+	p->cogging_diag.cogging_comp_status = diag.status;
+#else
+	p->cogging_diag = (cogging_diagnostics_t){0};
+#endif
+}
 
 #if defined(JM_BOARD_V1) || defined(JM_BOARD_SFOC_V2)
 static void motor_profile_sync_fault_cfg(const ProtectCommParam_t *f);
