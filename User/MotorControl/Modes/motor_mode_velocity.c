@@ -16,7 +16,8 @@ void motor_mode_velocity_run(motor_ctrl_t *ctrl)
 	ref->vel_profile = MOTOR_PID_PROFILE_VELOCITY;
 	ref->ctrl_type = REF_CTRL_VELOCITY;
 	ref->vel = motor_mode_clamp(ctrl->cmd.vel, -max_spd, max_spd);
-	ref->torque_ff = ctrl->cmd.torque_ff;
+	/* 普通速度/速度加力矩限幅的载荷不含力矩前馈，不能继承 MIT 的残留字段。 */
+	ref->torque_ff = 0.0f;
 
 	/* VELOCITY_TORQUE 变体：额外设置力矩限幅 */
 	if (ctrl->run_state == RUN_STATE_VELOCITY_TORQUE)

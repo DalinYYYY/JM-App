@@ -206,6 +206,26 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	snap->vel = st->motion.velocity_rad_s;
 	snap->pos_ref = ref->pos;
 	snap->pos = m->sys.motor.fb.pos;
+	snap->torque_ref = ref->torque;
+	snap->electrical_angle_rad = motion->ele_radian;
+	snap->mechanical_angle_deg = motion->mechanical_angle;
+	snap->encoder_offset_deg = param->encoder_param.enc_offset;
+	if (m->sys.top_state == TOP_FSM_RUN)
+	{
+		snap->foc_diag[0] = m->current.diag_ud_pi;
+		snap->foc_diag[1] = m->current.diag_uq_pi;
+		snap->foc_diag[2] = m->current.diag_ud_cross;
+		snap->foc_diag[3] = m->current.diag_uq_bemf;
+		snap->foc_diag[4] = m->current.diag_ud;
+		snap->foc_diag[5] = m->current.diag_uq;
+		snap->foc_diag[6] = m->current.diag_omega_mech;
+		snap->foc_diag[7] = m->current.diag_config;
+	}
+	else
+	{
+		/* READY/CALIB/IDLE 没有这拍的闭环 PI 输出，不发布旧 RUN 值。 */
+		memset(snap->foc_diag, 0, sizeof(snap->foc_diag));
+	}
 	__DMB();
 	s_live_index = next_index;
 	s_live_sequence = next_sequence;

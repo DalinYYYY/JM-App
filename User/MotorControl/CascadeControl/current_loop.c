@@ -45,21 +45,27 @@ static uint32_t cur_pwm_compare(float duty)
 	return (uint32_t)(PWM_PERIOD * duty);
 }
 
-/** @brief 初始化电流环 */
-void cur_loop_init(cur_loop_t *cl, dev_motor_t *motor, motor_param_t *param, float dt)
+/** @brief 清除已经失效的 PI/补偿电压诊断，不改变控制参数。 */
+static void cur_loop_clear_diagnostics(cur_loop_t *cl)
 {
 	cl->diag_ud_pi = 0.0f;
+	cl->diag_uq_pi = 0.0f;
 	cl->diag_ud_cross = 0.0f;
 	cl->diag_uq_bemf = 0.0f;
-	cl->motor = motor;
-	cl->param = param;
-	cl->dt = dt;
-	cl->diag_uq_pi = 0.0f;
 	cl->diag_ud = 0.0f;
 	cl->diag_uq = 0.0f;
 	cl->diag_omega_mech = 0.0f;
 	cl->diag_vbus = 0.0f;
 	cl->diag_config = 0.0f;
+}
+
+/** @brief 初始化电流环 */
+void cur_loop_init(cur_loop_t *cl, dev_motor_t *motor, motor_param_t *param, float dt)
+{
+	cur_loop_clear_diagnostics(cl);
+	cl->motor = motor;
+	cl->param = param;
+	cl->dt = dt;
 
 	motor_pid_profile_init_state(&cl->pid_id);
 	motor_pid_profile_init_state(&cl->pid_iq);
@@ -83,6 +89,7 @@ void cur_loop_reset(cur_loop_t *cl)
 {
 	motor_pid_profile_reset_state(&cl->pid_id);
 	motor_pid_profile_reset_state(&cl->pid_iq);
+	cur_loop_clear_diagnostics(cl);
 }
 
 /** @brief 电流采样零位校准 */
@@ -102,14 +109,8 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 
 	/* 直通模式没有 PI/补偿输出。清零诊断量，避免上位机把上一拍闭环
 	 * 快照误认为当前有效值；模式编码保留在 diag_config 的低字节。 */
-	cl->diag_ud_pi = 0.0f;
-	cl->diag_uq_pi = 0.0f;
-	cl->diag_ud_cross = 0.0f;
-	cl->diag_uq_bemf = 0.0f;
-	cl->diag_ud = 0.0f;
-	cl->diag_uq = 0.0f;
+	cur_loop_clear_diagnostics(cl);
 	cl->diag_omega_mech = m->motor_param.slide_rad_s;
-	cl->diag_vbus = 0.0f;
 	cl->diag_config = (float)ref->ctrl_type;
 
 	/* ===== 直通模式：不经过 FOC 电流环 PI ===== */

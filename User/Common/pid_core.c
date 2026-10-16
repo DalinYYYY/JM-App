@@ -53,8 +53,10 @@ float pid_core_calculate_with_ff(pid_state_t *state,
 		bool enable_integral = true;
 		if ((param->flags & PID_FLAG_ANTI_WINDUP) && (fabsf(state->prev_output) >= param->output_limit))
 		{
-			// 输出饱和时停止积分
-			enable_integral = false;
+			/* 仅阻止继续向饱和方向累积；反向误差必须允许退积分。
+			 * 否则积分大于输出限幅时，prev_output 会永远停在限幅值，
+			 * 小幅反向误差也无法让控制器退出饱和。 */
+			enable_integral = (state->prev_output > 0.0f) ? (error < 0.0f) : (error > 0.0f);
 		}
 
 		if (enable_integral)

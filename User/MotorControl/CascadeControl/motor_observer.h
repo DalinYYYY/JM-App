@@ -45,6 +45,12 @@ typedef struct
 	float vel; /**< 输出轴速度反馈 rad/s。 */
 	float pos_ref; /**< 输出轴位置参考 rad。 */
 	float pos; /**< 输出轴位置反馈 rad。 */
+	/* 与目标/反馈同拍发布的调试量。通信层不得再直接读取 live FOC 字段。 */
+	float torque_ref; /**< 转矩参考 Nm。 */
+	float electrical_angle_rad;
+	float mechanical_angle_deg;
+	float encoder_offset_deg;
+	float foc_diag[8]; /**< DBG8..15: PI ud/uq、cross d、BEMF q、总 ud/uq、机械速度、配置。 */
 } motor_observer_snapshot_t;
 
 /**

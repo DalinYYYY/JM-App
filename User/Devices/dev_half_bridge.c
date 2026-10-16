@@ -87,9 +87,10 @@ static int dev_half_bridge_set_3pwm(struct dev_half_bridge *pobj,
 		ccr1 = ccr2 = ccr3 = 0;
 	}
 
-	status |= drv_pwm_set_dutycycle(cfg->tim, cfg->channel[PHASE_U], ccr1);
-	status |= drv_pwm_set_dutycycle(cfg->tim, cfg->channel[PHASE_V], ccr2);
-	status |= drv_pwm_set_dutycycle(cfg->tim, cfg->channel[PHASE_W], ccr3);
+	status = drv_pwm_set_3dutycycle(cfg->tim,
+	                              cfg->channel[PHASE_U], ccr1,
+	                              cfg->channel[PHASE_V], ccr2,
+	                              cfg->channel[PHASE_W], ccr3);
 
 	pobj->ccr[PHASE_U] = ccr1;
 	pobj->ccr[PHASE_V] = ccr2;

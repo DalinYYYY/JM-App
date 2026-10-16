@@ -300,11 +300,23 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 						mgr->trans.old_ref.vel = sys->motor.fb.vel;
 						break;
 					case REF_CTRL_TORQUE:
-						mgr->trans.old_ref.torque = sys->motor.fb.torque;
+						mgr->trans.old_ref.torque = (mgr->trans.old_ref.ctrl_type == REF_CTRL_IDLE)
+						                               ? 0.0f : sys->motor.fb.torque;
 						break;
 					case REF_CTRL_CURRENT:
-						mgr->trans.old_ref.id = sys->motor.fb.id;
-						mgr->trans.old_ref.iq = sys->motor.fb.iq;
+						/* 停止输出没有需要承接的电流给定。以单拍 ADC 噪声
+						 * 起步会把噪声变成持续整段过渡的驱动命令，甚至先
+						 * 反向出力；仅运行中的跨模式切换才承接实测电流。 */
+						if (mgr->trans.old_ref.ctrl_type == REF_CTRL_IDLE)
+						{
+							mgr->trans.old_ref.id = 0.0f;
+							mgr->trans.old_ref.iq = 0.0f;
+						}
+						else
+						{
+							mgr->trans.old_ref.id = sys->motor.fb.id;
+							mgr->trans.old_ref.iq = sys->motor.fb.iq;
+						}
 						break;
 					default:
 						break;

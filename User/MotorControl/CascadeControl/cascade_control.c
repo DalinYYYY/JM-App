@@ -142,6 +142,28 @@ void cascade_control_run_position(cascade_ctrl_t *c, const motor_ref_t *ref, con
 	c->vel_setpoint = clamp(vel_sp, -(c->param)->motor_base.max_speed, (c->param)->motor_base.max_speed);
 }
 
+/** @brief 按本拍实际电流上限运行速度 PI，避免外层截断后仍按峰值电流积分。 */
+static float cascade_velocity_calculate(cascade_ctrl_t *c, motor_pid_profile_id_e id,
+	float target, float actual, float feedforward, float current_limit)
+{
+	const pid_param_t *profile = motor_pid_profile_get(id);
+	if (profile == NULL || current_limit <= 0.0f)
+	{
+		motor_pid_profile_reset_state(&c->pid_vel);
+		return 0.0f;
+	}
+	/* PID profile 由协议维护；使用局部限幅副本，不改动配置和持久化值。 */
+	pid_param_t limited = *profile;
+	if (limited.output_limit > current_limit)
+		limited.output_limit = current_limit;
+	if (limited.integral_limit > limited.output_limit)
+		limited.integral_limit = limited.output_limit;
+	/* 降额或运行期限流缩小时，已有积分也必须立即服从新边界。 */
+	c->pid_vel.integral = clamp(c->pid_vel.integral, -limited.integral_limit, limited.integral_limit);
+	return pid_core_calculate_with_ff(&c->pid_vel, &limited, target, actual,
+		feedforward, c->dt_vel);
+}
+
 /** @brief 运行速度环 + 入环分发，输出 dq 电流参考 */
 void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascade_fb_t *fb, cascade_out_t *out)
 {
@@ -167,7 +189,7 @@ void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascad
 		{
 			float iq_ff = friction_comp_current(kt, (p)->position_loop.friction_coulomb, (p)->position_loop.friction_viscous, fb->vel);
 			iq_ff += cogging_comp_current(fb->mech_single_rad, (p)->position_loop.cogging_comp_enable, (p)->position_loop.cogging_comp_gain);
-			float iq = motor_pid_profile_calculate_with_ff(&c->pid_vel, ref->vel_profile, c->vel_setpoint, fb->vel, iq_ff, c->dt_vel);
+			float iq = cascade_velocity_calculate(c, ref->vel_profile, c->vel_setpoint, fb->vel, iq_ff, peak_i);
 			out->iq_ref = clamp(iq, -peak_i, peak_i);
 			break;
 		}
@@ -190,7 +212,7 @@ void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascad
 #endif
 			iq_ff += friction_comp_current(kt, (p)->position_loop.friction_coulomb, (p)->position_loop.friction_viscous, fb->vel);
 			iq_ff += cogging_comp_current(fb->mech_single_rad, (p)->position_loop.cogging_comp_enable, (p)->position_loop.cogging_comp_gain);
-			float iq = motor_pid_profile_calculate_with_ff(&c->pid_vel, ref->vel_profile, ref->vel, fb->vel, iq_ff, c->dt_vel);
+			float iq = cascade_velocity_calculate(c, ref->vel_profile, ref->vel, fb->vel, iq_ff, peak_i);
 			out->iq_ref = clamp(iq, -peak_i, peak_i);
 			break;
 		}

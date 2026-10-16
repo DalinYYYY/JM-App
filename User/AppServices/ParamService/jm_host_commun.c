@@ -236,36 +236,26 @@ static void commun_uart_push_telemetry(dev_commun_uart_t *dev)
 /** @brief 将控制及通信观测量映射到上位机调试通道。 */
 static void jm_host_commun_update_debug(void)
 {
-	const motor_state_t *st = &usr.motor_state[M1];
-	const motor_param_t *param = &usr.motor_param[M1];
 	motor_observer_snapshot_t obs;
-	int obs_ok = motor_observer_snapshot_read(&obs);
-	const motor_ctrl_t *mc = &motor_loop_get()->sys.motor;
-
-	jm_dbg[0] = (obs_ok == 0) ? obs.id_ref : st->setpoint.current_id;
-	jm_dbg[1] = (obs_ok == 0) ? obs.iq_ref : st->setpoint.current_iq;
-	jm_dbg[2] = mc->ref.torque; /* 转矩参考(力矩/负载模拟等模式的算法输出, 如 0x60 的 -dir(ω)·t_set) */
-	jm_dbg[3] = (obs_ok == 0) ? obs.id : st->electrical.id_meas;
-	jm_dbg[4] = (obs_ok == 0) ? obs.iq : st->electrical.iq_meas;
-	jm_dbg[5] = st->motion.elec_angle_rad;
-	jm_dbg[6] = st->motion.mech_angle_rad * 57.2957795f; /* 机械角(deg) */
-	jm_dbg[7] = (float)param->encoder_param.enc_offset;  /* 编码器机械零位偏移(deg) */
+	uint8_t i;
+	/* 保留最近完整帧；重试失败时不能把旧电流与另一拍新电压拼成假关联。 */
+	if (motor_observer_snapshot_read(&obs) != 0)
+		return;
+	jm_dbg[0] = obs.id_ref;
+	jm_dbg[1] = obs.iq_ref;
+	jm_dbg[2] = obs.torque_ref;
+	jm_dbg[3] = obs.id;
+	jm_dbg[4] = obs.iq;
+	jm_dbg[5] = obs.electrical_angle_rad;
+	jm_dbg[6] = obs.mechanical_angle_deg;
+	jm_dbg[7] = obs.encoder_offset_deg;
 
 	/* FOC 补偿诊断(8~15), 单位为 V / rad/s, 由电流环 V 域快照提供。
 	 * [10] 是交叉解耦 d 轴项，[11] 是反电势 q 轴项；
 	 * [12]/[13] 仍是全部补偿叠加后的 ud/uq。
 	 * diag_config: 低4位为 algo/BEMF/deadtime, 高位为 decoupling_gain×1000。 */
-	{
-		const cur_loop_t *cl = &motor_loop_get()->current;
-		jm_dbg[8] = cl->diag_ud_pi;                    /* PI 原始 ud (V) */
-		jm_dbg[9] = cl->diag_uq_pi;                    /* PI 原始 uq (V) */
-		jm_dbg[10] = cl->diag_ud_cross;                /* 交叉解耦 d轴项 (V) */
-		jm_dbg[11] = cl->diag_uq_bemf;                 /* 反电势 q轴项 (V) */
-		jm_dbg[12] = cl->diag_ud;                      /* 补偿后 ud (V) */
-		jm_dbg[13] = cl->diag_uq;                      /* 补偿后 uq (V) */
-		jm_dbg[14] = cl->diag_omega_mech;              /* 实际补偿机械速度 (rad/s) */
-		jm_dbg[15] = cl->diag_config;                  /* 开关编码 + 解耦增益×1000 */
-	}
+	for (i = 0u; i < 8u; ++i)
+		jm_dbg[8u + i] = obs.foc_diag[i];
 }
 
 /* ---------------- 对外接口 ---------------- */

@@ -65,5 +65,15 @@ int drv_pwmN_stop(timNumber_e tim, timChannel_e channel);
  */
 int drv_pwm_set_dutycycle(timNumber_e tim, timChannel_e channel, uint32_t duty);
 
+/**
+ * @brief 同一计时器的三相 CCR 作为一组提交，避免更新事件锁存半组新值。
+ * @note 通道须互异且已启用 OC preload。保留原中断屏蔽及 UDIS 状态，
+ *       不停止计数器、不生成 UG、不改 ADC 触发通道。
+ */
+int drv_pwm_set_3dutycycle(timNumber_e tim,
+                          timChannel_e phase_u, uint32_t duty_u,
+                          timChannel_e phase_v, uint32_t duty_v,
+                          timChannel_e phase_w, uint32_t duty_w);
+
 #endif /* USE_TIM_PWM_DRIVER */
 #endif /* HAL_CUBEMX_DRIVER_PWM_H   */
