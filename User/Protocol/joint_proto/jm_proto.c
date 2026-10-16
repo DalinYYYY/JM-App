@@ -558,6 +558,19 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 		reply_set(proto, cmd, out, sizeof(out));
 		return JM_ERR_OK;
 	}
+	if (cmd == JM_CMD_COGGING_RESULT)
+	{
+		uint8_t out[211];
+		uint16_t out_len = 0u;
+		jm_err_e e;
+		if (proto->ops == NULL || proto->ops->cogging_result == NULL)
+			return reply_nack(proto, cmd, JM_ERR_NOT_SUPPORTED);
+		e = proto->ops->cogging_result(payload, len, out, &out_len);
+		if (e != JM_ERR_OK) return reply_nack(proto, cmd, e);
+		if (out_len > sizeof(out)) return reply_nack(proto, cmd, JM_ERR_LENGTH);
+		reply_set(proto, cmd, out, out_len);
+		return JM_ERR_OK;
+	}
 	/* 轮廓参数配置 0x5F：设定与运动分离，经典 CAN 请求/应答均单帧。 */
 	if (cmd == JM_CMD_PROFILE_CONFIG)
 	{

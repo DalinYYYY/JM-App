@@ -20,6 +20,13 @@
 #include <stdint.h>
 #include "dev_config.h" /* USE_DEV_FLASH 门控 + 板级 COGGING_FLASH_* 覆盖 */
 
+/* 0x99 readback snapshots. Samples are int16 mA at (i+0.5)*360/N degrees. */
+typedef struct {
+	uint32_t token, data_crc32, record_crc32, rms_ma, asym_ma, flags;
+	uint16_t count;
+	uint8_t method, state;
+} cogging_result_info_t;
+
 #if defined(USE_DEV_FLASH)
 
 /* ===== 模块裁剪开关：1=启用 0=裁剪（输出恒 0）===== */
@@ -63,7 +70,7 @@ typedef struct
 	uint32_t crc32;    /* 记录 CRC32C, 含表和方法元数据 */
 	uint32_t rms_ma;
 	uint32_t asym_ma;  /* 正反均值差的一半, mA */
-	uint32_t status;   /* bit0有效 1输出条件 2落盘失败 3旧格式 4CRC损坏 5待写 */
+	uint32_t status;   /* bit0有效 1输出条件 2落盘失败 3旧格式 4CRC损坏 5待写 6待确认 */
 } cogging_comp_diag_t;
 
 /**
@@ -94,6 +101,17 @@ void cogging_comp_request_write_ex(const int16_t *table_ma, uint8_t method, uint
 /** @brief 查询已加载表的诊断；待写新表不会覆盖旧表的来源与 RMS。 */
 void cogging_comp_get_diagnostics(cogging_comp_diag_t *out, uint8_t enable, float gain);
 
+/* Opt-in review: a staged result never replaces the active table until committed.
+ * State 4 means awaiting review. Caller must enforce IDLE before commit. */
+uint8_t cogging_comp_review_prepare(uint8_t method);
+uint8_t cogging_comp_review_pending(void);
+uint8_t cogging_comp_review_write(void);
+uint8_t cogging_comp_review_commit(uint32_t token);
+uint8_t cogging_comp_review_discard(uint32_t token);
+void cogging_comp_result_info(uint8_t source, cogging_result_info_t *out);
+uint8_t cogging_comp_result_read(uint8_t source, uint32_t token, uint16_t offset,
+	uint8_t count, int16_t *out);
+
 /**
  * @brief  待写表落盘（若有登记）：擦写 Flash + 校验 + reload
  * @return 1=本次完成落盘且校验通过, 0=无待写或写失败
@@ -106,7 +124,7 @@ uint8_t cogging_comp_flush(void);
 
 /**
  * @brief  查询表落盘状态（诊断用）
- * @return 0=空闲无操作, 1=待写, 2=上次落盘成功, 3=上次落盘失败
+ * @return 0=空闲无操作, 1=待写, 2=上次落盘成功, 3=上次落盘失败, 4=等待用户确认
  * @note   读后不清除，需显式 cogging_comp_clear_write_state() 复位。
  *         线程上下文在落盘完成后将状态回写到使能参数（失败自动关补偿）。
  */
@@ -138,6 +156,15 @@ float cogging_comp_current(float theta_mech, uint8_t enable, float gain);
 #else /* 裁剪：恒 0 内联，零开销 */
 
 typedef struct { uint32_t method, crc32, rms_ma, asym_ma, status; } cogging_comp_diag_t;
+static inline uint8_t cogging_comp_review_prepare(uint8_t m) { (void)m; return 0u; }
+static inline uint8_t cogging_comp_review_pending(void) { return 0u; }
+static inline uint8_t cogging_comp_review_write(void) { return 0u; }
+static inline uint8_t cogging_comp_review_commit(uint32_t t) { (void)t; return 0u; }
+static inline uint8_t cogging_comp_review_discard(uint32_t t) { (void)t; return 0u; }
+static inline void cogging_comp_result_info(uint8_t s, cogging_result_info_t *out)
+{ cogging_result_info_t empty = {0}; (void)s; if (out) *out = empty; }
+static inline uint8_t cogging_comp_result_read(uint8_t s, uint32_t t, uint16_t o, uint8_t n, int16_t *v)
+{ (void)s; (void)t; (void)o; (void)n; (void)v; return 0u; }
 static inline void cogging_comp_request_write_ex(const int16_t *t, uint8_t m, uint16_t a)
 { (void)t; (void)m; (void)a; }
 static inline void cogging_comp_get_diagnostics(cogging_comp_diag_t *out, uint8_t en, float gain)

@@ -47,15 +47,23 @@ void idle_thread(void const *argument)
 			uint8_t st = cogging_comp_get_write_state();
 			if (st == 2u || st == 3u)
 			{
+				uint8_t reviewed = cogging_comp_review_write();
 				uint8_t en = (st == 2u) ? 1u : 0u;
-				usr.motor_param[M1].position_loop.cogging_comp_enable = en;
-#if defined(USE_DEV_FLASH)
+				/* A failed candidate must not change the old runtime settings. */
+				if (!reviewed || st == 2u)
 				{
-					motor_info_t *info = motor_info_storage_get();
-					if (info != NULL)
-						info->blocks.advanced.cogging_comp_enable = en;
-				}
+					usr.motor_param[M1].position_loop.cogging_comp_enable = en;
+					if (reviewed) usr.motor_param[M1].position_loop.cogging_comp_gain = 1.0f;
+#if defined(USE_DEV_FLASH)
+					{
+						motor_info_t *info = motor_info_storage_get();
+						if (info != NULL) {
+							info->blocks.advanced.cogging_comp_enable = en;
+							if (reviewed) info->blocks.advanced.cogging_comp_gain = 1.0f;
+						}
+					}
 #endif
+				}
 				cogging_comp_clear_write_state();
 			}
 			motor_profile_sync_cogging_diagnostics(&usr.motor_param[M1]);

@@ -27,6 +27,15 @@ static int16_t s_pending[COGGING_TABLE_N];
 static volatile uint8_t s_write_state; /* 0=idle 1=pending 2=写成功 3=写失败 */
 static uint8_t s_pending_method;
 static uint16_t s_pending_asym;
+static uint8_t s_review_method, s_review_candidate, s_candidate_write_failed;
+static uint32_t s_generation, s_active_token, s_pending_token;
+static uint32_t s_active_data_crc, s_pending_data_crc, s_pending_rms;
+
+static uint32_t next_token(void)
+{
+	if (++s_generation == 0u) ++s_generation;
+	return s_generation;
+}
 
 /* ===== 独立 dev_flash 实例（页参数板级宏注入）===== */
 static dev_flash_t s_flash;
@@ -102,6 +111,7 @@ static uint8_t load_record(uint8_t preserve)
 			sum += v * v;
 		}
 		uint32_t rms = (uint32_t)(sqrtf(sum / (float)COGGING_TABLE_N) + 0.5f);
+		uint32_t data_crc = utils_crc32c((uint8_t *)src, COGGING_TABLE_BYTES);
 		uint32_t primask = __get_PRIMASK();
 		__disable_irq();
 		for (uint16_t i = 0u; i < COGGING_TABLE_N; i++)
@@ -114,6 +124,8 @@ static uint8_t load_record(uint8_t preserve)
 		s_diag.rms_ma = rms;
 		s_issues = 0u;
 		s_valid = 1u;
+		s_active_data_crc = data_crc;
+		s_active_token = next_token();
 		__set_PRIMASK(primask);
 	}
 	return 1u;
@@ -162,14 +174,111 @@ void cogging_comp_request_write(const int16_t *table_ma)
 
 void cogging_comp_request_write_ex(const int16_t *table_ma, uint8_t method, uint16_t asym_ma)
 {
-	if (table_ma == NULL)
+	if (table_ma == NULL || s_review_candidate || s_write_state == 1u)
 		return;
 	/* 拷贝完成后置标志(volatile): 线程读到 pending 时缓冲必然完整 */
 	for (uint16_t i = 0u; i < COGGING_TABLE_N; i++)
 		s_pending[i] = table_ma[i];
 	s_pending_method = method;
 	s_pending_asym = asym_ma;
+	/* An armed session always enters review; never fall back to automatic saving. */
+	uint8_t review = s_review_method != 0u;
+	if (review)
+	{
+		float sum = 0.0f;
+		for (uint16_t i = 0u; i < COGGING_TABLE_N; ++i)
+			sum += (float)s_pending[i] * (float)s_pending[i];
+		s_pending_rms = (uint32_t)(sqrtf(sum / COGGING_TABLE_N) + 0.5f);
+		s_pending_data_crc = utils_crc32c((uint8_t *)s_pending, COGGING_TABLE_BYTES);
+	}
+	/* Publish a complete snapshot only after its samples and CRC are ready. */
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	s_pending_token = next_token();
+	s_review_candidate = review;
+	s_review_method = 0u;
+	s_candidate_write_failed = 0u;
+	s_write_state = review ? 4u : 1u;
+	__set_PRIMASK(primask);
+}
+
+uint8_t cogging_comp_review_prepare(uint8_t method)
+{
+	if (method > 3u || s_review_candidate || s_write_state == 1u) return 0u;
+	s_review_method = method;
+	return 1u;
+}
+
+uint8_t cogging_comp_review_pending(void) { return s_review_candidate; }
+uint8_t cogging_comp_review_write(void) { return s_review_candidate && s_write_state != 4u; }
+
+uint8_t cogging_comp_review_commit(uint32_t token)
+{
+	if (!s_review_candidate || token == 0u || token != s_pending_token || s_write_state != 4u)
+		return 0u;
+	s_issues &= ~(1u << 2);
+	s_candidate_write_failed = 0u;
 	s_write_state = 1u;
+	return 1u;
+}
+
+uint8_t cogging_comp_review_discard(uint32_t token)
+{
+	if (!s_review_candidate || token == 0u || token != s_pending_token || s_write_state != 4u)
+		return 0u;
+	/* After a failed erase/write the old persistent page may be damaged. Keep the
+	 * candidate available for a successful retry instead of claiming Flash is unchanged. */
+	if (s_candidate_write_failed) return 0u;
+	s_review_candidate = 0u;
+	s_write_state = 0u;
+	s_review_method = 0u;
+	return 1u;
+}
+
+void cogging_comp_result_info(uint8_t source, cogging_result_info_t *out)
+{
+	if (out == NULL) return;
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	*out = (cogging_result_info_t){0};
+	out->state = s_write_state;
+	out->flags = s_issues | (s_write_state == 1u ? 1u << 5 : 0u);
+	if (source == 1u) {
+		out->flags &= ~(1u << 2);
+		if (s_candidate_write_failed) out->flags |= 1u << 2;
+	}
+	if (s_review_candidate) out->flags |= 1u << 6;
+	if ((source == 0u && s_valid) || (source == 1u && s_review_candidate))
+	{
+		out->token = source == 0u ? s_active_token : s_pending_token;
+		out->count = COGGING_TABLE_N;
+		out->method = source == 0u ? (uint8_t)s_diag.method : s_pending_method;
+		out->data_crc32 = source == 0u ? s_active_data_crc : s_pending_data_crc;
+		out->record_crc32 = source == 0u ? s_diag.crc32 : 0u;
+		out->rms_ma = source == 0u ? s_diag.rms_ma : s_pending_rms;
+		out->asym_ma = source == 0u ? s_diag.asym_ma : s_pending_asym;
+		out->flags |= 1u | ((uint32_t)out->method << 8);
+	}
+	__set_PRIMASK(primask);
+}
+
+uint8_t cogging_comp_result_read(uint8_t source, uint32_t token, uint16_t offset,
+	uint8_t count, int16_t *out)
+{
+	uint8_t ok = 0u;
+	if (out == NULL || count == 0u || count > 100u || offset >= COGGING_TABLE_N ||
+		(uint32_t)offset + count > COGGING_TABLE_N) return 0u;
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	if (token != 0u && ((source == 0u && s_valid && token == s_active_token) ||
+		(source == 1u && s_review_candidate && token == s_pending_token)))
+	{
+		const int16_t *table = source == 0u ? s_table : s_pending;
+		for (uint8_t i = 0u; i < count; ++i) out[i] = table[offset + i];
+		ok = 1u;
+	}
+	__set_PRIMASK(primask);
+	return ok;
 }
 
 /** @brief 待写表落盘（若有登记）：擦写 Flash + 校验 + reload */
@@ -179,7 +288,10 @@ uint8_t cogging_comp_flush(void)
 	if (s_write_state != 1u)
 		return 0u;
 	ok = write_record(s_pending, s_pending_method, s_pending_asym);
-	if (!ok) s_issues |= 1u << 2;
+	if (!ok) {
+		s_issues |= 1u << 2;
+		if (s_review_candidate) s_candidate_write_failed = 1u;
+	}
 	s_write_state = ok ? 2u : 3u; /* 诊断状态: 线程读后回写使能参数 */
 	return ok;
 }
@@ -193,7 +305,12 @@ uint8_t cogging_comp_get_write_state(void)
 /** @brief 清除落盘状态（回到空闲） */
 void cogging_comp_clear_write_state(void)
 {
-	s_write_state = 0u;
+	/* A failed reviewed write remains available for retry/discard. */
+	if (s_review_candidate && s_write_state == 3u) s_write_state = 4u;
+	else if (s_write_state == 2u || s_write_state == 3u) {
+		s_review_candidate = 0u;
+		s_write_state = 0u;
+	}
 }
 
 void cogging_comp_get_diagnostics(cogging_comp_diag_t *out, uint8_t enable, float gain)
@@ -205,6 +322,7 @@ void cogging_comp_get_diagnostics(cogging_comp_diag_t *out, uint8_t enable, floa
 	out->status = s_issues | (s_valid ? 1u : 0u);
 	if (s_valid && enable && isfinite(gain) && gain != 0.0f) out->status |= 1u << 1;
 	if (s_write_state == 1u) out->status |= 1u << 5;
+	if (s_review_candidate) out->status |= 1u << 6;
 	__set_PRIMASK(primask);
 	out->status |= out->method << 8;
 }

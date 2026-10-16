@@ -87,6 +87,9 @@ bool calib_mgr_start_method(uint8_t level, uint8_t submode, uint8_t method)
 	if (level == CALIB_LEVEL5_NONLINEAR && submode == CALIB_L5_COGGING)
 	{
 		if (method < CALIB_COG_POSITION_CRAWL || method > CALIB_COG_VELOCITY) return false;
+#if !CALIB_CFG_L5_COG_STATIC_ENABLE
+		if (method == CALIB_COG_STATIC_POINT) return false;
+#endif
 	}
 	else if (method != 0u) return false;
 
@@ -97,6 +100,7 @@ bool calib_mgr_start_method(uint8_t level, uint8_t submode, uint8_t method)
 		if (dep != 0 && (s_done_mask & dep) != dep)
 		{
 			s_mgr.status.state = CALIB_STATE_FAILED;
+			s_mgr.status.progress = 0;
 			s_mgr.status.fail_reason = CALIB_FAIL_DEP_NOT_MET;
 			s_mgr.status.detail = CALIB_DETAIL_NONE;
 			return false;
@@ -118,13 +122,18 @@ bool calib_mgr_start_method(uint8_t level, uint8_t submode, uint8_t method)
 	s_mgr.status.level = level;
 	s_mgr.status.submode = submode;
 	s_mgr.status.step = 0;
+	if (level != CALIB_LEVEL7_AUTO)
+		s_mgr.status.step_total = 0;
 	s_mgr.status.fail_reason = CALIB_FAIL_NONE; /* 启动成功，清失败原因 */
 	s_mgr.status.detail = CALIB_DETAIL_NONE;
 	s_global_tick = 0;                          /* 重置全局超时计数 */
 	{
 		float timeout = CALIB_CFG_GLOBAL_TIMEOUT_S;
+#if CALIB_CFG_L5_COG_STATIC_ENABLE
 		if (method == CALIB_COG_STATIC_POINT) timeout = CALIB_CFG_L5_COG_STATIC_TIMEOUT_S;
-		else if (method == CALIB_COG_POSITION_CRAWL) timeout = CALIB_CFG_L5_COG_CRAWL_TIMEOUT_S;
+		else
+#endif
+		if (method == CALIB_COG_POSITION_CRAWL) timeout = CALIB_CFG_L5_COG_CRAWL_TIMEOUT_S;
 		s_timeout_ticks = (uint32_t)(timeout / s_mgr.io.dt);
 	}
 	return true;
@@ -159,7 +168,6 @@ calib_state_e calib_mgr_poll(void)
 	}
 	else if (st == CALIB_STATE_FAILED)
 	{
-		s_mgr.status.progress = 0;
 		/* level 模块未设置具体失败原因时，默认记为超时 */
 		if (s_mgr.status.fail_reason == CALIB_FAIL_NONE)
 			s_mgr.status.fail_reason = CALIB_FAIL_TIMEOUT;
@@ -177,13 +185,32 @@ calib_status_t calib_mgr_get_status(void)
 /** @brief level 模块上报当前步骤号（单步标定用） */
 void calib_mgr_set_step(uint8_t step)
 {
-	s_mgr.status.step = step;
+	/* L7 的 step 属于外层序列，子项内部步骤不能覆盖它。 */
+	if (s_mgr.status.level != CALIB_LEVEL7_AUTO)
+		s_mgr.status.step = step;
 }
 
 void calib_mgr_set_progress(uint8_t progress)
 {
-	if (s_mgr.status.level != CALIB_LEVEL7_AUTO)
-		s_mgr.status.progress = progress > 99u ? 99u : progress;
+	if (s_mgr.status.state != CALIB_STATE_RUNNING)
+		return;
+	uint16_t value = progress > 99u ? 99u : progress;
+	if (s_mgr.status.level == CALIB_LEVEL7_AUTO)
+	{
+		if (s_mgr.status.step_total == 0u)
+			return;
+		value = (100u * s_mgr.status.step + value) / s_mgr.status.step_total;
+	}
+	if (value > 99u) value = 99u; /* 仅 poll 确认 DONE 后置 100%。 */
+	if (value > s_mgr.status.progress)
+		s_mgr.status.progress = (uint8_t)value;
+}
+
+void calib_mgr_set_progress_ratio(float completed, float total)
+{
+	if (!isfinite(completed) || !isfinite(total) || completed < 0.0f || total <= 0.0f)
+		return;
+	calib_mgr_set_progress(completed >= total ? 100u : (uint8_t)(100.0f * (completed / total) + 0.5f));
 }
 
 /** @brief level 模块上报具体失败原因（覆盖 calib_mgr 默认的 TIMEOUT） */
@@ -203,9 +230,8 @@ void calib_mgr_set_l7_progress(uint8_t step, uint8_t step_total)
 {
 	s_mgr.status.step = step;
 	s_mgr.status.step_total = step_total;
-	/* L7 当前子项的 level/submode 由 s_sequence[step] 决定, 此处不更新;
-	 * level/submode 在 calib_mgr_start 时已设为 L7/FULL_AUTO, 保持不变即可。
-	 * L7 poll 内部推进子标定时若需细化, 可由 L7 直接调 calib_mgr_set_step。*/
+	if (s_mgr.status.level == CALIB_LEVEL7_AUTO && step_total != 0u)
+		calib_mgr_set_progress(0u); /* 完成子项后推进基数；同一步内不回退。 */
 }
 
 /** @brief 强制中止当前标定 */

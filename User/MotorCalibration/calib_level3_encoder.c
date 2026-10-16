@@ -45,6 +45,8 @@ static calib_state_e poll_zero_offset(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
 	dev_motor_t *m = io->motor;
+	uint32_t align_ticks = calib_cfg_l3_align_ticks();
+	float total_ticks = (float)align_ticks + (float)calib_cfg_l3_sample_count();
 	float align_voltage = calib_cfg_l3_align_voltage_v();
 	if (calib_is_low_r())
 	{
@@ -67,6 +69,7 @@ static calib_state_e poll_zero_offset(void)
 
 		case 1: /* 等待转子稳定对齐 */
 			calib_hw_apply_voltage(&s_l3.session, align_voltage, 0.0f, 0.0f);
+			calib_mgr_set_progress_ratio(s_l3.step.tick + 1u, total_ticks);
 			if (calib_step_wait(&s_l3.step, calib_cfg_l3_align_ticks()))
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l3.step, 2);
@@ -76,6 +79,7 @@ static calib_state_e poll_zero_offset(void)
 		case 2: /* 多次采样编码器原始角度 */
 			calib_hw_apply_voltage(&s_l3.session, align_voltage, 0.0f, 0.0f);
 			calib_step_accumulate(&s_l3.step, calib_hw_get_encoder_raw_deg(m));
+			calib_mgr_set_progress_ratio((float)align_ticks + s_l3.step.sample_cnt, total_ticks);
 			if (s_l3.step.sample_cnt < calib_cfg_l3_sample_count())
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l3.step, 3);
@@ -129,6 +133,8 @@ static calib_state_e poll_direction(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
 	dev_motor_t *m = io->motor;
+	uint32_t align_ticks = calib_cfg_l3_align_ticks();
+	float total_ticks = (float)align_ticks + (float)calib_cfg_l3_dir_ticks();
 
 	switch (s_l3.step.cur)
 	{
@@ -146,6 +152,7 @@ static calib_state_e poll_direction(void)
 
 		case 1: /* 等待转子稳定对齐（复用 align_ticks=2s）*/
 			calib_hw_apply_voltage(&s_l3.session, calib_cfg_l3_align_voltage_v(), 0.0f, 0.0f);
+			calib_mgr_set_progress_ratio(s_l3.step.tick + 1u, total_ticks);
 			if (calib_step_wait(&s_l3.step, calib_cfg_l3_align_ticks()))
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l3.step, 2);
@@ -161,6 +168,7 @@ static calib_state_e poll_direction(void)
 
 		case 3: /* 持续施加 uq，等待电机转动 */
 			calib_hw_apply_voltage(&s_l3.session, 0.0f, calib_cfg_l3_dir_voltage_v(), 0.0f);
+			calib_mgr_set_progress_ratio((float)align_ticks + s_l3.step.tick + 1u, total_ticks);
 			if (calib_step_wait(&s_l3.step, calib_cfg_l3_dir_ticks()))
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l3.step, 4);

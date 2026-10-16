@@ -71,6 +71,13 @@
 
 /* ===================== L5.1 齿槽转矩扫描（与电机无关）===================== */
 /* 三种方法均以真实转子角闭合 dq 电流环；表统一对应机械角 bin 中心。 */
+/* 静态逐点法暂不使用，默认裁剪；置 1 或编译参数 -D...=1 恢复 method=2。 */
+#ifndef CALIB_CFG_L5_COG_STATIC_ENABLE
+#define CALIB_CFG_L5_COG_STATIC_ENABLE 0
+#endif
+#if (CALIB_CFG_L5_COG_STATIC_ENABLE != 0) && (CALIB_CFG_L5_COG_STATIC_ENABLE != 1)
+#error "CALIB_CFG_L5_COG_STATIC_ENABLE must be 0 or 1"
+#endif
 #define CALIB_CFG_L5_COG_SPEED_RAD_S  1.0f    /* method=3 速度闭环 */
 #define CALIB_CFG_L5_COG_CRAWL_RAD_S  0.25f   /* method=1 位置轨迹速度 */
 #define CALIB_CFG_L5_COG_ACCEL_RAD_S2 2.0f

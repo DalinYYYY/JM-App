@@ -130,3 +130,4 @@
 127,按CAN-DI设置ID,0xF5,Both,CAN管理,{can_di56:bytes7;new_id:u8},{can_di56:bytes7;status:u8},8,字节数组,ID 1~127,0xF500|ID,DI[0:7]+new_id/status[7],请求使用ID=0;仅DI匹配设备响应;Flash成功后立即切换运行时ID
 128,按CAN-DI识别设备,0xF6,Both,CAN管理,{can_di56:bytes7;duration_100ms:u8},{can_di56:bytes7;status:u8},8,字节数组,0~255,0xF600|ID,DI[0:7]+duration/status[7],请求使用ID=0;仅DI匹配设备触发指示并响应
 129,错误应答(NACK),0xFE,Motor->Host,通用,-,{cmd:u8;err_code:u8},2,小端,错误码,0xFE00|ID,cmd[0]err[1],任意命令失败时返回
+130,齿槽补偿结果,0x99,Both,校准,{op:u8;data:bytes},{op|0x80:u8;version:u8;data:bytes},可变,小端,1008点 int16 mA;source=0已保存/1候选,0x9900|ID,大载荷沿用CAN分包,协议1.15;INFO/READ/ARM/COMMIT/DISCARD;保存仅IDLE;详见.doc/cogging_review_20261016/README.md

@@ -55,6 +55,8 @@ User/Tools/SimpleGUI
 User/Tools/TwinMotor
 UserRead/
 
-User/MotorControl/tests/
+User/MotorControl/tests/*
+User/MotorCalibration/tests/*
+
 Test/
 

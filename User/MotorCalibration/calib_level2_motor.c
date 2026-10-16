@@ -112,6 +112,7 @@ static calib_state_e poll_resistance(void)
 
 			case 1: /* poll 交流注入直到 total_ticks */
 				calib_ac_injection_poll(&s_l2.ac_ctx);
+				calib_mgr_set_progress_ratio(s_l2.ac_ctx.tick, s_l2.ac_ctx.total_ticks);
 				if (s_l2.ac_ctx.tick < s_l2.ac_ctx.total_ticks)
 					return CALIB_STATE_RUNNING;
 				calib_step_next(&s_l2.step, 2);
@@ -167,6 +168,9 @@ static calib_state_e poll_resistance(void)
 	}
 
 	/* ---------- 正常阻值电机分支：两点差分法 ---------- */
+	uint32_t wait_ticks = calib_cfg_l2_r_test_ticks();
+	uint32_t sample_count = calib_cfg_l2_r_sample_count();
+	float point_ticks = (float)wait_ticks + (float)sample_count;
 	switch (s_l2.step.cur)
 	{
 		case 0: /* 进入会话，施加低档电压 V1 */
@@ -180,6 +184,7 @@ static calib_state_e poll_resistance(void)
 
 		case 1: /* 等待 V1 稳态 */
 			calib_hw_apply_voltage(&s_l2.session, s_l2.test_voltage, 0.0f, 0.0f);
+			calib_mgr_set_progress_ratio(s_l2.step.tick + 1u, 2.0f * point_ticks);
 			if (calib_step_wait(&s_l2.step, calib_cfg_l2_r_test_ticks()))
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l2.step, 2);
@@ -201,6 +206,7 @@ static calib_state_e poll_resistance(void)
 				return CALIB_STATE_FAILED;
 			}
 			calib_step_accumulate(&s_l2.step, id);
+			calib_mgr_set_progress_ratio((float)wait_ticks + s_l2.step.sample_cnt, 2.0f * point_ticks);
 			if (s_l2.step.sample_cnt < calib_cfg_l2_r_sample_count())
 				return CALIB_STATE_RUNNING;
 			s_l2.r_id_low = calib_step_average(&s_l2.step);      /* 暂存 V1 档 id 均值 */
@@ -215,6 +221,7 @@ static calib_state_e poll_resistance(void)
 
 		case 3: /* 等待 V2 稳态 */
 			calib_hw_apply_voltage(&s_l2.session, s_l2.test_voltage, 0.0f, 0.0f);
+			calib_mgr_set_progress_ratio(point_ticks + s_l2.step.tick + 1u, 2.0f * point_ticks);
 			if (calib_step_wait(&s_l2.step, calib_cfg_l2_r_test_ticks()))
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l2.step, 4);
@@ -234,6 +241,7 @@ static calib_state_e poll_resistance(void)
 				return CALIB_STATE_FAILED;
 			}
 			calib_step_accumulate(&s_l2.step, id);
+			calib_mgr_set_progress_ratio(point_ticks + wait_ticks + s_l2.step.sample_cnt, 2.0f * point_ticks);
 			if (s_l2.step.sample_cnt < calib_cfg_l2_r_sample_count())
 				return CALIB_STATE_RUNNING;
 
@@ -311,6 +319,7 @@ static calib_state_e poll_inductance_d(void)
 
 			case 1: /* poll 交流注入直到 total_ticks */
 				calib_ac_injection_poll(&s_l2.ac_ctx);
+				calib_mgr_set_progress_ratio(s_l2.ac_ctx.tick, s_l2.ac_ctx.total_ticks);
 				if (s_l2.ac_ctx.tick < s_l2.ac_ctx.total_ticks)
 					return CALIB_STATE_RUNNING;
 				calib_step_next(&s_l2.step, 2);
@@ -403,6 +412,7 @@ static calib_state_e poll_inductance_d(void)
 				if (isfinite(Ld) && Ld > 0.0f)
 					calib_step_accumulate(&s_l2.step, Ld);
 			}
+			calib_mgr_set_progress_ratio(s_l2.step.sample_cnt, calib_cfg_l2_ld_sample_count());
 			if (s_l2.step.sample_cnt < calib_cfg_l2_ld_sample_count())
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l2.step, 2);
@@ -513,6 +523,7 @@ static calib_state_e poll_inductance_q(void)
 				if (isfinite(Lq) && Lq > 0.0f)
 					calib_step_accumulate(&s_l2.step, Lq);
 			}
+			calib_mgr_set_progress_ratio(s_l2.step.sample_cnt, calib_cfg_l2_lq_sample_count());
 			if (s_l2.step.sample_cnt < calib_cfg_l2_lq_sample_count())
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l2.step, 2);
@@ -796,6 +807,10 @@ static calib_state_e poll_flux_linkage(void)
 			if (reason != CALIB_FAIL_NONE)
 				return flux_finish(CALIB_STATE_FAILED, reason);
 			float we = s_l2.flux_diag.omega_e;
+			float spin_ticks = CALIB_CFG_L2_FLUX_SPIN_TIME_S / s_l2.flux_dt;
+			float sample_ticks = fmaxf((float)calib_cfg_l2_flux_sample_count(),
+				CALIB_CFG_L2_FLUX_MIN_ELE_CYCLES * 6.283185307f /
+				(s_l2.flux_target_speed * (float)s_l2.flux_ident.pole_pairs * s_l2.flux_dt));
 			/* 读回已施加电压后再提交下一拍；CCR 读回包含软件/调制/半桥限幅。 */
 			if (!flux_drive(m))
 				return flux_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_FLUX_NONFINITE);
@@ -811,6 +826,7 @@ static calib_state_e poll_flux_linkage(void)
 				}
 				else if (s_l2.flux_stable_ticks < CALIB_CFG_L2_FLUX_SPEED_STABLE_WINDOW)
 					++s_l2.flux_stable_ticks;
+				calib_mgr_set_progress_ratio(fminf((float)s_l2.flux_elapsed, spin_ticks), spin_ticks + sample_ticks);
 				if (s_l2.flux_elapsed * s_l2.flux_dt < CALIB_CFG_L2_FLUX_SPIN_TIME_S || s_l2.flux_stable_ticks < CALIB_CFG_L2_FLUX_SPEED_STABLE_WINDOW)
 					return CALIB_STATE_RUNNING;
 				s_l2.flux_id_start = s_l2.flux_diag.id;
@@ -841,6 +857,10 @@ static calib_state_e poll_flux_linkage(void)
 			s_l2.flux_sum_ed += ed;
 			s_l2.flux_sum_eq += eq;
 			s_l2.flux_ele_travel += we * s_l2.flux_dt;
+			/* 采样数和电周期必须同时满足，按完成较少的一项计量。 */
+			float fraction = fminf((float)s_l2.step.sample_cnt / (float)calib_cfg_l2_flux_sample_count(),
+				s_l2.flux_ele_travel / (CALIB_CFG_L2_FLUX_MIN_ELE_CYCLES * 6.283185307f));
+			calib_mgr_set_progress_ratio(spin_ticks + fminf(fraction, 1.0f) * sample_ticks, spin_ticks + sample_ticks);
 			if (s_l2.step.sample_cnt < calib_cfg_l2_flux_sample_count() || s_l2.flux_ele_travel < CALIB_CFG_L2_FLUX_MIN_ELE_CYCLES * 6.283185307f)
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l2.step, 3);
@@ -909,6 +929,8 @@ static calib_state_e poll_phase_seq(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
 	dev_motor_t *m = io->motor;
+	float align_ticks = (float)calib_cfg_l2_phase_seq_align_ticks();
+	float scan_ticks = calib_cfg_l2_phase_seq_scan_target_rad() / calib_cfg_l2_pole_pairs_dtheta_rad();
 
 	switch (s_l2.step.cur)
 	{
@@ -925,6 +947,7 @@ static calib_state_e poll_phase_seq(void)
 
 		case 1: /* 等待对齐 */
 			calib_hw_apply_voltage(&s_l2.session, calib_cfg_l2_phase_seq_voltage_v(), 0.0f, 0.0f);
+			calib_mgr_set_progress_ratio(s_l2.step.tick + 1u, align_ticks + scan_ticks);
 			if (calib_step_wait(&s_l2.step, calib_cfg_l2_phase_seq_align_ticks()))
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l2.step, 2);
@@ -953,6 +976,8 @@ static calib_state_e poll_phase_seq(void)
 			s_l2.accum_mech_deg += dmech;
 			s_l2.prev_mech_deg = raw_deg;
 
+			calib_mgr_set_progress_ratio(align_ticks + s_l2.scan_ele_rad / calib_cfg_l2_pole_pairs_dtheta_rad(),
+				align_ticks + scan_ticks);
 			if (s_l2.scan_ele_rad < calib_cfg_l2_phase_seq_scan_target_rad())
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l2.step, 4);
@@ -1020,6 +1045,8 @@ static calib_state_e poll_pole_pairs(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
 	dev_motor_t *m = io->motor;
+	float align_ticks = (float)calib_cfg_l2_pole_pairs_align_ticks();
+	float scan_ticks = calib_cfg_l2_pole_pairs_target_rad() / calib_cfg_l2_pole_pairs_dtheta_rad();
 
 	switch (s_l2.step.cur)
 	{
@@ -1034,6 +1061,7 @@ static calib_state_e poll_pole_pairs(void)
 
 		case 1: /* 等待转子对齐到 d 轴 */
 			calib_hw_apply_voltage(&s_l2.session, calib_cfg_l2_pole_pairs_voltage_v(), 0.0f, s_l2.scan_ele_rad);
+			calib_mgr_set_progress_ratio(s_l2.step.tick + 1u, align_ticks + scan_ticks);
 			if (calib_step_wait(&s_l2.step, calib_cfg_l2_pole_pairs_align_ticks()))
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l2.step, 2);
@@ -1063,6 +1091,8 @@ static calib_state_e poll_pole_pairs(void)
 			s_l2.accum_mech_deg += dmech;
 			s_l2.prev_mech_deg = mech_deg;
 
+			calib_mgr_set_progress_ratio(align_ticks + s_l2.scan_ele_rad / calib_cfg_l2_pole_pairs_dtheta_rad(),
+				align_ticks + scan_ticks);
 			if (s_l2.scan_ele_rad < calib_cfg_l2_pole_pairs_target_rad())
 				return CALIB_STATE_RUNNING;
 			calib_step_next(&s_l2.step, 4);

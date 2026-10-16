@@ -386,7 +386,8 @@ void fault_check(system_state_t *sys, bool fault_tick)
 static bool cogging_flush_busy(void)
 {
 #if defined(USE_DEV_FLASH)
-	return cogging_comp_get_write_state() == 1u;
+	uint8_t state = cogging_comp_get_write_state();
+	return state == 1u || (cogging_comp_review_write() && (state == 2u || state == 3u));
 #else
 	return false;
 #endif

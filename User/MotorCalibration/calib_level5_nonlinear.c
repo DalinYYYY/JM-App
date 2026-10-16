@@ -53,7 +53,9 @@ static struct
 	int32_t cog_turns;                   /* 单圈角+圈数，避免微小位移累加丢精度 */
 	uint32_t cog_outer_div, cog_outer_tick;
 	uint32_t cog_stable_ticks, cog_stuck_ticks, cog_limit_ticks, cog_over_ticks;
+#if CALIB_CFG_L5_COG_STATIC_ENABLE
 	uint16_t cog_index, cog_points;
+#endif
 	uint8_t cog_method, cog_active, cog_dt_saved, cog_en_saved;
 	float cog_gain_saved;
 #endif
@@ -76,6 +78,8 @@ static calib_state_e poll_deadtime_comp(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
 	dev_motor_t *m = io->motor;
+	uint32_t wait_ticks = calib_cfg_l2_r_test_ticks();
+	float point_ticks = (float)wait_ticks + (float)calib_cfg_l2_r_sample_count();
 
 	/* 三档测试电压：低/中/高，均产生正向 id */
 	const float v_table[3] = {
@@ -102,6 +106,7 @@ static calib_state_e poll_deadtime_comp(void)
 		case 3: /* 等待稳态 */
 		case 5: /* 等待稳态 */
 			calib_hw_apply_voltage(&s_l5.session, s_l5.test_voltage, 0.0f, 0.0f);
+			calib_mgr_set_progress_ratio(s_l5.point_idx * point_ticks + s_l5.step.tick + 1u, 3.0f * point_ticks);
 			if (calib_step_wait(&s_l5.step, calib_cfg_l2_r_test_ticks()))
 				return CALIB_STATE_RUNNING;
 			/* 进入采样步 */
@@ -127,6 +132,7 @@ static calib_state_e poll_deadtime_comp(void)
 			}
 			s_l5.sum_id += id;
 			s_l5.sample_cnt++;
+			calib_mgr_set_progress_ratio(s_l5.point_idx * point_ticks + wait_ticks + s_l5.sample_cnt, 3.0f * point_ticks);
 			if (s_l5.sample_cnt < calib_cfg_l2_r_sample_count())
 				return CALIB_STATE_RUNNING;
 
@@ -209,7 +215,9 @@ static calib_state_e poll_deadtime_comp(void)
 #if defined(USE_DEV_FLASH)
 #define COG_TAU 6.283185307179586f
 #define COG_RAD_PER_DEG 0.017453292519943295f
+#if CALIB_CFG_L5_COG_STATIC_ENABLE
 #define COG_BIN_RAD (COG_TAU / (float)COGGING_TABLE_N)
+#endif
 
 static uint32_t cog_ticks(float seconds)
 { return (uint32_t)(seconds / calib_mgr_get_io()->dt + 0.5f); }
@@ -240,6 +248,7 @@ static void cog_restore(const calib_io_t *io)
 static calib_state_e cog_fail(calib_fail_reason_e reason, calib_detail_e detail)
 {
 	cog_restore(calib_mgr_get_io());
+	(void)cogging_comp_review_prepare(0u);
 	calib_mgr_set_fail_reason(reason);
 	calib_mgr_set_detail(detail);
 	return CALIB_STATE_FAILED;
@@ -321,13 +330,17 @@ static bool cog_drive(const calib_io_t *io, float id, float iq, int dir)
 		float dv = CALIB_CFG_L5_COG_ACCEL_RAD_S2 * dt;
 		float vcmd;
 		s_l5.cog_outer_tick = 0u;
+#if CALIB_CFG_L5_COG_STATIC_ENABLE
 		if (s_l5.cog_method == CALIB_COG_STATIC_POINT) goal = 0.0f;
+#endif
 		if (s_l5.cog_vref < goal) s_l5.cog_vref = fminf(s_l5.cog_vref + dv, goal);
 		else if (s_l5.cog_vref > goal) s_l5.cog_vref = fmaxf(s_l5.cog_vref - dv, goal);
 		vcmd = s_l5.cog_vref;
 		if (s_l5.cog_method != CALIB_COG_VELOCITY)
 		{
+#if CALIB_CFG_L5_COG_STATIC_ENABLE
 			if (s_l5.cog_method == CALIB_COG_POSITION_CRAWL)
+#endif
 				s_l5.cog_target += s_l5.cog_vref * dt;
 			vcmd = pid_core_calculate_with_ff(&s_l5.cog_ps[3], &s_l5.cog_pid[3],
 				s_l5.cog_target, s_l5.cog_pos, s_l5.cog_vref, dt);
@@ -381,13 +394,17 @@ static calib_state_e cog_finish(const calib_io_t *io)
 	cog_restore(io);
 	cogging_comp_request_write_ex(s_l5.cog_table, s_l5.cog_method,
 		(uint16_t)(fminf(diff, 65535.0f) + 0.5f));
-	io->param->position_loop.cogging_comp_enable = 1u;
-	io->param->position_loop.cogging_comp_gain = 1.0f;
-	motor_info_t *info = motor_info_storage_get();
-	if (info != NULL)
+	/* Review clients keep the previous table and settings until explicit acceptance. */
+	if (!cogging_comp_review_pending())
 	{
-		info->blocks.advanced.cogging_comp_enable = 1u;
-		info->blocks.advanced.cogging_comp_gain = 1.0f;
+		io->param->position_loop.cogging_comp_enable = 1u;
+		io->param->position_loop.cogging_comp_gain = 1.0f;
+		motor_info_t *info = motor_info_storage_get();
+		if (info != NULL)
+		{
+			info->blocks.advanced.cogging_comp_enable = 1u;
+			info->blocks.advanced.cogging_comp_gain = 1.0f;
+		}
 	}
 	calib_mgr_mark_done(CALIB_LEVEL5_NONLINEAR, CALIB_L5_COGGING);
 	return CALIB_STATE_DONE;
@@ -424,10 +441,13 @@ static calib_state_e poll_cogging(void)
 		s_l5.cog_mech_prev = mech;
 		s_l5.cog_turns = 0;
 		s_l5.cog_vref = s_l5.cog_iq_ref = 0.0f;
+#if CALIB_CFG_L5_COG_STATIC_ENABLE
 		s_l5.cog_points = 0u;
+#endif
 		s_l5.cog_limit_ticks = s_l5.cog_over_ticks = 0u;
 		calib_hw_enter_rotor(&s_l5.session, m);
 		cog_next(1u);
+#if CALIB_CFG_L5_COG_STATIC_ENABLE
 		if (s_l5.cog_method == CALIB_COG_STATIC_POINT)
 		{
 			s_l5.cog_index = (uint16_t)(s_l5.cog_pos / COG_BIN_RAD) + 1u;
@@ -437,6 +457,7 @@ static calib_state_e poll_cogging(void)
 			s_l5.cog_target = target;
 			cog_next(2u);
 		}
+#endif
 		return CALIB_STATE_RUNNING;
 	}
 	mech = cog_mech_angle(m);
@@ -482,6 +503,7 @@ static calib_state_e poll_cogging(void)
 		return CALIB_STATE_RUNNING;
 	}
 
+#if CALIB_CFG_L5_COG_STATIC_ENABLE
 	if (s_l5.cog_method == CALIB_COG_STATIC_POINT)
 	{
 		uint16_t i = s_l5.cog_index;
@@ -497,8 +519,8 @@ static calib_state_e poll_cogging(void)
 		if (cnt[i] >= cog_ticks(CALIB_CFG_L5_COG_POINT_SAMPLE_S))
 		{
 			s_l5.cog_points++;
-			calib_mgr_set_progress((uint8_t)((dir > 0 ? 0u : 50u) +
-				49u * s_l5.cog_points / COGGING_TABLE_N));
+			calib_mgr_set_progress_ratio((dir > 0 ? 0u : COGGING_TABLE_N) + s_l5.cog_points,
+				2u * COGGING_TABLE_N);
 			if (s_l5.cog_points == COGGING_TABLE_N)
 			{
 				s_l5.cog_points = 0u;
@@ -514,6 +536,7 @@ static calib_state_e poll_cogging(void)
 			return cog_fail(CALIB_FAIL_TIMEOUT, CALIB_DETAIL_COG_POINT_TIMEOUT);
 		return CALIB_STATE_RUNNING;
 	}
+#endif
 
 	/* 动态扫描：启动/换向过渡后才采集，正反均各完整两圈。 */
 	float scan = s_l5.cog_method == CALIB_COG_POSITION_CRAWL
@@ -526,6 +549,9 @@ static calib_state_e poll_cogging(void)
 	else s_l5.cog_stuck_ticks = 0u;
 	if (s_l5.step.cur == 1u || s_l5.step.cur == 3u)
 	{
+		calib_mgr_set_progress_ratio((dir > 0 ? 0.0f : CALIB_CFG_L5_COG_ROUND_SKIP + CALIB_CFG_L5_COG_ROUND_SCAN) +
+			fminf(fmaxf(s_l5.cog_travel / COG_TAU, 0.0f), CALIB_CFG_L5_COG_ROUND_SKIP),
+			2.0f * (CALIB_CFG_L5_COG_ROUND_SKIP + CALIB_CFG_L5_COG_ROUND_SCAN));
 		if (fabsf(speed - (float)dir * scan) < scan * CALIB_CFG_L5_COG_STABLE_RATIO)
 			s_l5.cog_stable_ticks++;
 		else s_l5.cog_stable_ticks = 0u;
@@ -541,8 +567,9 @@ static calib_state_e poll_cogging(void)
 		if (dir > 0) { s_l5.cog_acc_f[i] += iq; s_l5.cog_cnt_f[i]++; }
 		else { s_l5.cog_acc_r[i] += iq; s_l5.cog_cnt_r[i]++; }
 	}
-	calib_mgr_set_progress((uint8_t)((dir > 0 ? 5.0f : 55.0f) +
-		40.0f * fminf(s_l5.cog_travel / (CALIB_CFG_L5_COG_ROUND_SCAN * COG_TAU), 1.0f)));
+	calib_mgr_set_progress_ratio((dir > 0 ? 0.0f : CALIB_CFG_L5_COG_ROUND_SKIP + CALIB_CFG_L5_COG_ROUND_SCAN) +
+		CALIB_CFG_L5_COG_ROUND_SKIP + fminf(fmaxf(s_l5.cog_travel / COG_TAU, 0.0f), CALIB_CFG_L5_COG_ROUND_SCAN),
+		2.0f * (CALIB_CFG_L5_COG_ROUND_SKIP + CALIB_CFG_L5_COG_ROUND_SCAN));
 	if (s_l5.cog_travel >= CALIB_CFG_L5_COG_ROUND_SCAN * COG_TAU)
 		cog_next(dir > 0 ? 3u : 5u);
 	return CALIB_STATE_RUNNING;
@@ -569,6 +596,10 @@ static bool calib_level5_start(uint8_t submode, motor_param_t *param, float dt)
 {
 	(void)param;
 	(void)dt;
+#if !CALIB_CFG_L5_COG_STATIC_ENABLE
+	if (submode == CALIB_L5_COGGING && calib_mgr_get_io()->method == CALIB_COG_STATIC_POINT)
+		return false;
+#endif
 	s_l5.submode = submode;
 	calib_step_reset(&s_l5.step);
 	s_l5.session.motor = NULL;
@@ -610,6 +641,7 @@ static void calib_level5_abort(void)
 		calib_hw_exit(&s_l5.session);
 #if defined(USE_DEV_FLASH)
 	if (io != NULL && io->param != NULL) cog_restore(io);
+	(void)cogging_comp_review_prepare(0u);
 #endif
 	calib_step_reset(&s_l5.step);
 }

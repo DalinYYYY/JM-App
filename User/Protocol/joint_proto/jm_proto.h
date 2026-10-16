@@ -244,6 +244,10 @@ extern "C"
 		 * 安全停机并应答 ACK, 由 jm_app_soft_reset_poll 延迟执行 NVIC_SystemReset,
 		 * 延迟窗口保证 ACK 发送完成与停机电流衰减。可为 NULL(回 NACK)。*/
 		jm_err_e (*soft_reset)(uint32_t magic);
+
+		/* 0x99, optional, appended for ABI evolution. out capacity is 211 bytes. */
+		jm_err_e (*cogging_result)(const uint8_t *payload, uint16_t len,
+			uint8_t *out, uint16_t *out_len);
 	} jm_proto_ops_t;
 
 	/* ---------------- 协议实例 ---------------- */

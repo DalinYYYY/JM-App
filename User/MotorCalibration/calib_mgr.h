@@ -26,8 +26,11 @@ bool calib_mgr_start(uint8_t level, uint8_t submode);
 /** @brief 带方案启动；L5.1 method=1/2/3，其余子项 method=0。 */
 bool calib_mgr_start_method(uint8_t level, uint8_t submode, uint8_t method);
 
-/** @brief 子项按真实行程/点数上报进度；保留 L7 外层序列进度。 */
+/** @brief 上报子项百分比；管理器单调合并 L7 总进度，运行中最多 99%。 */
 void calib_mgr_set_progress(uint8_t progress);
+
+/** @brief 按已完成/总工作量四舍五入到 1%，支持 tick、采样数、角度；忽略非法量。 */
+void calib_mgr_set_progress_ratio(float completed, float total);
 
 /**
  * @brief 周期推进标定（motor_control_loop 的 CALIB 态调用）
@@ -46,6 +49,7 @@ calib_status_t calib_mgr_get_status(void);
  * @param step : 当前子模式步骤号，从 0 开始。
  * @note  level 模块在 calib_step_next 推进到新 step 时调用,
  * 使 0x97 查询能反映"卡在第几步"。step 从 0 开始。
+ * L7 下忽略子项内部步骤，保留外层序列索引。
  */
 void calib_mgr_set_step(uint8_t step);
 

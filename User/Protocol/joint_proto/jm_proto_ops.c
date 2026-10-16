@@ -48,6 +48,8 @@
 #endif
 #include "motor_info_calib.h"   /* motor_info_calib_reset_for_recalibration: 0xEC 命令实现 */
 #include "calib_mgr.h"          /* 标定管理器 start/poll/abort/get_status */
+#include "calib_config.h"
+#include "cogging_comp.h"
 #include "motor_pid_autotune.h" /* motor_pid_autotune_apply: 零极点对消法理论估计 */
 #include "motor_pid_load.h"     /* motor_pid_set_source / motor_pid_reload: 三环独立 source */
 #include "motor_pid_profile.h"
@@ -1027,11 +1029,18 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 			uint8_t level = cmd - JM_CMD_CALIB_LEVEL1 + 1;
 			uint8_t submode = pl[0];
 			uint8_t method = 0u;
+#if defined(USE_DEV_FLASH)
+			/* Do not overwrite an unreviewed candidate, even from another client. */
+			if (cogging_comp_review_pending()) { ret = JM_ERR_BUSY; goto done; }
+#endif
 			if (level == CALIB_LEVEL5_NONLINEAR && submode == CALIB_L5_COGGING)
 			{
 				method = len >= 2u ? pl[1] : CALIB_COG_VELOCITY;
 				if (method < CALIB_COG_POSITION_CRAWL || method > CALIB_COG_VELOCITY)
 				{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+#if !CALIB_CFG_L5_COG_STATIC_ENABLE
+				if (method == CALIB_COG_STATIC_POINT) { ret = JM_ERR_NOT_SUPPORTED; goto done; }
+#endif
 			}
 			if (!calib_mgr_start_method(level, submode, method))
 			{
@@ -1061,6 +1070,9 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 		case JM_CMD_CALIB_ABORT:
 		{
 			calib_mgr_abort();
+#if defined(USE_DEV_FLASH)
+			(void)cogging_comp_review_prepare(0u);
+#endif
 			ret = JM_ERR_OK; /* ACK */
 			goto done;
 		}
@@ -2975,6 +2987,74 @@ void jm_app_soft_reset_poll(void)
 /* ============================================================================
  *  回调集单例
  * ==========================================================================*/
+#if defined(USE_DEV_FLASH) && COGGING_COMP_EN
+/* 0x99: all integers LE; samples are bin-centered int16 mA, never demo data. */
+static jm_err_e app_cogging_result(const uint8_t *pl, uint16_t len,
+	uint8_t *out, uint16_t *out_len)
+{
+	if (pl == NULL || len < 1u) return JM_ERR_LENGTH;
+	if (pl[0] == 0u)
+	{
+		cogging_result_info_t info;
+		if (len != 2u) return JM_ERR_LENGTH;
+		if (pl[1] > 1u) return JM_ERR_OUT_OF_RANGE;
+		cogging_comp_result_info(pl[1], &info);
+		out[0] = 0x80u; out[1] = 1u; out[2] = pl[1]; out[3] = info.state;
+		jm_wr_u32(out + 4, info.token); jm_wr_u16(out + 8, info.count);
+		out[10] = info.method; out[11] = COGGING_VER;
+		jm_wr_u32(out + 12, info.rms_ma); jm_wr_u32(out + 16, info.asym_ma);
+		jm_wr_u32(out + 20, info.data_crc32); jm_wr_u32(out + 24, info.record_crc32);
+		jm_wr_u32(out + 28, info.flags);
+		jm_wr_u32(out + 32, pl[1] ? 1u : usr.motor_param[M1].position_loop.cogging_comp_enable);
+		jm_wr_f32(out + 36, pl[1] ? 1.0f : usr.motor_param[M1].position_loop.cogging_comp_gain);
+		*out_len = 40u;
+		return JM_ERR_OK;
+	}
+	if (pl[0] == 1u)
+	{
+		int16_t values[100];
+		if (len != 9u) return JM_ERR_LENGTH;
+		if (pl[1] > 1u || pl[8] == 0u || pl[8] > 100u) return JM_ERR_OUT_OF_RANGE;
+		if (!cogging_comp_result_read(pl[1], jm_rd_u32(pl + 2), jm_rd_u16(pl + 6), pl[8], values))
+			return JM_ERR_STATE_DENY;
+		out[0] = 0x81u; out[1] = 1u; out[2] = pl[1]; out[3] = 0u;
+		jm_wr_u32(out + 4, jm_rd_u32(pl + 2)); jm_wr_u16(out + 8, jm_rd_u16(pl + 6));
+		out[10] = pl[8];
+		for (uint8_t i = 0u; i < pl[8]; ++i) jm_wr_u16(out + 11u + 2u * i, (uint16_t)values[i]);
+		*out_len = (uint16_t)(11u + 2u * pl[8]);
+		return JM_ERR_OK;
+	}
+	if (pl[0] >= 2u && pl[0] <= 4u)
+	{
+		uint8_t ok;
+		uint32_t token = 0u;
+		if (len != (pl[0] == 2u ? 6u : 5u)) return JM_ERR_LENGTH;
+#if !CALIB_CFG_L5_COG_STATIC_ENABLE
+		if (pl[0] == 2u && pl[1] == CALIB_COG_STATIC_POINT) return JM_ERR_NOT_SUPPORTED;
+#endif
+		uint32_t primask = __get_PRIMASK();
+		__disable_irq();
+		if (pl[0] == 2u) {
+			token = jm_rd_u32(pl + 2); /* Echo host nonce to reject delayed ARM replies. */
+			calib_status_t st = calib_mgr_get_status();
+			ok = st.state != CALIB_STATE_RUNNING && cogging_comp_review_prepare(pl[1]);
+		} else {
+			token = jm_rd_u32(pl + 1);
+			/* Acceptance only in IDLE; arming/reading/discarding never changes mode. */
+			ok = pl[0] == 3u ? (motor_loop_get()->sys.top_state == TOP_FSM_IDLE &&
+				cogging_comp_review_commit(token)) : cogging_comp_review_discard(token);
+		}
+		__set_PRIMASK(primask);
+		if (!ok) return JM_ERR_STATE_DENY;
+		out[0] = pl[0] | 0x80u; out[1] = 1u;
+		out[2] = cogging_comp_get_write_state(); out[3] = 0u;
+		jm_wr_u32(out + 4, token); *out_len = 8u;
+		return JM_ERR_OK;
+	}
+	return JM_ERR_OUT_OF_RANGE;
+}
+#endif
+
 static const jm_proto_ops_t s_app_ops = {
 	.set_mode = app_set_mode,
 	.profile_config = app_profile_config,
@@ -3022,6 +3102,9 @@ static const jm_proto_ops_t s_app_ops = {
 	.pid_param_get = app_pid_param_get,
 	/* 系统控制 0x07 */
 	.soft_reset = app_soft_reset,
+#if defined(USE_DEV_FLASH) && COGGING_COMP_EN
+	.cogging_result = app_cogging_result,
+#endif
 };
 
 /** @brief 获取应用层业务回调集(单例) */

@@ -40,7 +40,7 @@ extern "C"
 	/* 主版本: 不兼容变更(命令码重排/载荷语义改); 次版本: 兼容追加(新命令/新字段);
 	 * 补丁: bug 修复。0xD0 READ_DEV_INFO 应答(FD 模式)携带此版本号。 */
 #define JM_PROTO_VERSION_MAJOR 1
-#define JM_PROTO_VERSION_MINOR 14 /* 1.14: 0x08关节零位/坐标管理；运动量按输出轴；0xC4应答8B */
+#define JM_PROTO_VERSION_MINOR 15 /* 1.15: 0x99 齿槽补偿表读回及候选结果确认/放弃 */
 #define JM_PROTO_VERSION_PATCH 0
 #define JM_PROTO_VERSION       ((uint16_t)(((JM_PROTO_VERSION_MAJOR) << 8) | (JM_PROTO_VERSION_MINOR)))
 
@@ -239,6 +239,7 @@ extern "C"
 		JM_CMD_CALIB_LEVEL7 = 0x96, /* L7 自动化集成 */
 		JM_CMD_CALIB_QUERY = 0x97,  /* 进度查询 */
 		JM_CMD_CALIB_ABORT = 0x98,  /* 中止标定 */
+		JM_CMD_COGGING_RESULT = 0x99, /* 齿槽曲线读回及候选结果确认/放弃 */
 
 		/* PID 管理 0xA0~0xAF: 三环独立参数来源管理 + 实时调试*/
          JM_CMD_PID_AUTOTUNE = 0xA0,   /* PID 理论估计 */

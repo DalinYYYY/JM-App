@@ -52,7 +52,10 @@ u8 drv_flash_write(u32 addr, u64 *data, u16 size)
 }
 const calib_io_t *calib_mgr_get_io(void) { return &io; }
 void calib_mgr_set_step(uint8_t value) { step = value; }
-void calib_mgr_set_progress(uint8_t value) { progress = value; }
+void calib_mgr_set_progress(uint8_t value)
+{ if (value > 99u) value = 99u; if (value > progress) progress = value; }
+void calib_mgr_set_progress_ratio(float completed, float total)
+{ if (total > 0.0f) calib_mgr_set_progress((uint8_t)(100.0f * completed / total + 0.5f)); }
 void calib_mgr_set_fail_reason(calib_fail_reason_e value) { fail_reason = value; }
 void calib_mgr_set_detail(calib_detail_e value) { detail = value; }
 void calib_mgr_mark_done(uint8_t level, uint8_t submode)
@@ -214,6 +217,7 @@ static void check_cascade(void)
         assert(fabsf(out.iq_ref - want) < 0.000001f);
     }
 }
+#include "test_cogging_review_protocol.inc"
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -231,8 +235,19 @@ int main(void)
     assert(cogging_comp_current(NAN, 1u, 1.0f) == 0.0f);
     assert(isfinite(cogging_comp_current(FLT_MAX, 1u, 1.0f)));
     puts("PASS half-bin centers, zero/2pi seam, negative angles, nonfinite/large inputs");
+    test_cogging_review_protocol();
     for (unsigned method = 1u; method <= 3u; method++) {
         init_fixture(method);
+#if !CALIB_CFG_L5_COG_STATIC_ENABLE
+        if (method == CALIB_COG_STATIC_POINT) {
+            unsigned writes = flash_writes;
+            assert(!calib_level5_ops.start(CALIB_L5_COGGING, &param, io.dt));
+            assert(flash_writes == writes && !motor.foc.calib_raw_mode);
+            assert(param.position_loop.cogging_comp_gain == -0.5f);
+            puts("PASS static method rejected before hardware or compensation changes");
+            continue;
+        }
+#endif
         assert(run_scan() == CALIB_STATE_DONE);
         assert(cogging_comp_get_write_state() == 1u);
         assert(cogging_comp_flush() == 1u && cogging_comp_reload() == 1u);
@@ -254,10 +269,55 @@ int main(void)
         assert(err < (method == 3u ? 0.008f : 0.0025f));
         check_cascade();
     }
+    /* Opt-in review holds the active table/settings, and exports real signed bins. */
+    cogging_comp_clear_write_state();
+    cogging_result_info_t active, candidate, changed;
+    cogging_comp_result_info(0u, &active);
+    int16_t old_bins[100], new_bins[100];
+    assert(cogging_comp_result_read(0u, active.token, 0u, 100u, old_bins));
+    unsigned review_writes = flash_writes;
+    init_fixture(3u);
+    assert(cogging_comp_review_prepare(3u));
+    assert(run_scan() == CALIB_STATE_DONE);
+    assert(cogging_comp_get_write_state() == 4u && cogging_comp_review_pending());
+    assert(param.position_loop.cogging_comp_gain == -0.5f && !param.position_loop.cogging_comp_enable);
+    assert(!cogging_comp_flush() && flash_writes == review_writes);
+    cogging_comp_result_info(1u, &candidate);
+    assert(candidate.count == COGGING_TABLE_N && candidate.rms_ma > 5u && candidate.method == 3u);
+    assert(candidate.token != active.token && (candidate.flags & 0x41u) == 0x41u);
+    assert(cogging_comp_result_read(0u, active.token, 0u, 100u, new_bins));
+    assert(memcmp(old_bins, new_bins, sizeof(old_bins)) == 0);
+    assert(cogging_comp_result_read(1u, candidate.token, 0u, 100u, new_bins));
+    assert(!cogging_comp_result_read(1u, active.token, 0u, 100u, new_bins));
+    assert(!cogging_comp_result_read(1u, candidate.token, 1000u, 100u, new_bins));
+    assert(!cogging_comp_review_prepare(2u) && !cogging_comp_review_commit(active.token));
+    assert(cogging_comp_review_discard(candidate.token) && !cogging_comp_review_pending());
+    assert(!cogging_comp_flush() && flash_writes == review_writes);
+    cogging_comp_result_info(0u, &changed);
+    assert(changed.token == active.token && changed.data_crc32 == active.data_crc32);
+    assert(cogging_comp_review_prepare(2u));
+    cogging_comp_request_write_ex(table, 2u, 12u);
+    cogging_comp_result_info(1u, &changed);
+    assert(changed.token != candidate.token && !cogging_comp_review_commit(candidate.token));
+    assert(cogging_comp_review_commit(changed.token) && !cogging_comp_review_discard(changed.token));
+    flash_fail = 1;
+    assert(!cogging_comp_flush() && cogging_comp_review_write());
+    cogging_comp_clear_write_state();
+    assert(cogging_comp_get_write_state() == 4u && cogging_comp_review_pending());
+    assert(cogging_comp_review_commit(changed.token));
+    flash_fail = 0;
+    assert(cogging_comp_flush());
+    cogging_comp_clear_write_state();
+    assert(!cogging_comp_review_pending());
+    cogging_comp_result_info(0u, &active);
+    assert(active.data_crc32 == changed.data_crc32 && active.method == 2u && active.asym_ma == 12u);
+    puts("PASS reviewed readback, previous table preserved, discard, stale token, bounds, retry and verified commit");
+#if CALIB_CFG_L5_COG_STATIC_ENABLE
     init_fixture(2u); friction_current = 0.0;
     assert(run_scan() == CALIB_STATE_DONE && cogging_comp_flush() == 1u);
     printf("PASS static without stiction: time=%.2fs, query error=%.3fmA\n", ticks * io.dt, table_error() * 1000.0f);
     assert(table_error() < 0.0025f);
+#endif
     unsigned saved_writes = flash_writes;
     init_fixture(3u); sample_nan = 1;
     assert(run_scan() == CALIB_STATE_FAILED && fail_reason == CALIB_FAIL_SAMPLE_ABNORMAL);
@@ -269,10 +329,15 @@ int main(void)
     assert(run_scan() == CALIB_STATE_FAILED && detail == CALIB_DETAIL_COG_BIN_MISSING);
     init_fixture(3u); stuck = 1;
     assert(run_scan() == CALIB_STATE_FAILED && fail_reason == CALIB_FAIL_MOTOR_STUCK);
+#if CALIB_CFG_L5_COG_STATIC_ENABLE
     init_fixture(2u); stuck = 1;
     assert(run_scan() == CALIB_STATE_FAILED && detail == CALIB_DETAIL_COG_POINT_TIMEOUT);
+#endif
     /* Abort restores callbacks/compensation and never submits a table. */
     for (unsigned method = 1; method <= 3; method++) {
+#if !CALIB_CFG_L5_COG_STATIC_ENABLE
+        if (method == CALIB_COG_STATIC_POINT) continue;
+#endif
         init_fixture(method); update_feedback();
         assert(calib_level5_ops.start(1u, &param, io.dt));
         assert(calib_level5_ops.poll() == CALIB_STATE_RUNNING);
@@ -296,6 +361,14 @@ int main(void)
     cogging_comp_get_diagnostics(&after, 1u, 1.0f);
     assert((after.status & (1u << 2)) && after.method == before.method);
     assert(cogging_comp_current(0.125f, 1u, 1.0f) == old);
+    /* Staging alone cannot clear an earlier active-table persistence failure. */
+    assert(cogging_comp_review_prepare(2u));
+    cogging_comp_request_write_ex(table, 2u, 1u);
+    cogging_comp_result_info(0u, &active); cogging_comp_result_info(1u, &candidate);
+    assert((active.flags & (1u << 2)) && !(candidate.flags & (1u << 2)));
+    assert(cogging_comp_review_discard(candidate.token));
+    cogging_comp_get_diagnostics(&after, 1u, 1.0f);
+    assert(after.status & (1u << 2));
     flash_fail = 0; corrupt_write = 1;
     cogging_comp_request_write_ex(table, 1u, 0u);
     assert(cogging_comp_flush() == 0u && cogging_comp_is_valid());

@@ -244,6 +244,8 @@ static calib_state_e poll_inertia(void)
 
 		case 10: /* 加速段: iq=+I，运动触发开窗 [v_a,v_b] */
 		{
+			if (v_ok)
+				calib_mgr_set_progress_ratio(fminf(v_abs, v_lim), 3.0f * v_lim);
 			s_l6.step.tick++;
 			s_l6.iq_ref = s_l6.test_current;
 			inertia_drive(io->dt, m);
@@ -308,6 +310,8 @@ static calib_state_e poll_inertia(void)
 
 		case 20: /* 减速反向段: iq=-I，反向运动触发开窗 */
 		{
+			if (v_ok)
+				calib_mgr_set_progress_ratio(v_lim + fmaxf(v_lim - v * s_l6.dir1, 0.0f), 3.0f * v_lim);
 			s_l6.step.tick++;
 			inertia_drive(io->dt, m);
 
