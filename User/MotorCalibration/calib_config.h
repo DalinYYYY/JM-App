@@ -35,9 +35,26 @@
 
 /* ===================== L2 采样次数（与电机无关）===================== */
 #define CALIB_CFG_L2_R_SAMPLE_COUNT    500
-#define CALIB_CFG_L2_LD_SAMPLE_COUNT   30
-#define CALIB_CFG_L2_LQ_SAMPLE_COUNT   30
 #define CALIB_CFG_L2_FLUX_SAMPLE_COUNT 5000 /* 10kHz 下至少 0.5s，避免仅取 20ms 局部波形 */
+
+/* 普通阻值电机 Ld/Lq：固定角度对齐后，高频正弦整周期同步采样。
+ * 12 拍/周期在 10kHz 下为 833Hz；幅值辨识不使用采样链的相位延迟估计。 */
+#define CALIB_CFG_L2_L_PERIOD_TICKS       12u
+#define CALIB_CFG_L2_L_WARMUP_CYCLES      32u
+#define CALIB_CFG_L2_L_BLOCK_CYCLES       64u
+#define CALIB_CFG_L2_L_BLOCK_COUNT        4u
+#define CALIB_CFG_L2_LD_SAMPLE_COUNT      (CALIB_CFG_L2_L_PERIOD_TICKS * CALIB_CFG_L2_L_BLOCK_CYCLES * CALIB_CFG_L2_L_BLOCK_COUNT)
+#define CALIB_CFG_L2_LQ_SAMPLE_COUNT      CALIB_CFG_L2_LD_SAMPLE_COUNT
+#define CALIB_CFG_L2_L_RAMP_S             0.2f
+#define CALIB_CFG_L2_L_ALIGN_MIN_S        0.5f
+#define CALIB_CFG_L2_L_ALIGN_MAX_S        2.0f
+#define CALIB_CFG_L2_L_STILL_S            0.2f
+#define CALIB_CFG_L2_L_MOTION_WINDOW_S    0.01f
+#define CALIB_CFG_L2_L_STILL_DEG          0.05f
+#define CALIB_CFG_L2_L_MAX_TRAVEL_ELE_RAD 0.06f
+#define CALIB_CFG_L2_L_MIN_AC_CURRENT_A   0.02f
+#define CALIB_CFG_L2_L_NOISE_RATIO_MAX    0.05f
+#define CALIB_CFG_L2_L_BLOCK_SPREAD_MAX   0.20f
 
 /* ===================== L2 死区压降估计（与电机无关的保守值）===================== */
 #define CALIB_CFG_L2_R_V_DT_ESTIMATE_V 0.5f

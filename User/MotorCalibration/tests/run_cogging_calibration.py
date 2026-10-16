@@ -9,6 +9,7 @@ Progress checks execute the real manager/L2/L3/L7 with prescribed feedback.
 """
 from pathlib import Path
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -36,12 +37,20 @@ u8 drv_flash_read(u32 addr, u64 *data, u32 size);
 u8 drv_flash_write(u32 addr, u64 *data, u16 size);
 """,
     "assert_report.h": "#pragma once\n#include <assert.h>\n#define assert_report(x) assert(x)\n",
-    "arm_math.h": "#pragma once\n#include <math.h>\n#define arm_sin_f32 sinf\n#define arm_cos_f32 cosf\n",
+    "arm_math.h": """#pragma once
+#include <stdint.h>
+#include <math.h>
+typedef float float32_t;
+#define FAST_MATH_TABLE_SIZE 512
+float32_t arm_sin_f32(float32_t x);
+float32_t arm_cos_f32(float32_t x);
+""",
+    "arm_common_tables.h": "#pragma once\n#include \"arm_math.h\"\nextern const float32_t sinTable_f32[FAST_MATH_TABLE_SIZE + 1];\n",
     "dev_motor.h": r"""
 #pragma once
 #include <stddef.h>
 #include "foc_core.h"
-struct host_phase { void (*update)(struct host_phase *); };
+struct host_phase { float lpf_alpha; void (*update)(struct host_phase *); };
 struct host_encoder {
     float mechanical_angle;
     void (*update)(struct host_encoder *);
@@ -79,11 +88,20 @@ sources = [
     "User/Config/motor_profile.c",
     "User/MotorControl/CascadeControl/cascade_control.c",
     "User/MotorControl/PidManager/motor_pid_profile.c", "User/Common/pid_core.c",
+    "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_sin_f32.c",
+    "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_cos_f32.c",
 ]
 with tempfile.TemporaryDirectory(prefix="jointmotor-cogging-") as task_dir:
     out = Path(task_dir)
     for name, contents in headers.items():
         (out / name).write_text(contents, encoding="utf-8")
+    # Use the board's actual CMSIS implementation/table, including interpolation.
+    tables = (root / "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/CommonTables/arm_common_tables.c").read_text(encoding="utf-8")
+    sine_table = re.search(r"const\s+float32_t\s+sinTable_f32\s*\[FAST_MATH_TABLE_SIZE\s*\+\s*1\]\s*=\s*\{.*?\};", tables, re.S)
+    assert sine_table is not None
+    table_source = out / "host_sine_table.c"
+    table_source.write_text('#include "arm_math.h"\n' + sine_table.group() + '\n', encoding="utf-8")
+    sources.append(str(table_source))
     # Run the actual callback without importing the MCU-wide runtime/motor loop.
     # The generated include is verbatim production code, never a second implementation.
     ops_source = (root / "User/Protocol/joint_proto/jm_proto_ops.c").read_text(encoding="utf-8")
@@ -127,8 +145,132 @@ with tempfile.TemporaryDirectory(prefix="jointmotor-cogging-") as task_dir:
     result = subprocess.run(args + [str(root / "User/MotorCalibration/tests/test_calib_progress.c")] +
                             [str(root / "User/MotorCalibration" / name) for name in (
                                 "calib_mgr.c", "calib_level2_motor.c", "calib_level3_encoder.c",
-                                "calib_level7_auto.c")] + ["-o", str(exe)],
+                                "calib_level7_auto.c")] +
+                            [str(root / "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/FastMathFunctions" / name)
+                             for name in ("arm_sin_f32.c", "arm_cos_f32.c")] +
+                            [str(table_source), "-o", str(exe)],
                             cwd=root, capture_output=True)
+    if result.returncode:
+        print((result.stdout + result.stderr).decode("utf-8", errors="replace"))
+        raise SystemExit(result.returncode)
+    subprocess.run([str(exe)], cwd=root, check=True)
+
+    # Exercise the actual changed voltage function and AC estimator with an RL fixture.
+    hardware_source = (root / "User/MotorCalibration/calib_hw.c").read_text(encoding="utf-8")
+    start = hardware_source.index("void calib_hw_apply_ac_injection(")
+    end = hardware_source.index("\n}", start) + len("\n}")
+    (out / "ac_injection_under_test.inc").write_text(hardware_source[start:end], encoding="utf-8")
+    ac_fixture = out / "cmsis_ac_injection_test.c"
+    ac_fixture.write_text(r"""/* Compare the actual CMSIS voltage function/AC estimator with libm on an RL fixture.
+ * This checks numerical regression, not physical deadtime, ADC timing or motor accuracy. */
+#include "calib_hw.h"
+#include "calib_config.h"
+#include "calib_config_runtime.h"
+#include "calib_ac_injection.h"
+#include "dev_motor.h"
+#include "arm_math.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static dev_motor_t motor;
+static float resistance, inductance, frequency;
+static double model_current, previous_voltage, decay;
+static float max_voltage_delta;
+static unsigned use_reference;
+static float last_voltage;
+
+float calib_cfg_ac_inject_dc_v(void) { return 0.75f; }
+float calib_cfg_ac_inject_amp_v(void) { return 0.3f; }
+float calib_cfg_ac_inject_freq_hz(void) { return frequency; }
+uint32_t calib_cfg_ac_inject_warmup_ticks(void)
+{ return (uint32_t)(10.0f * inductance / resistance * CALIB_TICKS_PER_SEC); }
+uint32_t calib_cfg_ac_inject_total_ticks(void)
+{ return (uint32_t)((float)CALIB_CFG_AC_INJECT_CYCLES * CALIB_TICKS_PER_SEC / frequency + 0.5f); }
+
+void calib_hw_apply_voltage(calib_hw_session_t *s, float ud, float uq, float theta)
+{
+    (void)s; (void)uq; (void)theta;
+    model_current = model_current * decay + previous_voltage / resistance * (1.0 - decay);
+    previous_voltage = ud;
+    last_voltage = ud;
+}
+
+/* Rename the verbatim production function so the wrapper can select a reference. */
+#define calib_hw_apply_ac_injection cmsis_apply_ac_injection
+#include "ac_injection_under_test.inc"
+#undef calib_hw_apply_ac_injection
+
+void calib_hw_apply_ac_injection(calib_hw_session_t *s, float dc, float ac,
+                                 float hz, uint32_t tick, float theta)
+{
+    float t = (float)tick / CALIB_TICKS_PER_SEC;
+    float reference = dc + ac * sinf(2.0f * 3.14159265f * hz * t);
+    if (use_reference)
+        calib_hw_apply_voltage(s, reference, 0.0f, theta);
+    else
+    {
+        cmsis_apply_ac_injection(s, dc, ac, hz, tick, theta);
+        float delta = fabsf(last_voltage - reference);
+        if (delta > max_voltage_delta) max_voltage_delta = delta;
+    }
+}
+
+static void measure(struct foc *foc) { foc->i_dq.d = (float)model_current; }
+static void park(struct foc *foc) { (void)foc; }
+
+static void identify(unsigned reference, float *r, float *ld)
+{
+    use_reference = reference;
+    model_current = previous_voltage = 0.0;
+    decay = exp(-(double)resistance / inductance / CALIB_TICKS_PER_SEC);
+    memset(&motor, 0, sizeof(motor));
+    motor.foc.clarke = measure;
+    motor.foc.park = park;
+    calib_hw_session_t session = {0};
+    session.motor = &motor;
+    calib_ac_injection_t ctx;
+    calib_ac_injection_init(&ctx, &session);
+    while (ctx.tick < ctx.total_ticks) calib_ac_injection_poll(&ctx);
+    calib_ac_injection_result(&ctx, r, ld);
+    assert(isfinite(*r) && isfinite(*ld) && *r > 0.0f && *ld > 0.0f);
+}
+
+int main(void)
+{
+    const float cases[][2] = {
+        {0.02f, 0.00002f}, {0.08f, 0.0005f}, {0.05f, 0.00005f},
+        {0.3f, 0.0001f}, {0.02f, 0.005f}, {0.4f, 0.01f},
+    };
+    float max_r_change = 0.0f, max_ld_change = 0.0f;
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+    {
+        resistance = cases[i][0]; inductance = cases[i][1];
+        frequency = 1.0f / (2.0f * 3.14159265358979f * (inductance / resistance));
+        if (frequency < 5.0f) frequency = 5.0f;
+        if (frequency > 200.0f) frequency = 200.0f;
+        float base_r, base_ld, actual_r, actual_ld;
+        identify(1, &base_r, &base_ld);
+        identify(0, &actual_r, &actual_ld);
+        float r_change = fabsf(actual_r - base_r) / base_r;
+        float ld_change = fabsf(actual_ld - base_ld) / base_ld;
+        if (r_change > max_r_change) max_r_change = r_change;
+        if (ld_change > max_ld_change) max_ld_change = ld_change;
+        assert(r_change < 0.001f && ld_change < 0.001f);
+    }
+    assert(max_voltage_delta < 0.0001f);
+    printf("PASS actual CMSIS AC injection: six RL cases, max voltage delta=%.9g V, R change=%.6g%%, Ld change=%.6g%%\n",
+           max_voltage_delta, max_r_change * 100.0f, max_ld_change * 100.0f);
+    return 0;
+}
+""", encoding="utf-8")
+    exe = out / "cmsis-ac-injection.exe"
+    result = subprocess.run(args + [str(ac_fixture),
+                            str(root / "User/MotorCalibration/calib_ac_injection.c"),
+                            str(root / "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_sin_f32.c"),
+                            str(root / "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_cos_f32.c"),
+                            str(table_source), "-o", str(exe)], cwd=root, capture_output=True)
     if result.returncode:
         print((result.stdout + result.stderr).decode("utf-8", errors="replace"))
         raise SystemExit(result.returncode)

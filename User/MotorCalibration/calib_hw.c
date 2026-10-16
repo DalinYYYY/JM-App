@@ -5,6 +5,7 @@
  *       单电机系统约束：s_active 同一时刻只指向一个会话。
  */
 #include <math.h>
+#include "arm_math.h"
 #include "calib_hw.h"
 #include "calib_config.h"
 #include "calib_mgr.h" /* calib_mgr_get_io() —— abort 时取 motor 用 */
@@ -172,7 +173,7 @@ void calib_hw_apply_ac_injection(calib_hw_session_t *s, float ud_dc, float ud_ac
                                  float freq_hz, uint32_t tick, float theta)
 {
 	float t = (float)tick / CALIB_TICKS_PER_SEC;
-	float ud = ud_dc + ud_ac * sinf(2.0f * 3.14159265f * freq_hz * t);
+	float ud = ud_dc + ud_ac * arm_sin_f32(2.0f * 3.14159265f * freq_hz * t);
 	calib_hw_apply_voltage(s, ud, 0.0f, theta);
 }
 

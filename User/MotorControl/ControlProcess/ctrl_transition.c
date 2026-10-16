@@ -238,6 +238,7 @@ uint32_t transition_calc_duration_by_rate(const motor_ref_t *raw,
  * @brief run_state 白名单：仅纯参考型闭环模式启用同模式渐变
  * @details 排除 MIT（反馈型，ctrl_type 与 TORQUE 相同无法用 ctrl_type 区分）、
  *          HOLD（目标跟随 fb.pos）、OPEN_LOOP/DUTY/VOLTAGE（直控）。
+ *          PASSIVE_TORQUE 的速度反馈及参数更新由模式自身限坡，不能再延迟卸载。
  */
 static bool ref_smooth_run_state_enabled(run_state_e s)
 {
@@ -249,7 +250,6 @@ static bool ref_smooth_run_state_enabled(run_state_e s)
 		case RUN_STATE_VELOCITY:
 		case RUN_STATE_TORQUE:
 		case RUN_STATE_CURRENT:
-		case RUN_STATE_PASSIVE_TORQUE: /* t_set 热更新经 torque blend 平滑 */
 			return true;
 		default:
 			return false;

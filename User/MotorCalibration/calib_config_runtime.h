@@ -94,7 +94,7 @@ uint32_t calib_cfg_l2_r_sample_count(void);
 
 /* ===================== L2 Ld 辨识参数 ===================== */
 /**
- * @brief 派生 d 轴电感阶跃测试电压。
+ * @brief 派生普通阻值电机 d 轴电感高频交流电压幅值。
  * @return : 当前派生值，单位：V。
  */
 float   calib_cfg_l2_ld_test_voltage_v(void);
@@ -106,7 +106,7 @@ uint32_t calib_cfg_l2_ld_sample_count(void);
 
 /* ===================== L2 Lq 辨识参数 ===================== */
 /**
- * @brief 派生 q 轴电感阶跃测试电压。
+ * @brief 派生普通阻值电机 q 轴电感高频交流电压幅值。
  * @return : 当前派生值，单位：V。
  */
 float   calib_cfg_l2_lq_test_voltage_v(void);

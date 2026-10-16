@@ -1,12 +1,14 @@
 /**
  * @file calib_level2_motor.c
  * @brief L2 电机电气身份辨识（相序/极对数/R/Ld/Lq/flux）
- * @note 六个子模式均已实现：正常阻值电机用 DC 差分法/阶跃响应法/反电势法，
+ * @note 六个子模式均已实现：正常阻值电机用 DC 差分法/高频幅值法/反电势法，
  *       低阻电机自动切换交流注入法。硬件访问通过 calib_hw 共享层，参数由
  *       calib_config.h 集中管理，结果写入 motor_param 与 motor_info_calib 提交接口，
  *       相序识别结果写入 encoder_param.enc_direction（开环旋转平均法）。
  */
 #include <math.h>
+#include <string.h>
+#include "arm_math.h"
 #include "calib_types.h"
 #include "calib_config.h"
 #include "calib_config_runtime.h" /* 运行期派生参数（替代 calib_config.h 的编译期派生宏）*/
@@ -28,7 +30,22 @@ static struct
 	uint8_t submode;
 	calib_step_t step;          /* 统一状态机骨架（cur/tick/sample_cnt/sample_sum）*/
 	calib_hw_session_t session; /* 标定电压会话（替换电角度回调 + 施加电压）*/
-	float prev_i;               /* 前一次采样电流（Ld/Lq 阶跃求 did/dt 用）*/
+	bool inductance_normal;     /* 启动时冻结分支，避免会话中途切换辨识方法 */
+	struct
+	{
+		calib_motor_ident_t ident;
+		bool active;
+		calib_state_e terminal;
+		float dt, saved_lpf_alpha, bias_v, ac_v, current_limit;
+		float min_h, max_h;
+		float last_angle, start_angle;
+		uint32_t elapsed, stable_ticks, phase_tick, samples;
+		float block_is, block_ic, block_us, block_uc;
+		float sum_is, sum_ic, sum_us, sum_uc, sum_id, sum_iq, sum_i2;
+		float block_l[CALIB_CFG_L2_L_BLOCK_COUNT];
+		/* 最后一次质量指标保留供调试器查看；失败时不提交电机参数。 */
+		volatile float result, ac_current, noise_ratio, block_spread;
+	} inductance;
 	float scan_ele_rad;         /* 开环扫描：当前命令电角度累加值(rad，不折返)，相序/极对数共用*/
 	float accum_mech_deg;       /* 开环扫描：连续累加的机械角(deg，跨 360° 不 wrap)，相序/极对数共用*/
 	float prev_mech_deg;        /* 开环扫描：上一 tick 角度读数(deg，用于差分)，相序/极对数共用*/
@@ -277,12 +294,244 @@ static calib_state_e poll_resistance(void)
 	}
 }
 
+/** @brief 电感会话退出时恢复相电流滤波，成功/失败/中止走同一清理路径。 */
+static void inductance_cleanup(void)
+{
+	if (!s_l2.inductance.active)
+		return;
+	dev_motor_t *m = s_l2.session.motor;
+	calib_hw_exit(&s_l2.session);
+	m->phase_current.lpf_alpha = s_l2.inductance.saved_lpf_alpha;
+	s_l2.session.motor = NULL;
+	s_l2.inductance.active = false;
+}
+
+static calib_state_e inductance_finish(calib_state_e state, calib_fail_reason_e reason)
+{
+	inductance_cleanup();
+	s_l2.inductance.terminal = state;
+	s_l2.step.cur = 3u;
+	if (state == CALIB_STATE_FAILED)
+		calib_mgr_set_fail_reason(reason);
+	return state;
+}
+
+/** @brief 原始编码器差值，处理 0/360 度跨界。 */
+static float inductance_angle_delta(float current, float previous)
+{
+	float delta = current - previous;
+	if (delta > 180.0f) delta -= 360.0f;
+	if (delta < -180.0f) delta += 360.0f;
+	return delta;
+}
+
+/**
+ * @brief 由整周期电压/电流基波幅值辨识 L，不依赖未知的整拍相位延迟。
+ * 离散 RL: i[k+1]=a*i[k]+(1-a)*u[k]/R, a=exp(-R*dt/L)。
+ * g=(R*I/U)^2=(1-a)^2/((1-a)^2+2*a*(1-cos(w)))。
+ * 保留 PWM 零阶保持的幅值关系，避免在较高注入频率下直接套连续阻抗公式。
+ * d 轴偏置保持三相电流符号，固定的死区压降/ADC 零偏不进入交流基波。
+ */
+static bool inductance_from_amplitude(float is, float ic, float us, float uc,
+                                     uint32_t samples, float *result)
+{
+	float i2 = is * is + ic * ic;
+	float u2 = us * us + uc * uc;
+	float r = s_l2.inductance.ident.r;
+	if (samples == 0u || !isfinite(i2) || !isfinite(u2) || i2 <= 0.0f || u2 <= 0.0f)
+		return false;
+	float g = r * r * i2 / u2;
+	/* 阻性占优时 L 对幅值误差过于敏感；无有效响应时也拒绝结果。 */
+	if (!isfinite(g) || g <= 0.0f || g >= 0.9f)
+		return false;
+	float w = 6.283185307f / (float)CALIB_CFG_L2_L_PERIOD_TICKS;
+	float h = g * (1.0f - cosf(w)) / (1.0f - g);
+	float inv_a = 1.0f + h + sqrtf(h * (h + 2.0f));
+	*result = r * s_l2.inductance.dt / logf(inv_a);
+	return isfinite(*result) && *result > 0.0f;
+}
+
+/**
+ * @brief 普通阻值电机共用 Ld/Lq 辨识：对齐、短周期正负激励、整窗质量校验。
+ * q 轴使用零均值交流，d 轴直流偏置维持对齐；不再持续单向加 q 轴转矩。
+ * 这是小信号、高频工作点的电感，仍须实机核对采样时刻、逆变器压降和磁饱和。
+ */
+static calib_state_e poll_inductance_normal(bool q_axis)
+{
+	const calib_io_t *io = calib_mgr_get_io();
+	dev_motor_t *m = io->motor;
+	const uint32_t period = CALIB_CFG_L2_L_PERIOD_TICKS;
+	const uint32_t block_ticks = period * CALIB_CFG_L2_L_BLOCK_CYCLES;
+	const uint32_t sample_ticks = CALIB_CFG_L2_LD_SAMPLE_COUNT;
+	const uint32_t warmup_ticks = period * CALIB_CFG_L2_L_WARMUP_CYCLES;
+	float dt = io->dt;
+
+	if (s_l2.step.cur == 3u)
+		return s_l2.inductance.terminal;
+	if (s_l2.step.cur == 0u)
+	{
+		s_l2.inductance.ident = *calib_motor_ident_get();
+		s_l2.inductance.dt = dt;
+		s_l2.inductance.min_h = q_axis ? calib_cfg_lq_min_h() : calib_cfg_ld_min_h();
+		s_l2.inductance.max_h = q_axis ? calib_cfg_lq_max_h() : calib_cfg_ld_max_h();
+		float r = s_l2.inductance.ident.r;
+		float peak = s_l2.inductance.ident.peak_current;
+		float bias = 0.75f * calib_cfg_l2_r_test_voltage_v();
+		float ac = q_axis ? calib_cfg_l2_lq_test_voltage_v() : calib_cfg_l2_ld_test_voltage_v();
+		if (!isfinite(dt) || dt < 0.00005f || dt > 0.00015f ||
+		    !isfinite(r) || r < CALIB_LOW_R_THRESHOLD || !isfinite(peak) || peak <= 0.0f ||
+		    s_l2.inductance.ident.pole_pairs == 0u ||
+		    !isfinite(bias) || bias <= 0.0f || !isfinite(ac) || ac <= 0.0f ||
+		    !isfinite(s_l2.inductance.min_h) || !isfinite(s_l2.inductance.max_h) ||
+		    s_l2.inductance.min_h <= 0.0f || s_l2.inductance.max_h <= s_l2.inductance.min_h)
+			return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_OUT_OF_RANGE);
+		float vmax = CALIB_CFG_MAX_VOLTAGE_MAG_V;
+		if (bias > 0.45f * vmax) bias = 0.45f * vmax;
+		float ac_max = q_axis ? sqrtf(vmax * vmax - bias * bias) : vmax - bias;
+		if (ac > ac_max) ac = ac_max;
+		s_l2.inductance.bias_v = bias;
+		s_l2.inductance.ac_v = ac;
+		s_l2.inductance.current_limit = fminf(0.8f * peak, CALIB_CFG_MAX_TEST_CURRENT_A);
+		calib_hw_enter(&s_l2.session, m);
+		s_l2.inductance.saved_lpf_alpha = m->phase_current.lpf_alpha;
+		/* 每拍读取本拍 ADC；旁路 abc LPF，避免未知滤波增益污染幅值。 */
+		m->phase_current.lpf_alpha = 1.0f;
+		s_l2.inductance.active = true;
+		calib_hw_apply_voltage(&s_l2.session, 0.0f, 0.0f, 0.0f);
+		s_l2.inductance.last_angle = calib_hw_get_encoder_raw_deg(m);
+		calib_step_next(&s_l2.step, 1u);
+		calib_mgr_set_step(1u);
+		return CALIB_STATE_RUNNING;
+	}
+
+	m->phase_current.update(&m->phase_current);
+	m->foc.clarke(&m->foc);
+	m->foc.park(&m->foc);
+	float id = m->foc.i_dq.d;
+	float iq = m->foc.i_dq.q;
+	float angle = calib_hw_get_encoder_raw_deg(m);
+	if (!isfinite(id) || !isfinite(iq) || !isfinite(angle))
+		return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_SAMPLE_ABNORMAL);
+	float current = sqrtf(id * id + iq * iq);
+	if (current > s_l2.inductance.current_limit)
+		return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_OVER_CURRENT);
+
+	if (s_l2.step.cur == 1u)
+	{
+		s_l2.inductance.elapsed++;
+		uint32_t ramp_ticks = (uint32_t)(CALIB_CFG_L2_L_RAMP_S / dt);
+		uint32_t min_ticks = (uint32_t)(CALIB_CFG_L2_L_ALIGN_MIN_S / dt);
+		uint32_t motion_ticks = (uint32_t)(CALIB_CFG_L2_L_MOTION_WINDOW_S / dt);
+		float ramp = fminf((float)s_l2.inductance.elapsed / (float)ramp_ticks, 1.0f);
+		calib_hw_apply_voltage(&s_l2.session, s_l2.inductance.bias_v * ramp, 0.0f, 0.0f);
+		if (s_l2.inductance.elapsed % motion_ticks == 0u)
+		{
+			float travel = inductance_angle_delta(angle, s_l2.inductance.last_angle);
+			s_l2.inductance.last_angle = angle;
+			if (fabsf(travel) <= CALIB_CFG_L2_L_STILL_DEG && s_l2.inductance.elapsed >= ramp_ticks)
+				s_l2.inductance.stable_ticks += motion_ticks;
+			else
+				s_l2.inductance.stable_ticks = 0u;
+		}
+		calib_mgr_set_progress_ratio(40u * (s_l2.inductance.elapsed < min_ticks ?
+		                             s_l2.inductance.elapsed : min_ticks), 100u * min_ticks);
+		if (s_l2.inductance.elapsed >= min_ticks &&
+		    s_l2.inductance.stable_ticks >= (uint32_t)(CALIB_CFG_L2_L_STILL_S / dt))
+		{
+			s_l2.inductance.start_angle = angle;
+			calib_step_next(&s_l2.step, 2u);
+			calib_mgr_set_step(2u);
+		}
+		else if (s_l2.inductance.elapsed >= (uint32_t)(CALIB_CFG_L2_L_ALIGN_MAX_S / dt))
+			return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_OVER_SPEED);
+		return CALIB_STATE_RUNNING;
+	}
+	if (s_l2.step.cur != 2u)
+		return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_TIMEOUT);
+
+	float travel = inductance_angle_delta(angle, s_l2.inductance.start_angle);
+	float ele_travel = fabsf(travel) * (0.01745329252f * (float)s_l2.inductance.ident.pole_pairs);
+	if (ele_travel > CALIB_CFG_L2_L_MAX_TRAVEL_ELE_RAD)
+		return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_OVER_SPEED);
+	uint32_t tick = s_l2.inductance.phase_tick;
+	float phase = 6.283185307f * (float)(tick % period) / (float)period;
+	float sn = arm_sin_f32(phase), cs = arm_cos_f32(phase);
+	float ac = s_l2.inductance.ac_v * sn;
+	calib_hw_apply_voltage(&s_l2.session, s_l2.inductance.bias_v + (q_axis ? 0.0f : ac),
+	                       q_axis ? ac : 0.0f, 0.0f);
+	float ud, uq;
+	if (!calib_hw_get_voltage_dq(m, 0.0f, &ud, &uq) || !isfinite(ud) || !isfinite(uq))
+		return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_SAMPLE_ABNORMAL);
+	s_l2.inductance.phase_tick++;
+	if (tick < warmup_ticks)
+		return CALIB_STATE_RUNNING;
+	float i = q_axis ? iq : id;
+	float u = q_axis ? uq : ud;
+	s_l2.inductance.block_is += i * sn;
+	s_l2.inductance.block_ic += i * cs;
+	s_l2.inductance.block_us += u * sn;
+	s_l2.inductance.block_uc += u * cs;
+	s_l2.inductance.sum_is += i * sn;
+	s_l2.inductance.sum_ic += i * cs;
+	s_l2.inductance.sum_us += u * sn;
+	s_l2.inductance.sum_uc += u * cs;
+	s_l2.inductance.sum_id += id;
+	s_l2.inductance.sum_iq += iq;
+	s_l2.inductance.sum_i2 += i * i;
+	s_l2.inductance.samples++;
+	uint32_t count = s_l2.inductance.samples;
+	calib_mgr_set_progress_ratio(40u * sample_ticks + 59u * count, 100u * sample_ticks);
+	if (count % block_ticks == 0u)
+	{
+		if (!inductance_from_amplitude(s_l2.inductance.block_is, s_l2.inductance.block_ic,
+		                               s_l2.inductance.block_us, s_l2.inductance.block_uc,
+		                               block_ticks, &s_l2.inductance.block_l[count / block_ticks - 1u]))
+			return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_SAMPLE_ABNORMAL);
+		s_l2.inductance.block_is = s_l2.inductance.block_ic = 0.0f;
+		s_l2.inductance.block_us = s_l2.inductance.block_uc = 0.0f;
+	}
+	if (count < sample_ticks)
+		return CALIB_STATE_RUNNING;
+
+	float result;
+	if (!inductance_from_amplitude(s_l2.inductance.sum_is, s_l2.inductance.sum_ic,
+	                               s_l2.inductance.sum_us, s_l2.inductance.sum_uc, count, &result))
+		return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_SAMPLE_ABNORMAL);
+	float n = (float)count;
+	float i_amp = 2.0f * sqrtf(s_l2.inductance.sum_is * s_l2.inductance.sum_is +
+	                          s_l2.inductance.sum_ic * s_l2.inductance.sum_ic) / n;
+	float mean_id = s_l2.inductance.sum_id / n, mean_iq = s_l2.inductance.sum_iq / n;
+	float mean_i = q_axis ? mean_iq : mean_id;
+	float residual = fmaxf(0.0f, s_l2.inductance.sum_i2 / n - mean_i * mean_i - 0.5f * i_amp * i_amp);
+	s_l2.inductance.result = result;
+	s_l2.inductance.ac_current = i_amp;
+	s_l2.inductance.noise_ratio = sqrtf(2.0f * residual / n) / i_amp;
+	for (uint32_t b = 0u; b < CALIB_CFG_L2_L_BLOCK_COUNT; b++)
+	{
+		float spread = fabsf(s_l2.inductance.block_l[b] - result) / result;
+		if (spread > s_l2.inductance.block_spread) s_l2.inductance.block_spread = spread;
+	}
+	/* 偏置电流须足以保持各相符号，避免换向死区非线性进入交流基波。 */
+	float bias_required = 2.0f * i_amp + (q_axis ? 2.0f * fabsf(mean_iq) : 0.0f);
+	if (i_amp < CALIB_CFG_L2_L_MIN_AC_CURRENT_A || mean_id < bias_required ||
+	    !isfinite(s_l2.inductance.noise_ratio) ||
+	    s_l2.inductance.noise_ratio > CALIB_CFG_L2_L_NOISE_RATIO_MAX ||
+	    s_l2.inductance.block_spread > CALIB_CFG_L2_L_BLOCK_SPREAD_MAX)
+		return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_SAMPLE_ABNORMAL);
+	if (result < s_l2.inductance.min_h || result > s_l2.inductance.max_h)
+		return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_OUT_OF_RANGE);
+	inductance_cleanup(); /* 先撤销激励，再向参数服务提交结果。 */
+	int submitted = q_axis ? motor_info_calib_submit_lq(result) : motor_info_calib_submit_ld(result);
+	if (submitted != 0)
+		return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_FLASH_WRITE);
+	if (q_axis) io->param->motor_base.lq = result;
+	else io->param->motor_base.ld = result;
+	calib_mgr_mark_done(CALIB_LEVEL2_MOTOR, q_axis ? CALIB_L2_INDUCTANCE_Q : CALIB_L2_INDUCTANCE_D);
+	return inductance_finish(CALIB_STATE_DONE, CALIB_FAIL_NONE);
+}
+
 /* ===================== Ld 辨识 =====================
- * 正常阻值电机(R ≥ 0.5Ω)：d 轴阶跃响应
- *   STEP 0: 施加 ud 阶跃，记录初始 id
- *   STEP 1: 暂态窗口内采样 (ud - R*id)/did_dt 取平均
- *   STEP 2: Ld = avg，校验后写入，完成
- *   公式：ud = R*id + Ld*did/dt  →  Ld = (ud - R*id) / (did/dt)
+ * 正常阻值电机(R ≥ 0.5Ω)：使用共用高频幅值辨识流程。
  *
  * 低阻电机(R < 0.5Ω)：交流注入法辨识 + 失败回退 motor_info 默认值
  *   阶跃响应法对低阻电机失效：ud=0.234V < 死区 0.5V，did_dt 被死区非线性扭曲。
@@ -297,15 +546,14 @@ static calib_state_e poll_resistance(void)
  *           - 通过 → 写入实测值
  *           - 失败 → 回退 motor_info 默认 Ld，仍标记完成
  * ============================================================ */
-/** @brief 按电机阻值选择阶跃或交流注入法，辨识 d 轴电感。 */
+/** @brief 按电机阻值选择高频幅值或低阻交流注入法，辨识 d 轴电感。 */
 static calib_state_e poll_inductance_d(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
 	dev_motor_t *m = io->motor;
-	float dt = io->dt;
 
 	/* ---------- 低阻电机分支：交流注入法 + 失败回退 ---------- */
-	if (calib_is_low_r())
+	if (!s_l2.inductance_normal)
 	{
 		switch (s_l2.step.cur)
 		{
@@ -380,83 +628,11 @@ static calib_state_e poll_inductance_d(void)
 		}
 	}
 
-	/* ---------- 正常阻值电机分支：d 轴阶跃响应 ---------- */
-	switch (s_l2.step.cur)
-	{
-		case 0: /* 施加 ud 阶跃 */
-			calib_hw_enter(&s_l2.session, m);
-			s_l2.test_voltage = calib_cfg_l2_ld_test_voltage_v();
-			calib_hw_apply_voltage(&s_l2.session, s_l2.test_voltage, 0.0f, 0.0f);
-			m->foc.clarke(&m->foc);
-			m->foc.park(&m->foc);
-			s_l2.prev_i = m->foc.i_dq.d;
-			calib_mgr_set_step(0);
-			calib_step_next(&s_l2.step, 1);
-			calib_mgr_set_step(1);
-			return CALIB_STATE_RUNNING;
-
-		case 1: /* 暂态窗口内采样 */
-		{
-			calib_hw_apply_voltage(&s_l2.session, s_l2.test_voltage, 0.0f, 0.0f);
-			m->foc.clarke(&m->foc);
-			m->foc.park(&m->foc);
-			float id = m->foc.i_dq.d;
-			float did_dt = (id - s_l2.prev_i) / dt;
-			s_l2.prev_i = id;
-			/* did_dt 过小则跳过该点（避免除零）*/
-			if (isfinite(did_dt) && fabsf(did_dt) > 1.0f)
-			{
-				/* 从 motor_info 读取 R（与 calib_config_runtime 一致，支持写入后立即标定）*/
-				float R = calib_motor_ident_get()->r;
-				float Ld = (s_l2.test_voltage - R * id) / did_dt;
-				if (isfinite(Ld) && Ld > 0.0f)
-					calib_step_accumulate(&s_l2.step, Ld);
-			}
-			calib_mgr_set_progress_ratio(s_l2.step.sample_cnt, calib_cfg_l2_ld_sample_count());
-			if (s_l2.step.sample_cnt < calib_cfg_l2_ld_sample_count())
-				return CALIB_STATE_RUNNING;
-			calib_step_next(&s_l2.step, 2);
-			calib_mgr_set_step(2);
-			return CALIB_STATE_RUNNING;
-		}
-
-		case 2: /* 校验，写入 */
-		{
-			if (s_l2.step.sample_cnt == 0)
-			{
-				calib_mgr_set_fail_reason(CALIB_FAIL_SAMPLE_ABNORMAL);
-				calib_hw_exit(&s_l2.session);
-				return CALIB_STATE_FAILED;
-			}
-			float Ld = calib_step_average(&s_l2.step);
-			if (!calib_validate_ld(Ld))
-			{
-				calib_mgr_set_fail_reason(CALIB_FAIL_OUT_OF_RANGE);
-				calib_hw_exit(&s_l2.session);
-				return CALIB_STATE_FAILED;
-			}
-			(io->param)->motor_base.ld = Ld;
-			(void)motor_info_calib_submit_ld(Ld);
-			calib_hw_exit(&s_l2.session);
-			calib_mgr_mark_done(CALIB_LEVEL2_MOTOR, CALIB_L2_INDUCTANCE_D);
-			calib_step_reset(&s_l2.step);
-			return CALIB_STATE_DONE;
-		}
-
-		default:
-			calib_mgr_set_fail_reason(CALIB_FAIL_TIMEOUT);
-			calib_hw_exit(&s_l2.session);
-			return CALIB_STATE_FAILED;
-	}
+	return poll_inductance_normal(false);
 }
 
 /* ===================== Lq 辨识 =====================
- * 正常阻值电机(R ≥ 0.5Ω)：q 轴阶跃响应
- *   STEP 0: 施加 uq 阶跃，记录初始 iq
- *   STEP 1: 暂态窗口内采样 (uq - R*iq)/diq_dt 取平均
- *   STEP 2: Lq = avg，校验后写入，完成
- *   公式：uq = R*iq + Lq*diq/dt  →  Lq = (uq - R*iq) / (diq/dt)
- *   注意：uq 会产生力矩使转子转动，暂态窗口 5ms 内转子因惯量尚未转起。
+ * 正常阻值电机(R ≥ 0.5Ω)：使用共用高频幅值辨识流程。
  *
  * 低阻电机(R < 0.5Ω)：SPMSM 假设 Lq = Ld
  *   低阻电机多为表贴式(SPMSM)，交直轴电感近似相等 Lq ≈ Ld。
@@ -465,15 +641,13 @@ static calib_state_e poll_inductance_d(void)
  *   故低阻电机直接复用 Ld 值作为 Lq，这是 SPMSM 的工程合理假设。
  *   依赖：Ld 必须已标定（R 标定时通过交流注入法顺便完成，或独立 Ld 标定）。
  * ============================================================ */
-/** @brief 普通阻值电机用 q 轴阶跃辨识 Lq；低阻电机按 SPMSM 假设复用 Ld。 */
+/** @brief 普通阻值电机用高频幅值辨识 Lq；低阻电机按 SPMSM 假设复用 Ld。 */
 static calib_state_e poll_inductance_q(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
-	dev_motor_t *m = io->motor;
-	float dt = io->dt;
 
 	/* ---------- 低阻电机分支：SPMSM 假设 Lq = Ld ---------- */
-	if (calib_is_low_r())
+	if (!s_l2.inductance_normal)
 	{
 		float Ld = calib_motor_ident_get()->ld;
 		if (!isfinite(Ld) || Ld <= 0.0f)
@@ -493,72 +667,7 @@ static calib_state_e poll_inductance_q(void)
 		return CALIB_STATE_DONE;
 	}
 
-	/* ---------- 正常阻值电机分支：q 轴阶跃响应 ---------- */
-	switch (s_l2.step.cur)
-	{
-		case 0: /* 施加 uq 阶跃 */
-			calib_hw_enter(&s_l2.session, m);
-			s_l2.test_voltage = calib_cfg_l2_lq_test_voltage_v();
-			calib_hw_apply_voltage(&s_l2.session, 0.0f, s_l2.test_voltage, 0.0f);
-			m->foc.clarke(&m->foc);
-			m->foc.park(&m->foc);
-			s_l2.prev_i = m->foc.i_dq.q;
-			calib_mgr_set_step(0);
-			calib_step_next(&s_l2.step, 1);
-			calib_mgr_set_step(1);
-			return CALIB_STATE_RUNNING;
-
-		case 1: /* 暂态窗口内采样 */
-		{
-			calib_hw_apply_voltage(&s_l2.session, 0.0f, s_l2.test_voltage, 0.0f);
-			m->foc.clarke(&m->foc);
-			m->foc.park(&m->foc);
-			float iq = m->foc.i_dq.q;
-			float diq_dt = (iq - s_l2.prev_i) / dt;
-			s_l2.prev_i = iq;
-			if (isfinite(diq_dt) && fabsf(diq_dt) > 1.0f)
-			{
-				float R = calib_motor_ident_get()->r;
-				float Lq = (s_l2.test_voltage - R * iq) / diq_dt;
-				if (isfinite(Lq) && Lq > 0.0f)
-					calib_step_accumulate(&s_l2.step, Lq);
-			}
-			calib_mgr_set_progress_ratio(s_l2.step.sample_cnt, calib_cfg_l2_lq_sample_count());
-			if (s_l2.step.sample_cnt < calib_cfg_l2_lq_sample_count())
-				return CALIB_STATE_RUNNING;
-			calib_step_next(&s_l2.step, 2);
-			calib_mgr_set_step(2);
-			return CALIB_STATE_RUNNING;
-		}
-
-		case 2: /* 校验，写入 */
-		{
-			if (s_l2.step.sample_cnt == 0)
-			{
-				calib_mgr_set_fail_reason(CALIB_FAIL_SAMPLE_ABNORMAL);
-				calib_hw_exit(&s_l2.session);
-				return CALIB_STATE_FAILED;
-			}
-			float Lq = calib_step_average(&s_l2.step);
-			if (!calib_validate_lq(Lq))
-			{
-				calib_mgr_set_fail_reason(CALIB_FAIL_OUT_OF_RANGE);
-				calib_hw_exit(&s_l2.session);
-				return CALIB_STATE_FAILED;
-			}
-			(io->param)->motor_base.lq = Lq;
-			(void)motor_info_calib_submit_lq(Lq);
-			calib_hw_exit(&s_l2.session);
-			calib_mgr_mark_done(CALIB_LEVEL2_MOTOR, CALIB_L2_INDUCTANCE_Q);
-			calib_step_reset(&s_l2.step);
-			return CALIB_STATE_DONE;
-		}
-
-		default:
-			calib_mgr_set_fail_reason(CALIB_FAIL_TIMEOUT);
-			calib_hw_exit(&s_l2.session);
-			return CALIB_STATE_FAILED;
-	}
+	return poll_inductance_normal(true);
 }
 
 /**
@@ -1147,6 +1256,8 @@ static bool calib_level2_start(uint8_t submode, motor_param_t *param, float dt)
 	(void)param;
 
 	s_l2.submode = submode;
+	memset(&s_l2.inductance, 0, sizeof(s_l2.inductance));
+	s_l2.inductance_normal = !calib_is_low_r();
 	s_l2.flux_dt = dt;
 	s_l2.flux_elapsed = 0u;
 	s_l2.flux_active = false;
@@ -1197,6 +1308,7 @@ static void calib_level2_abort(void)
 		calib_step_reset(&s_l2.step);
 		return;
 	}
+	inductance_cleanup();
 	const calib_io_t *io = calib_mgr_get_io();
 	if (io != NULL && io->motor != NULL)
 		calib_hw_exit(&s_l2.session);

@@ -16,18 +16,6 @@ extern const calib_level_ops_t calib_level5_ops;
 extern const calib_level_ops_t calib_level6_ops;
 extern const calib_level_ops_t calib_level7_ops;
 
-/* 前置依赖仅由管理器查询，不放在公共头文件中复制到每个标定模块。 */
-static const uint64_t s_calib_dep_table[CALIB_LEVEL_MAX][8] = {
-	[CALIB_LEVEL2_MOTOR] = {
-		[CALIB_L2_INDUCTANCE_D] = CALIB_DONE_L2_RESISTANCE,
-		[CALIB_L2_INDUCTANCE_Q] = CALIB_DONE_L2_RESISTANCE,
-		[CALIB_L2_FLUX_LINKAGE] = CALIB_DONE_L2_RESISTANCE,
-	},
-	[CALIB_LEVEL3_ENCODER] = {
-		[CALIB_L3_DIRECTION] = CALIB_DONE_L3_ZERO_OFFSET,
-	},
-};
-
 /* ---- level → ops 调度表（索引 1-7，0 保留） ---- */
 static const calib_level_ops_t *s_level_table[CALIB_LEVEL_MAX] = {
 	[0] = NULL,
@@ -96,7 +84,14 @@ bool calib_mgr_start_method(uint8_t level, uint8_t submode, uint8_t method)
 	/* 前置依赖检查（submode 越界则跳过，交由 level 的 start 校验 submode 合法性）*/
 	if (submode >= 1 && submode < CALIB_LEVEL_MAX)
 	{
-		uint64_t dep = s_calib_dep_table[level][submode];
+		/* 仅四个子模式存在依赖，避免为其保留 512B 稀疏表。 */
+		uint64_t dep = 0u;
+		if (level == CALIB_LEVEL2_MOTOR &&
+		    (submode == CALIB_L2_INDUCTANCE_D || submode == CALIB_L2_INDUCTANCE_Q ||
+		     submode == CALIB_L2_FLUX_LINKAGE))
+			dep = CALIB_DONE_L2_RESISTANCE;
+		else if (level == CALIB_LEVEL3_ENCODER && submode == CALIB_L3_DIRECTION)
+			dep = CALIB_DONE_L3_ZERO_OFFSET;
 		if (dep != 0 && (s_done_mask & dep) != dep)
 		{
 			s_mgr.status.state = CALIB_STATE_FAILED;

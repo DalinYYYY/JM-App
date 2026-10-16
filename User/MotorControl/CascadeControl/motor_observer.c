@@ -4,6 +4,7 @@
  */
 
 #include "motor_observer.h"
+#include "jm_cmd_def.h" /* 与控制入口共用扫频裁剪开关。 */
 
 #include <string.h>
 
@@ -77,12 +78,18 @@ static uint32_t s_control_tick;
 /* TRACE 环形缓冲由控制 ISR 生产、通信路径消费；索引和计数由短临界区保护。
  * volatile 仅保证共享状态可见，不能替代这些临界区。 */
 static float s_trace[TRACE_BUFFER_WORDS] MOTOR_OBS_CCM_BSS;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 static observer_trace_meta_t s_trace_meta[MOTOR_OBSERVER_TRACE_BUFFER_SAMPLES] MOTOR_OBS_CCM_BSS;
+#endif
+
+#if (JM_ENABLE_BODE_SWEEP == 1)
 static uint32_t s_sweep_phase_inc[MOTOR_OBSERVER_SWEEP_POINTS_MAX] MOTOR_OBS_CCM_BSS;
 static uint32_t s_sweep_freq_mhz[MOTOR_OBSERVER_SWEEP_POINTS_MAX] MOTOR_OBS_CCM_BSS;
 /* 各频点实际 TRACE 采样率(采样率随频点切换时, 包头 rate 必须与
  * 该频点缓冲样本的写入速率一致, 不能读全局当前值)。 */
 static uint16_t s_sweep_rate_hz[MOTOR_OBSERVER_SWEEP_POINTS_MAX] MOTOR_OBS_CCM_BSS;
+#endif
+
 static volatile uint16_t s_trace_read;
 static volatile uint16_t s_trace_write;
 static volatile uint16_t s_trace_count;
@@ -232,6 +239,7 @@ static void observer_publish_runtime(const motor_loop_t *m)
 }
 
 /** @brief Bode 会话: 标记频点起止边界, 并缓存该频点的协议参数与实际采样率 */
+#if (JM_ENABLE_BODE_SWEEP == 1)
 static void trace_meta_mark_sweep(const motor_ctrl_t *ctrl, uint16_t write_index,
 	observer_trace_meta_t *meta)
 {
@@ -261,6 +269,8 @@ static void trace_meta_mark_sweep(const motor_ctrl_t *ctrl, uint16_t write_index
 		}
 	}
 }
+#endif
+
 
 /** @brief 按通道掩码写入一拍示波 trace 数据(环形缓冲，溢出时丢弃最旧) */
 static void observer_trace_write(const motor_loop_t *m)
@@ -268,15 +278,21 @@ static void observer_trace_write(const motor_loop_t *m)
 	uint16_t write_index;
 	float *dst;
 	uint32_t mask;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	const motor_ctrl_t *ctrl = &m->sys.motor;
 	observer_trace_meta_t *meta;
+#endif
+
 
 	if (s_trace_state != TRACE_STATE_RUNNING || m->sys.top_state != TOP_FSM_RUN)
 		return;
 	/* Bode 会话只采集 MEASURE 段；普通 TRACE 不受影响。 */
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (ctrl->run_state == RUN_STATE_TEST_SWEEP_FREQ &&
 		ctrl->sweep_trace_sample_enable == 0u)
 		return;
+#endif
+
 	if (++s_trace_decim_count < s_trace_decim)
 		return;
 	s_trace_decim_count = 0u;
@@ -292,6 +308,7 @@ static void observer_trace_write(const motor_loop_t *m)
 			MOTOR_OBSERVER_TRACE_FLAG_DISCONTINUITY;
 	}
 	dst = &s_trace[(uint32_t)write_index * s_trace_channels];
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	meta = &s_trace_meta[write_index];
 	meta->point = 0u;
 	meta->flags = 0u;
@@ -299,6 +316,8 @@ static void observer_trace_write(const motor_loop_t *m)
 	if (ctrl->run_state == RUN_STATE_TEST_SWEEP_FREQ &&
 		ctrl->sweep_trace_sample_enable != 0u)
 		trace_meta_mark_sweep(ctrl, write_index, meta);
+#endif
+
 	if ((mask & MOTOR_OBS_ID_REF) != 0u)  *dst++ = m->out.id_ref;
 	if ((mask & MOTOR_OBS_ID) != 0u)      *dst++ = m->motor.foc.i_dq.d;
 	if ((mask & MOTOR_OBS_IQ_REF) != 0u)  *dst++ = m->out.iq_ref;
@@ -320,11 +339,14 @@ void motor_observer_on_control_isr(const struct motor_loop_s *loop)
 		return;
 	s_control_tick++;
 	observer_trace_write(m);
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (m->sys.motor.sweep_finish_pending != 0u)
 	{
 		motor_observer_trace_finish();
 		((motor_loop_t *)m)->sys.motor.sweep_finish_pending = 0u;
 	}
+#endif
+
 	if (s_live_publish_pending)
 	{
 		s_live_publish_pending = 0u;
@@ -412,10 +434,13 @@ int motor_observer_trace_start(uint32_t channel_mask, uint32_t rate_hz,
 	s_trace_channels = channels;
 	s_trace_packet_samples = packet_samples;
 	s_trace_flags = 0u;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	memset(s_trace_meta, 0, sizeof(s_trace_meta));
 	memset(s_sweep_phase_inc, 0, sizeof(s_sweep_phase_inc));
 	memset(s_sweep_freq_mhz, 0, sizeof(s_sweep_freq_mhz));
 	memset(s_sweep_rate_hz, 0, sizeof(s_sweep_rate_hz));
+#endif
+
 	__DMB();
 	s_trace_state = TRACE_STATE_RUNNING;
 	__set_PRIMASK(primask);
@@ -483,11 +508,14 @@ int motor_observer_trace_finish(void)
 	{
 		if (s_trace_count > 0u)
 		{
+#if (JM_ENABLE_BODE_SWEEP == 1)
 			uint16_t last = (uint16_t)((s_trace_write +
 				MOTOR_OBSERVER_TRACE_BUFFER_SAMPLES - 1u) %
 				MOTOR_OBSERVER_TRACE_BUFFER_SAMPLES);
 			if ((s_trace_meta[last].flags & MOTOR_OBSERVER_TRACE_FLAG_SWEEP) != 0u)
 				s_trace_meta[last].flags |= MOTOR_OBSERVER_TRACE_FLAG_POINT_END;
+#endif
+
 			s_trace_state = TRACE_STATE_DRAINING;
 		}
 		else
@@ -515,7 +543,6 @@ static int trace_pick_packet(uint16_t read_index, uint16_t bytes_per_sample,
 {
 	uint16_t max_count = s_trace_packet_samples;
 	uint16_t count;
-	uint16_t i;
 
 	if (max_count == 0u || (uint16_t)(TRACE_PKT_HDR_MAX +
 			max_count * bytes_per_sample) > MOTOR_OBSERVER_TRACE_PAYLOAD_MAX)
@@ -526,8 +553,10 @@ static int trace_pick_packet(uint16_t read_index, uint16_t bytes_per_sample,
 	pkt->sweep_point = 0u;
 	pkt->phase_inc = 0u;
 	pkt->freq_mhz = 0u;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if ((s_trace_meta[read_index].flags & MOTOR_OBSERVER_TRACE_FLAG_SWEEP) != 0u)
 	{
+		uint16_t i;
 		pkt->sweep_packet = 1u;
 		pkt->sweep_point = s_trace_meta[read_index].point;
 		if (pkt->sweep_point < MOTOR_OBSERVER_SWEEP_POINTS_MAX)
@@ -548,9 +577,12 @@ static int trace_pick_packet(uint16_t read_index, uint16_t bytes_per_sample,
 			}
 		}
 	}
+#endif
+
 	if (s_trace_state == TRACE_STATE_RUNNING && !pkt->sweep_packet &&
 		count < s_trace_packet_samples)
 		return -1;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (s_trace_state == TRACE_STATE_RUNNING && pkt->sweep_packet &&
 		count < max_count)
 	{
@@ -559,6 +591,8 @@ static int trace_pick_packet(uint16_t read_index, uint16_t bytes_per_sample,
 		if ((s_trace_meta[last].flags & MOTOR_OBSERVER_TRACE_FLAG_POINT_END) == 0u)
 			return -1;
 	}
+#endif
+
 	if ((uint16_t)(TRACE_PKT_HDR_BASE +
 			(pkt->sweep_packet ? TRACE_PKT_HDR_SWEEP_EXTRA : 0u) +
 			count * bytes_per_sample) > MOTOR_OBSERVER_TRACE_PAYLOAD_MAX)
@@ -581,12 +615,15 @@ static uint16_t trace_pack_header(uint8_t *out, const observer_trace_pkt_t *pkt)
 	out[n++] = pkt->channels;
 	out[n++] = pkt->flags;
 	observer_wr_u32(&out[n], pkt->overflow); n += 4u;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (pkt->sweep_packet)
 	{
 		observer_wr_u16(&out[n], pkt->sweep_point); n += 2u;
 		observer_wr_u32(&out[n], pkt->phase_inc); n += 4u;
 		observer_wr_u32(&out[n], pkt->freq_mhz); n += 4u;
 	}
+#endif
+
 	return n;
 }
 
@@ -632,12 +669,16 @@ int motor_observer_trace_pop(uint8_t *out, uint16_t *out_len)
 	pkt.first = s_trace_first_index;
 	pkt.rate = s_trace_rate;
 	/* sweep 包采样率取该频点样本写入时的记录值, 与样本严格对应 */
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (pkt.sweep_packet && pkt.sweep_point < MOTOR_OBSERVER_SWEEP_POINTS_MAX &&
 		s_sweep_rate_hz[pkt.sweep_point] != 0u)
 		pkt.rate = s_sweep_rate_hz[pkt.sweep_point];
+#endif
+
 	pkt.mask = s_trace_mask;
 	pkt.flags = s_trace_flags;
 	pkt.overflow = s_trace_overflow;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (pkt.sweep_packet)
 	{
 		uint16_t last = (uint16_t)((read_index + pkt.count - 1u) %
@@ -647,6 +688,8 @@ int motor_observer_trace_pop(uint8_t *out, uint16_t *out_len)
 		pkt.flags |= (uint8_t)(s_trace_meta[last].flags &
 			MOTOR_OBSERVER_TRACE_FLAG_POINT_END);
 	}
+#endif
+
 	if (s_trace_state == TRACE_STATE_DRAINING && pkt.count == s_trace_count)
 		pkt.flags |= MOTOR_OBSERVER_TRACE_FLAG_LAST;
 	s_trace_flags = 0u;

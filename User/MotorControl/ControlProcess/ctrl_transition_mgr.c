@@ -259,7 +259,24 @@ static bool transition_target_is_dynamic(run_state_e mode)
 	return mode == RUN_STATE_PROFILE_POSITION || mode == RUN_STATE_HOMING ||
 	       mode == RUN_STATE_JOG ||
 	       mode == RUN_STATE_PROFILE_VELOCITY || mode == RUN_STATE_PROFILE_TORQUE ||
-	       mode == RUN_STATE_MIT;
+	       mode == RUN_STATE_MIT || mode == RUN_STATE_PASSIVE_TORQUE;
+}
+
+/** @brief 被动模式的即时卸载约束优先于通用参考混合，不能混回旧方向力矩。 */
+static void apply_passive_torque_limit(motor_ctrl_t *ctrl)
+{
+	float limit = ctrl->load_sim.torque_out;
+	if (limit >= 0.0f)
+	{
+		if (ctrl->ref.torque < 0.0f) ctrl->ref.torque = 0.0f;
+		if (ctrl->ref.torque > limit) ctrl->ref.torque = limit;
+	}
+	else
+	{
+		if (ctrl->ref.torque > 0.0f) ctrl->ref.torque = 0.0f;
+		if (ctrl->ref.torque < limit) ctrl->ref.torque = limit;
+	}
+	ctrl->ref.torque_ff = 0.0f;
 }
 
 /** @brief 过渡管理器每拍处理：模式切换过渡/同模式渐变/STOP 停机过渡统一调度 */
@@ -422,6 +439,8 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 			else if (sys->motor.run_state == RUN_STATE_PROFILE_TORQUE)
 				done = done && mgr->profile.torque <= 0.01f &&
 				       mgr->profile.torque >= -0.01f;
+			else if (sys->motor.run_state == RUN_STATE_PASSIVE_TORQUE)
+				done = done && sys->motor.load_sim.torque_out == 0.0f;
 			else if (sys->motor.run_state == RUN_STATE_PROFILE_POSITION ||
 			         sys->motor.run_state == RUN_STATE_HOMING)
 				done = done && sys->motor.pp.vel <= 0.5f &&
@@ -436,4 +455,11 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 			}
 		}
 	}
+
+	/* 模式切换/故障渐停仍走通用过渡计时；最终输出必须服从本拍负载
+	 * 模型的方向与幅值，防止 old_ref 在零速或换向时重新注入力矩。 */
+	if (sys->motor.ref.ctrl_type == REF_CTRL_TORQUE &&
+	    ((mgr->trans.state == TRANSITION_IN_PROGRESS) ? mgr->target_run_state :
+	      sys->motor.run_state) == RUN_STATE_PASSIVE_TORQUE)
+		apply_passive_torque_limit(&sys->motor);
 }

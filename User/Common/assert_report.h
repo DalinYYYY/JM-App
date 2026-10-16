@@ -25,8 +25,21 @@
 
 /* Exported macro -----------------------------------------------------------------*/
 
+#ifndef ASSERT_REPORT_ENABLE_PRINTF
+#define ASSERT_REPORT_ENABLE_PRINTF 0
+#endif
+
+#if ASSERT_REPORT_ENABLE_PRINTF
 #define assert_report(expr) \
 	((expr) ? (uint8_t)0U : user_assert((uint8_t *)__FILE__, __LINE__))
+#else
+/* 保留表达式一次求值及原有返回值，不引用空回调和文件名。 */
+static inline uint8_t assert_report_disabled(uint8_t valid)
+{
+	return valid ? (uint8_t)0U : (uint8_t)1U;
+}
+#define assert_report(expr) assert_report_disabled((uint8_t)!!(expr))
+#endif
 
 uint8_t user_assert(uint8_t *file, uint32_t location);
 
