@@ -12,6 +12,7 @@
 #include "motor_mode.h"
 #include "motor_loop_config.h"
 #include "runtime_param.h"
+#include "calib_mgr.h"
 
 #define MOTOR_OBSERVER_DEG_TO_RAD (0.01745329252f)
 #define MOTOR_OBSERVER_CHANNELS_MAX 8u
@@ -151,6 +152,17 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	const multiturn_t *multiturn = &m->motor.multiturn;
 	const motor_param_t *param = &usr.motor_param[M1];
 	const motor_ref_t *ref = &m->sys.motor.ref;
+	bool cogging = false;
+	if (m->sys.top_state == TOP_FSM_CALIB)
+	{
+		calib_status_t status = calib_mgr_get_status();
+		cogging = status.state == CALIB_STATE_RUNNING &&
+			status.level == CALIB_LEVEL5_NONLINEAR && status.submode == CALIB_L5_COGGING;
+	}
+	/* L5 有独立控制器，正常级联参考为 IDLE；目标曲线必须使用本次标定
+	 * 实际施加的电流/电机轴速度，并沿用遥测的输出轴速度单位。 */
+	float iq_ref = cogging ? m->motor.target.current_target : m->out.iq_ref;
+	float vel_ref = cogging ? m->motor.target.velocity_target * m->position.inv_ratio : observer_velocity_ref(m);
 	motor_observer_snapshot_t *snap;
 	uint8_t next_index = (uint8_t)(s_live_index ^ 1u);
 	uint32_t next_sequence = s_live_sequence + 1u;
@@ -183,10 +195,10 @@ static void observer_publish_runtime(const motor_loop_t *m)
 		motor_mode_torque_ratio(param);
 	st->power.power_mech_w = st->power.torque_est * st->motion.velocity_filt;
 	st->setpoint.pos_rad = ref->pos;
-	st->setpoint.velocity_rad_s = observer_velocity_ref(m);
+	st->setpoint.velocity_rad_s = vel_ref;
 	st->setpoint.torque_nm = ref->torque;
 	st->setpoint.current_id = m->out.id_ref;
-	st->setpoint.current_iq = m->out.iq_ref;
+	st->setpoint.current_iq = iq_ref;
 	st->setpoint.voltage_ud = ref->ud;
 	st->setpoint.voltage_uq = ref->voltage;
 	st->setpoint.duty = ref->duty;
@@ -207,9 +219,9 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	snap->reserved[1] = 0u;
 	snap->id_ref = m->out.id_ref;
 	snap->id = foc->i_dq.d;
-	snap->iq_ref = m->out.iq_ref;
+	snap->iq_ref = iq_ref;
 	snap->iq = foc->i_dq.q;
-	snap->vel_ref = observer_velocity_ref(m);
+	snap->vel_ref = vel_ref;
 	snap->vel = st->motion.velocity_rad_s;
 	snap->pos_ref = ref->pos;
 	snap->pos = m->sys.motor.fb.pos;

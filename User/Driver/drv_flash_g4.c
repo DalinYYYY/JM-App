@@ -370,45 +370,53 @@ u8 drv_g4_flash_write_buffer(const u32 addr, u64 *pdata64, u32 len_64, u8 bank)
 }
 
 /**
- * @brief 上层通用读取函数（带中断保护，仅支持有效Bank）
+ * @brief 上层通用读取函数（短临界区，仅支持有效Bank）
+ * @note 保存/恢复原 PRIMASK，不能放开调用方已有的临界区。
  */
 u8 drv_flash_read(const u32 addr, u64 *pdata64, u32 len_64)
 {
-	u8 ret = FLASH_ERR_OK;
+	u32 primask = __get_PRIMASK();
+	u8 ret;
+
 	__disable_irq();
 	ret = drv_g4_flash_read(addr, pdata64, len_64);
-	__enable_irq();
+	__set_PRIMASK(primask);
 	return ret;
 }
 
 /**
  * @brief 上层通用写入函数（自动识别Bank1、Bank2）
- * @warning 全程关中断保证擦写原子性，单页擦写耗时可达数十ms，会阻塞所有中断
- *          (含电机控制等实时中断)，请在非实时阶段调用
+ * @warning 全程关中断，单页擦写可达数十 ms；仅在功率输出安全的线程上下文调用。
+ * @note 恢复调用前的 PRIMASK。UART DMA 仍可能丢帧或因错误停收，由通信线程恢复。
  */
 u8 drv_flash_write(const u32 addr, u64 *pdata64, u32 len_64)
 {
-	u8 ret = FLASH_ERR_OK;
 	u8 bank = drv_g4_flash_get_bank(addr);
+	u8 ret;
+	u32 primask;
+
 	if (bank == 0xFF)
 		return FLASH_ERR_ADDR_OUT_RANGE;
 
+	primask = __get_PRIMASK();
 	__disable_irq();
 	ret = drv_g4_flash_write(addr, pdata64, len_64, bank);
-	__enable_irq();
+	__set_PRIMASK(primask);
 	return ret;
 }
 
 /**
- * @brief 上层通用擦除函数（带中断保护，仅支持Bank1、Bank2）
- * @warning 全程关中断，擦除耗时可达数十ms，会阻塞所有中断，请在非实时阶段调用
+ * @brief 上层通用擦除函数（仅支持Bank1、Bank2）
+ * @warning 全程关中断，仅在功率输出安全的线程上下文调用。
  */
 u8 drv_flash_clear(const u32 addr, u8 len, u8 bank)
 {
-	u8 ret = FLASH_ERR_OK;
+	u8 ret;
+	u32 primask = __get_PRIMASK();
+
 	__disable_irq();
 	ret = drv_g4_flash_erase_page(addr, len, bank);
-	__enable_irq();
+	__set_PRIMASK(primask);
 	return ret;
 }
 

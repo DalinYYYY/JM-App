@@ -46,10 +46,14 @@ static struct
 	uint16_t cog_cnt_f[COGGING_TABLE_N]; /* 正转 bin 样本数 */
 	uint16_t cog_cnt_r[COGGING_TABLE_N]; /* 反转 bin 样本数 */
 	int16_t cog_table[COGGING_TABLE_N];  /* 合成表(mA) */
-	pid_param_t cog_pid[4];               /* 当前三环快照或 method=3 临时理论参数 */
+	pid_param_t cog_pid[4];               /* 本地 PI/外环副本，不改动运行期参数 */
 	pid_state_t cog_ps[4];               /* 独立状态，不改运行期三环 */
 	float cog_mech_prev, cog_pos, cog_target;
 	float cog_travel, cog_window_start, cog_vref, cog_iq_ref, cog_current_lim;
+	float cog_speed_filt;              /* 仅用于稳速/卡转/收尾判据 */
+	float cog_local_speed;             /* 同帧角增量测速，供两种动态法的速度 PI 使用 */
+	uint32_t cog_over_speed_ticks;     /* 动态扫描速度超速去抖 */
+	uint32_t cog_angle_jump_ticks;     /* 编码器角度跳变持续时间 */
 	int32_t cog_turns;                   /* 单圈角+圈数，避免微小位移累加丢精度 */
 	uint32_t cog_outer_div, cog_outer_tick;
 	uint32_t cog_stable_ticks, cog_stuck_ticks, cog_limit_ticks, cog_over_ticks;
@@ -206,9 +210,9 @@ static calib_state_e poll_deadtime_comp(void)
 }
 
 /* ===================== L5.1 三种齿槽标定 =====================
- * method=1: 当前三环参数，位置轨迹以 0.25rad/s 正反爬行，按实测角分桶。
+ * method=1: 独立理论电流/速度 PI + 位置 P，0.25rad/s 正反爬行。
  * method=2: 当前三环参数，正反依次保持 1008 个 bin 中心，稳定后平均实测 iq。
- * method=3: R/L/J/Kt 理论参数的本地 dq 电流环+速度 PI，1rad/s 正反扫描。
+ * method=3: R/L/J/Kt 理论参数的本地 dq 电流环+速度 PI，0.5rad/s 正反扫描。
  * 全部在真实转子坐标闭环；关闭补偿，正反平均、去直流、环形平滑。
  * 静态点也对应 bin 中心，三种表和运行时半格插值具有同一空间相位。
  */
@@ -224,7 +228,9 @@ static uint32_t cog_ticks(float seconds)
 
 static float cog_mech_angle(dev_motor_t *m)
 {
-	float a = calib_hw_get_encoder_mech_angle(m);
+	/* motor_loop_isr() 已刷新本拍编码器；复用缓存保证分桶、位置环与
+	 * 电角度使用同一帧，也避免标定路径增加一次 SPI/SSI 访问。 */
+	float a = m->encoder.mechanical_angle;
 	if (a < 0.0f || a >= 360.0f)
 	{
 		a = fmodf(a, 360.0f);
@@ -238,6 +244,8 @@ static void cog_restore(const calib_io_t *io)
 	calib_hw_exit(&s_l5.session);
 	if (s_l5.cog_active)
 	{
+		io->motor->target.current_target = 0.0f;
+		io->motor->target.velocity_target = 0.0f;
 		io->param->current_loop.deadtime_comp_enable = s_l5.cog_dt_saved;
 		io->param->position_loop.cogging_comp_enable = s_l5.cog_en_saved;
 		io->param->position_loop.cogging_comp_gain = s_l5.cog_gain_saved;
@@ -273,15 +281,20 @@ static bool cog_init_loops(const calib_io_t *io)
 		s_l5.cog_pid[i] = *motor_pid_profile_get((motor_pid_profile_id_e)i);
 		pid_core_reset(&s_l5.cog_ps[i]);
 	}
-	if (s_l5.cog_method == CALIB_COG_VELOCITY)
+	if (s_l5.cog_method == CALIB_COG_VELOCITY ||
+	    s_l5.cog_method == CALIB_COG_POSITION_CRAWL)
 	{
 		float r = p->motor_base.r, ld = p->motor_base.ld, lq = p->motor_base.lq;
 		float j = p->motor_base.inertia, kt = p->motor_base.kt;
 		float wc = COG_TAU * CALIB_CFG_L5_COG_CURRENT_BW_HZ;
-		float wv = COG_TAU * CALIB_CFG_L5_COG_VELOCITY_BW_HZ;
+		float wv = COG_TAU * (s_l5.cog_method == CALIB_COG_POSITION_CRAWL
+			? CALIB_CFG_L5_COG_CRAWL_VELOCITY_BW_HZ : CALIB_CFG_L5_COG_VELOCITY_BW_HZ);
 		if (!isfinite(r) || !isfinite(ld) || !isfinite(j) || !isfinite(kt) ||
 		    r <= 0.0f || ld <= 0.0f || j <= 0.0f || kt <= 0.0f) return false;
 		if (!isfinite(lq) || lq <= 0.0f) lq = ld;
+		/* 动态法所有环均使用独立、成套计算的参数。分别 min(运行值,
+		 * 理论值) 会得到低 Kp/高 Ki 的组合，破坏速度环原有的阻尼关系。
+		 * 标定不依赖正常模式的 PID 选择、微分或输出滤波。 */
 		for (uint8_t i = 0u; i < 4u; i++)
 		{
 			s_l5.cog_pid[i] = (pid_param_t){0};
@@ -296,9 +309,11 @@ static bool cog_init_loops(const calib_io_t *io)
 		s_l5.cog_pid[2].kp = j * wv / kt;
 		s_l5.cog_pid[2].ki = j * wv * wv / (4.0f * kt);
 		s_l5.cog_pid[2].output_limit = s_l5.cog_pid[2].integral_limit = cap;
-		/* 未用位置环也填入有效限幅，统一校验。 */
-		s_l5.cog_pid[3].kp = 1.0f;
-		s_l5.cog_pid[3].output_limit = 1.5f;
+		/* 爬行使用位置 P；匀速法的未用位置环也填入有效限幅，统一校验。 */
+		s_l5.cog_pid[3].kp = s_l5.cog_method == CALIB_COG_POSITION_CRAWL
+			? COG_TAU * CALIB_CFG_L5_COG_CRAWL_POSITION_BW_HZ : 1.0f;
+		s_l5.cog_pid[3].output_limit = s_l5.cog_method == CALIB_COG_POSITION_CRAWL
+			? 2.0f * CALIB_CFG_L5_COG_CRAWL_RAD_S : 1.5f;
 	}
 	for (uint8_t i = 0u; i < 4u; i++)
 	{
@@ -345,8 +360,13 @@ static bool cog_drive(const calib_io_t *io, float id, float iq, int dir)
 			vcmd = pid_core_calculate_with_ff(&s_l5.cog_ps[3], &s_l5.cog_pid[3],
 				s_l5.cog_target, s_l5.cog_pos, s_l5.cog_vref, dt);
 		}
+		/* 两种动态法均用本地角增量测速，避免运行期 PLL 的延迟/纹波
+		 * 经临时速度 PI 放大成电流扰动；20 ms 低通只用于状态判据。 */
+		float velocity_fb = (s_l5.cog_method == CALIB_COG_POSITION_CRAWL ||
+			s_l5.cog_method == CALIB_COG_VELOCITY)
+			? s_l5.cog_local_speed : m->motor_param.slide_rad_s;
 		s_l5.cog_iq_ref = pid_core_calculate(&s_l5.cog_ps[2], &s_l5.cog_pid[2],
-			vcmd, m->motor_param.slide_rad_s, dt);
+			vcmd, velocity_fb, dt);
 		m->target.current_target = s_l5.cog_iq_ref;
 		m->target.velocity_target = vcmd;
 	}
@@ -414,7 +434,8 @@ static calib_state_e poll_cogging(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
 	dev_motor_t *m = io->motor;
-	float mech, id, iq, d, speed;
+	float mech, id, iq, d, speed, speed_gate;
+	int turn_step = 0;
 	int dir = s_l5.step.cur <= 2u ? 1 : -1;
 	if (s_l5.step.cur == 0u)
 	{
@@ -441,6 +462,11 @@ static calib_state_e poll_cogging(void)
 		s_l5.cog_mech_prev = mech;
 		s_l5.cog_turns = 0;
 		s_l5.cog_vref = s_l5.cog_iq_ref = 0.0f;
+		m->target.current_target = m->target.velocity_target = 0.0f;
+		/* 匀速法从本次角度差分建立测速，不能继承待排除的 PLL 初值。 */
+		s_l5.cog_local_speed = s_l5.cog_method == CALIB_COG_VELOCITY ? 0.0f : m->motor_param.slide_rad_s;
+		s_l5.cog_speed_filt = s_l5.cog_method == CALIB_COG_VELOCITY ? 0.0f : m->motor_param.slide_rad_s;
+		s_l5.cog_over_speed_ticks = s_l5.cog_angle_jump_ticks = 0u;
 #if CALIB_CFG_L5_COG_STATIC_ENABLE
 		s_l5.cog_points = 0u;
 #endif
@@ -466,13 +492,68 @@ static calib_state_e poll_cogging(void)
 	    !calib_hw_read_rotor_current(&s_l5.session, &id, &iq))
 		return cog_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_NONE);
 	d = mech - s_l5.cog_mech_prev;
-	if (d < -180.0f) s_l5.cog_turns++;
-	else if (d > 180.0f) s_l5.cog_turns--;
+	if (d < -180.0f) { turn_step = 1; d += 360.0f; }
+	else if (d > 180.0f) { turn_step = -1; d -= 360.0f; }
+	/* 在当前标定的速度/加速度约束下，单个控制拍不可能跨越很大的
+	 * 机械角。单拍异常先保持上一个有效位置，避免位置环把坏帧放大成
+	 * 大电流；若跳变持续，仍以采样异常结束标定而不是继续运行。 */
+	{
+		float speed_limit = fminf(io->param->motor_base.max_speed, 4.0f);
+		/* 0.02 rad 容差覆盖编码器量化和短时丢帧恢复；多弧度跳变被拒绝。 */
+		float max_step_rad = speed_limit * io->dt * 4.0f + 0.02f;
+		if (!isfinite(max_step_rad) || max_step_rad < 0.02f)
+			max_step_rad = 0.02f;
+		if (fabsf(d) * COG_RAD_PER_DEG > max_step_rad)
+		{
+			if (++s_l5.cog_angle_jump_ticks >= cog_ticks(0.02f))
+				return cog_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_COG_ENCODER_JUMP);
+			d = 0.0f;
+			mech = s_l5.cog_mech_prev;
+			turn_step = 0;
+		}
+		else
+		{
+			s_l5.cog_angle_jump_ticks = 0u;
+			s_l5.cog_turns += turn_step;
+		}
+	}
 	s_l5.cog_mech_prev = mech;
+	/* 角度已做环绕和坏帧检查；先在 10 kHz 同帧差分，再做 5 ms 一阶
+	 * 滤波以抑制量化噪声，供动态标定使用，不改变运行期 PLL。 */
+	s_l5.cog_local_speed += io->dt / (CALIB_CFG_L5_COG_LOCAL_VEL_TAU_S + io->dt) *
+		(d * COG_RAD_PER_DEG / io->dt - s_l5.cog_local_speed);
+	/* 匀速法的稳速/卡转/收尾与其速度 PI 使用同一本地测速；爬行保留
+	 * 原有状态判据来源。20 ms 低通只用于判据，不能串入速度 PI。
+	 * 原 PLL 的 speed 仍独立执行下方连续超速保护。 */
+	{
+		float tau = CALIB_CFG_L5_COG_SPEED_FILTER_TAU_S;
+		float alpha = (tau > 0.0f) ? (io->dt / (tau + io->dt)) : 1.0f;
+		float gate_source = s_l5.cog_method == CALIB_COG_VELOCITY ? s_l5.cog_local_speed : speed;
+		if (alpha < 0.0f) alpha = 0.0f;
+		if (alpha > 1.0f) alpha = 1.0f;
+		s_l5.cog_speed_filt += alpha * (gate_source - s_l5.cog_speed_filt);
+	}
+	speed_gate = (s_l5.cog_method == CALIB_COG_VELOCITY ||
+		s_l5.cog_method == CALIB_COG_POSITION_CRAWL) ? s_l5.cog_speed_filt : speed;
 	s_l5.cog_pos = (float)s_l5.cog_turns * COG_TAU + mech * COG_RAD_PER_DEG;
 	s_l5.cog_travel = (s_l5.cog_pos - s_l5.cog_window_start) * (float)dir;
-	if (fabsf(speed) > fminf(io->param->motor_base.max_speed, 4.0f))
-		return cog_fail(CALIB_FAIL_OVER_SPEED, CALIB_DETAIL_NONE);
+	{
+		float speed_limit = fminf(io->param->motor_base.max_speed, 4.0f);
+		bool dynamic = s_l5.cog_method == CALIB_COG_VELOCITY ||
+			s_l5.cog_method == CALIB_COG_POSITION_CRAWL;
+		if (dynamic)
+		{
+			/* 原 PLL 速度连续超限 10 ms 则停机，无起步保护豁免。 */
+			if (fabsf(speed) > speed_limit)
+			{
+				if (++s_l5.cog_over_speed_ticks >= cog_ticks(0.01f))
+					return cog_fail(CALIB_FAIL_OVER_SPEED, CALIB_DETAIL_COG_SPEED_LIMIT);
+			}
+			else s_l5.cog_over_speed_ticks = 0u;
+		}
+		else if (fabsf(speed) > speed_limit)
+			return cog_fail(CALIB_FAIL_OVER_SPEED, CALIB_DETAIL_NONE);
+	}
 	if (id * id + iq * iq > 1.5625f * s_l5.cog_current_lim * s_l5.cog_current_lim)
 	{
 		if (++s_l5.cog_over_ticks >= cog_ticks(0.005f))
@@ -492,7 +573,14 @@ static calib_state_e poll_cogging(void)
 
 	if (s_l5.step.cur == 5u) /* 采完后受控减速，再撤 PWM/提交待写表 */
 	{
-		if (s_l5.cog_vref == 0.0f && fabsf(speed) < CALIB_CFG_L5_COG_POINT_SPEED_RAD_S)
+		float stop_limit = s_l5.cog_method == CALIB_COG_VELOCITY
+			? CALIB_CFG_L5_COG_COAST_SPEED_RAD_S
+			: s_l5.cog_method == CALIB_COG_POSITION_CRAWL
+			? CALIB_CFG_L5_COG_CRAWL_COAST_SPEED_RAD_S
+			: CALIB_CFG_L5_COG_POINT_SPEED_RAD_S;
+		float stop_speed = (s_l5.cog_method == CALIB_COG_VELOCITY ||
+			s_l5.cog_method == CALIB_COG_POSITION_CRAWL) ? speed_gate : speed;
+		if (s_l5.cog_vref == 0.0f && fabsf(stop_speed) < stop_limit)
 		{
 			if (++s_l5.cog_stable_ticks >= cog_ticks(CALIB_CFG_L5_COG_STABLE_S))
 				return cog_finish(io);
@@ -538,10 +626,11 @@ static calib_state_e poll_cogging(void)
 	}
 #endif
 
-	/* 动态扫描：启动/换向过渡后才采集，正反均各完整两圈。 */
+	/* 动态扫描：启动/换向过渡后才采集，正反均按 ROUND_SCAN 完整采集。 */
 	float scan = s_l5.cog_method == CALIB_COG_POSITION_CRAWL
 		? CALIB_CFG_L5_COG_CRAWL_RAD_S : CALIB_CFG_L5_COG_SPEED_RAD_S;
-	if (fabsf(s_l5.cog_vref) >= 0.8f * scan && (float)dir * speed < 0.2f * scan)
+	if (fabsf(s_l5.cog_vref) >= 0.8f * scan &&
+	    (float)dir * speed_gate < 0.2f * scan)
 	{
 		if (++s_l5.cog_stuck_ticks >= cog_ticks(0.75f))
 			return cog_fail(CALIB_FAIL_MOTOR_STUCK, CALIB_DETAIL_NONE);
@@ -549,23 +638,46 @@ static calib_state_e poll_cogging(void)
 	else s_l5.cog_stuck_ticks = 0u;
 	if (s_l5.step.cur == 1u || s_l5.step.cur == 3u)
 	{
+		{
+			float start_timeout = s_l5.cog_method == CALIB_COG_VELOCITY
+				? CALIB_CFG_L5_COG_START_TIMEOUT_S
+				: s_l5.cog_method == CALIB_COG_POSITION_CRAWL
+				? CALIB_CFG_L5_COG_CRAWL_START_TIMEOUT_S : 0.0f;
+			if (start_timeout > 0.0f && s_l5.step.tick >= cog_ticks(start_timeout))
+				return cog_fail(CALIB_FAIL_TIMEOUT, CALIB_DETAIL_COG_NOT_STABLE);
+		}
 		calib_mgr_set_progress_ratio((dir > 0 ? 0.0f : CALIB_CFG_L5_COG_ROUND_SKIP + CALIB_CFG_L5_COG_ROUND_SCAN) +
 			fminf(fmaxf(s_l5.cog_travel / COG_TAU, 0.0f), CALIB_CFG_L5_COG_ROUND_SKIP),
 			2.0f * (CALIB_CFG_L5_COG_ROUND_SKIP + CALIB_CFG_L5_COG_ROUND_SCAN));
-		if (fabsf(speed - (float)dir * scan) < scan * CALIB_CFG_L5_COG_STABLE_RATIO)
-			s_l5.cog_stable_ticks++;
-		else s_l5.cog_stable_ticks = 0u;
+		{
+			float stable_ratio = s_l5.cog_method == CALIB_COG_POSITION_CRAWL
+				? CALIB_CFG_L5_COG_CRAWL_STABLE_RATIO
+				: CALIB_CFG_L5_COG_STABLE_RATIO;
+			if (fabsf(speed_gate - (float)dir * scan) < scan * stable_ratio)
+				s_l5.cog_stable_ticks++;
+			else s_l5.cog_stable_ticks = 0u;
+		}
 		if (s_l5.cog_travel >= CALIB_CFG_L5_COG_ROUND_SKIP * COG_TAU &&
 		    s_l5.cog_stable_ticks >= cog_ticks(CALIB_CFG_L5_COG_STABLE_S))
 			cog_next(dir > 0 ? 2u : 4u);
 		return CALIB_STATE_RUNNING;
 	}
-	if ((float)dir * speed > 0.0f)
+	float sample_speed = s_l5.cog_method == CALIB_COG_VELOCITY ? s_l5.cog_local_speed : speed;
+	if ((float)dir * sample_speed > 0.0f)
 	{
+		float sample_iq = iq;
+		if (s_l5.cog_method == CALIB_COG_VELOCITY)
+		{
+			float accel = m->motor_param.acceleration;
+			if (!isfinite(accel)) return cog_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_NONE);
+			/* 扭矩平衡：Kt*iq = Tcog + Tfriction + J*accel。
+			 * 正反平均消除奇对称摩擦，但不能消除与位置相关的惯性项。 */
+			sample_iq -= io->param->motor_base.inertia / io->param->motor_base.kt * accel;
+		}
 		uint16_t i = (uint16_t)(mech * ((float)COGGING_TABLE_N / 360.0f));
 		if (i >= COGGING_TABLE_N) i = 0u;
-		if (dir > 0) { s_l5.cog_acc_f[i] += iq; s_l5.cog_cnt_f[i]++; }
-		else { s_l5.cog_acc_r[i] += iq; s_l5.cog_cnt_r[i]++; }
+		if (dir > 0) { s_l5.cog_acc_f[i] += sample_iq; s_l5.cog_cnt_f[i]++; }
+		else { s_l5.cog_acc_r[i] += sample_iq; s_l5.cog_cnt_r[i]++; }
 	}
 	calib_mgr_set_progress_ratio((dir > 0 ? 0.0f : CALIB_CFG_L5_COG_ROUND_SKIP + CALIB_CFG_L5_COG_ROUND_SCAN) +
 		CALIB_CFG_L5_COG_ROUND_SKIP + fminf(fmaxf(s_l5.cog_travel / COG_TAU, 0.0f), CALIB_CFG_L5_COG_ROUND_SCAN),

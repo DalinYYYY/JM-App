@@ -100,14 +100,21 @@
  * V1: VBUS + IBUS_SYNTH + NTC1(TEMP_DRIVER) + NTC2(TEMP_MOTOR) = 4 通道 */
 #define PM_CH_MAX (4)
 
-/* ===== 8. Flash 存储: Bank2 末尾 (0x0804F000, 4KB) =====
- * G474CETx 双 Bank Flash (512KB, 每 Bank 256KB), Bank2 末尾 4KB 区域存储 motor_info
- * Bank1: 0x08000000-0x0803FFFF (256KB, 代码区, 链接脚本 LR_IROM1=0x80000)
- * Bank2: 0x08040000-0x0807FFFF (256KB, 末尾4KB为参数存储区)
- * 注: 与 SFOC 板共用 0x0804F000 地址, 便于三板存储区布局统一
- *     链接脚本 stm32g474xx_flash.sct 已限制代码区为 0x80000(512KB), 不覆盖参数区 */
-#define MOTORINFO_FLASH_START_ADDR 0x0804F000U
-#define MOTORINFO_FLASH_TOTAL_SIZE 0x00001000U /* 4KB */
+/* ===== 8. Flash 存储: CC(256KB) / CE(512KB) 共用双 Bank 布局(DBANK=1) =====
+ * 按 CC 的有效地址限制代码区，CE 使用同一布局(见 .sct)：
+ *   Bank1 0x08000000~0x0801FFFF  代码 + RW 初值
+ *   Bank2 0x08040000~0x0805EFFF  代码
+ *         0x0805F000~0x0805F7FF  motor_info 预留(2KB 单页)
+ *         0x0805F800~0x0805FFFF  齿槽表(2KB 单页)
+ * 配置参数默认存于片外 EEPROM，Flash 备份保持关闭。
+ * CE 的 0x0805F800 不是物理末页，但与 CC 共用该地址且不与代码重叠。 */
+#define MOTORINFO_FLASH_START_ADDR 0x0805F000U
+#define MOTORINFO_FLASH_TOTAL_SIZE 0x00000800U /* 2KB 单页 */
 #define MOTORINFO_FLASH_PAGE_SIZE  2048U       /* 2KB, G4 双 Bank 页大小 */
+
+/* ===== 8.1 齿槽表: CC/CE 共用的 Bank2 预留页 (0x0805F800~0x0805FFFF) ===== */
+#define COGGING_FLASH_START_ADDR 0x0805F800U
+#define COGGING_FLASH_TOTAL_SIZE 0x00000800U /* 2KB 单页直写 */
+#define COGGING_FLASH_PAGE_SIZE  2048U
 
 #endif                                         /* __DEV_CONFIG_BOARD_V1_H__ */

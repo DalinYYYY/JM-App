@@ -260,6 +260,7 @@ int usart_idle_init(usartNumber_e uart, uint16_t len)
 	dam_rx[uart].read_pos = 0;
 	dam_rx[uart].write_pos = 0;
 	dam_rx[uart].flag = 0;
+	dam_rx[uart].recovery_pending = 0;
 	dam_rx[uart].last_error = DRV_EOK;
 	memset(dam_rx[uart].p, 0, len);
 
@@ -333,9 +334,39 @@ int drv_uart_idle(usartNumber_e uart)
 	return DRV_EOK;
 }
 
-/**
- * @brief       取出空闲中断接收到的数据
- */
+/* 错误回调只登记；在线程中仅中止/重启 RX，不打断仍在工作的 TX。
+ * 每次 poll 都可重试，避免一次 HAL_BUSY/HAL_ERROR 导致永久只发不收。 */
+static int usart_idle_recover(usartNumber_e uart, UART_HandleTypeDef *handle)
+{
+	idleData_t *rx = &dam_rx[uart];
+	rx->recovery_pending = 1u;
+	if (HAL_UART_AbortReceive(handle) != HAL_OK)
+	{
+		rx->recovery_fail_count++;
+		return DRV_ERROR;
+	}
+	__HAL_UART_CLEAR_PEFLAG(handle);
+	__HAL_UART_CLEAR_FEFLAG(handle);
+	__HAL_UART_CLEAR_NEFLAG(handle);
+	__HAL_UART_CLEAR_OREFLAG(handle);
+	__HAL_UART_CLEAR_IDLEFLAG(handle);
+	/* 新 DMA 从缓冲起点开始，旧读指针和残帧不能继续解释为新命令。 */
+	rx->read_pos = rx->write_pos = rx->len = 0u;
+	rx->flag = 0u;
+	/* 先清标记再启动，启动后若再次进入错误 IRQ，其置位不会被覆盖。 */
+	rx->recovery_pending = 0u;
+	if (HAL_UART_Receive_DMA(handle, rx->p, rx->max) != HAL_OK)
+	{
+		rx->recovery_pending = 1u;
+		rx->recovery_fail_count++;
+		return DRV_ERROR;
+	}
+	__HAL_UART_ENABLE_IT(handle, UART_IT_IDLE);
+	rx->recovery_count++;
+	return DRV_EOK;
+}
+
+/** @brief 取出环形 DMA 数据；接收被 HAL 中止时在线程内恢复。 */
 int usart_idle_get_data(usartNumber_e uart, uint8_t *data, uint16_t *len)
 {
 	UART_HandleTypeDef *handle;
@@ -363,6 +394,13 @@ int usart_idle_get_data(usartNumber_e uart, uint8_t *data, uint16_t *len)
 
 	*len = 0;
 	dam_rx[uart].get_count++;
+	if (dam_rx[uart].recovery_pending || handle->RxState != HAL_UART_STATE_BUSY_RX ||
+	    (handle->Instance->CR3 & USART_CR3_DMAR) == 0u ||
+	    HAL_DMA_GetState(dma_ch) != HAL_DMA_STATE_BUSY)
+	{
+		/* 本拍只恢复；下一拍从新 DMA 起点读取，不返回旧缓冲内容。 */
+		return usart_idle_recover(uart, handle);
+	}
 	dam_rx[uart].flag = 0;
 	max = dam_rx[uart].max;
 	read_pos = dam_rx[uart].read_pos;
@@ -392,6 +430,9 @@ int usart_idle_get_data(usartNumber_e uart, uint8_t *data, uint16_t *len)
 		copy_len = (uint16_t)(first_len + write_pos);
 	}
 
+	/* 拷贝期间若错误 IRQ 中止 RX，丢弃本次片段，由下一拍统一恢复。 */
+	if (dam_rx[uart].recovery_pending)
+		return DRV_EOK;
 	dam_rx[uart].read_pos = write_pos;
 	dam_rx[uart].len = copy_len;
 	dam_rx[uart].rx_bytes += copy_len;
@@ -432,14 +473,9 @@ void usart_idle_test(void)
 
 /**
  * @brief       UART 错误回调(覆盖 HAL weak 实现)
- * @note        本回调针对 F4 HAL DMA bug 修复:
- *              F4 HAL 在 DMA 模式下遇到 ORE/NE/FE 错误时会调用 UART_EndRxTransfer
- *              永久禁用 DMAR 位并中止 DMA RX stream, 导致接收彻底瘫痪。
- *              G4 HAL 的 __HAL_UART_CLEAR_IDLEFLAG 写 ICR 不读 DR, 错误概率极低,
- *              本回调在 G4 上虽会执行但属冗余保护, 不影响功能。
- *              (DMA 此时已被 HAL 停止, 读 DR 不再与 DMA 竞争, 安全)
- * @sa          项目记忆 2026-07-15: F4 HAL __HAL_UART_CLEAR_IDLEFLAG 读 SR+DR 引发 ORE
- * @sa          drv_usart.c 第 23 行: HAL 头由 main.h 自动适配各板
+ * @note        G4/F4 的 HAL 都可能在 DMA 接收错误后关闭 RX。
+ *              Flash 擦写屏蔽中断后也可能触发；保留错误并交给线程恢复。
+ *              不在 IRQ 中停止 TX，也不把一次重启尝试视为必然成功。
  */
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
@@ -448,14 +484,9 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 	{
 		if (s_uart_map[i] == huart && dam_rx[i].p != NULL && dam_rx[i].max > 0)
 		{
-			/* 清错误标志(F4: 读SR+DR, 此时 DMA 已停, 安全) */
-			__HAL_UART_CLEAR_IDLEFLAG(huart);
-			/* 停止并重启 DMA 接收 */
-			HAL_UART_DMAStop(huart);
-			HAL_UART_Receive_DMA(huart, dam_rx[i].p, dam_rx[i].max);
-			__HAL_UART_ENABLE_IT(huart, UART_IT_IDLE);
 			dam_rx[i].last_error = -(int)(huart->ErrorCode);
-			huart->ErrorCode = HAL_UART_ERROR_NONE;
+			dam_rx[i].error_count++;
+			dam_rx[i].recovery_pending = 1u;
 			break;
 		}
 	}

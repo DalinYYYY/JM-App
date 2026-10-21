@@ -135,7 +135,7 @@ static calib_state_e run_scan(void)
 {
     assert(calib_level5_ops.start(CALIB_L5_COGGING, &param, io.dt));
     calib_state_e state = CALIB_STATE_RUNNING;
-    for (unsigned tick = 0u; tick < 600000u && state == CALIB_STATE_RUNNING; tick++) {
+    for (unsigned tick = 0u; tick < 1800000u && state == CALIB_STATE_RUNNING; tick++) {
         update_feedback();
         state = calib_level5_ops.poll();
     }

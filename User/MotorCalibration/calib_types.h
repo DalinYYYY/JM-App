@@ -61,6 +61,8 @@ typedef enum
 	CALIB_DETAIL_COG_POINT_TIMEOUT = 16,
 	CALIB_DETAIL_COG_DRIVE_LIMIT = 17,
 	CALIB_DETAIL_COG_NOT_STABLE = 18,
+	CALIB_DETAIL_COG_ENCODER_JUMP = 19,
+	CALIB_DETAIL_COG_SPEED_LIMIT = 20, /* PLL 机械速度连续超限 10 ms */
 } calib_detail_e;
 
 /* ===================== 标定级别常量 ===================== */

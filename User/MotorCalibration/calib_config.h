@@ -95,16 +95,25 @@
 #if (CALIB_CFG_L5_COG_STATIC_ENABLE != 0) && (CALIB_CFG_L5_COG_STATIC_ENABLE != 1)
 #error "CALIB_CFG_L5_COG_STATIC_ENABLE must be 0 or 1"
 #endif
-#define CALIB_CFG_L5_COG_SPEED_RAD_S  1.0f    /* method=3 速度闭环 */
+#define CALIB_CFG_L5_COG_SPEED_RAD_S  0.5f    /* method=3 降低空间谐波对应的时间频率 */
 #define CALIB_CFG_L5_COG_CRAWL_RAD_S  0.25f   /* method=1 位置轨迹速度 */
 #define CALIB_CFG_L5_COG_ACCEL_RAD_S2 2.0f
 #define CALIB_CFG_L5_COG_CURRENT_BW_HZ 500.0f
 #define CALIB_CFG_L5_COG_VELOCITY_BW_HZ 15.0f
+#define CALIB_CFG_L5_COG_CRAWL_VELOCITY_BW_HZ 15.0f /* 本地角增量测速，增加越过齿槽峰时的阻尼 */
+#define CALIB_CFG_L5_COG_CRAWL_POSITION_BW_HZ 1.0f /* 位置带宽不超过临时速度环的 1/5 */
+#define CALIB_CFG_L5_COG_LOCAL_VEL_TAU_S 0.005f /* 两种动态法的同帧角增量测速，避免依赖运行期 PLL */
 #define CALIB_CFG_L5_COG_OUTER_DT_S   0.0005f /* 速度/位置环 2kHz */
-#define CALIB_CFG_L5_COG_ROUND_SCAN   2.0f    /* 每方向采集圈数 */
+#define CALIB_CFG_L5_COG_ROUND_SCAN   3.0f    /* 每方向采集圈数 */
 #define CALIB_CFG_L5_COG_ROUND_SKIP   0.5f    /* 起步/换向过渡圈数(不累计) */
 #define CALIB_CFG_L5_COG_STABLE_S     0.1f
 #define CALIB_CFG_L5_COG_STABLE_RATIO 0.35f
+#define CALIB_CFG_L5_COG_CRAWL_STABLE_RATIO 0.80f /* V1低速反馈抖动时，位置爬行允许更宽速度窗 */
+#define CALIB_CFG_L5_COG_SPEED_FILTER_TAU_S 0.02f /* 稳速判据低通时间常数，抑制 V1 速度反馈尖峰 */
+#define CALIB_CFG_L5_COG_START_TIMEOUT_S 10.0f /* 0.5 rad/s 过渡半圈约 6.3s */
+#define CALIB_CFG_L5_COG_CRAWL_START_TIMEOUT_S 15.0f /* 位置爬行起步/换向稳速时间更宽 */
+#define CALIB_CFG_L5_COG_COAST_SPEED_RAD_S 0.15f /* 速度闭环撤 PWM 判据，避免噪声卡在收尾 */
+#define CALIB_CFG_L5_COG_CRAWL_COAST_SPEED_RAD_S 0.05f /* 位置爬行收尾仍保持低速门限 */
 #define CALIB_CFG_L5_COG_POINT_SETTLE_S 0.05f
 #define CALIB_CFG_L5_COG_POINT_SAMPLE_S 0.1f
 #define CALIB_CFG_L5_COG_POINT_SPEED_RAD_S 0.01f
@@ -112,13 +121,6 @@
 #define CALIB_CFG_L5_COG_POINT_TIMEOUT_S 2.0f
 #define CALIB_CFG_L5_COG_CRAWL_TIMEOUT_S 300.0f
 #define CALIB_CFG_L5_COG_STATIC_TIMEOUT_S 900.0f
-/* 旧坐标回归负对照所用常量；新三方案不采用开环拖动。 */
-#define CALIB_CFG_L5_COG_HOLD_CURRENT 0.15f
-#define CALIB_CFG_L5_COG_VOLTAGE_MUL  2.0f
-#define CALIB_CFG_L5_COG_SLIP_RATIO   0.25f   /* 失步判定: |ω实际|<命令×本系数
-                                                 * (开环拖动在齿槽峰处速度自然跌落,
-                                                 *  阈值过严会误判, 0.5 实测误报) */
-#define CALIB_CFG_L5_COG_SLIP_TICKS   6000u   /* 失步持续时间(6000 tick=0.6s) */
 #define CALIB_CFG_L5_COG_TABLE_MA_MAX 2000.0f /* 表幅值上限(mA), 超出判标定异常 */
 
 /* ===================== L3 编码器校准时间（与电机无关）===================== */

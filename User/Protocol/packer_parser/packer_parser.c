@@ -181,6 +181,14 @@ static int frame_encode(upacker_inst_t packer, uint8_t *data, uint16_t size)
 }
 
 /*---------------------------- 初始化函数 ----------------------------*/
+void upacker_reset_rx(upacker_inst_t packer)
+{
+	if (packer == NULL) return;
+	packer->state = STATE_HEADER_HIGH;
+	packer->flen = packer->cnt = packer->rx_crc16 = 0u;
+	packer->calc = 0u;
+}
+
 /**
  * @brief  数据包解析器初始化函数
  *

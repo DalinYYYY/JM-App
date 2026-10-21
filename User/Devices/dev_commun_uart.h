@@ -97,6 +97,7 @@ extern "C"
 		uint32_t tx_count;
 		uint32_t tx_fail_count;
 		uint32_t idle_irq_count;
+		uint32_t rx_recovery_count;
 
 		/* public */
 		const jm_proto_ops_t *ops;

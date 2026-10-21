@@ -69,6 +69,8 @@ extern "C"
 	 * @return : 0=成功；-1=实例无效、长度无效或动态申请失败。
 	 */
 	int upacker_init(upacker_inst_t packer, uint16_t size);
+	/** @brief 接收流中断后丢弃半帧，保留缓冲与收发回调。 */
+	void upacker_reset_rx(upacker_inst_t packer);
 	/**
 	 * @brief 绑定完整数据区接收回调与完整帧发送回调。
 	 * @param packer : 解析器实例，调用方保证非空。

@@ -1,8 +1,9 @@
 """Host regression for calibration progress, L5 sampling, FOC, Flash and cascade.
 
-The fixture supplies prescribed phase currents and encoder motion, not a motor
-plant. It tests coordinate consistency and persistence; it cannot predict the
-physical speed ripple after calibration. The calibration source at the known
+The baseline fixture supplies prescribed phase currents and encoder motion;
+the method suite also exercises a PMSM plant with production FOC, PLL and PID.
+These check coordinate consistency, persistence and modeled control behavior;
+they cannot establish physical speed ripple after calibration. The source at the known
 buggy revision is also run as a negative control, including after this fix is
 committed, to reproduce the forced-frame near-zero table.
 Progress checks execute the real manager/L2/L3/L7 with prescribed feedback.
@@ -12,12 +13,19 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[3]
 compiler = os.environ.get("CLANG") or shutil.which("clang")
 if not compiler:
     raise SystemExit("clang is required for the host regression")
+
+# SFOC_V2 is normally supplied as a submodule.  The main V1 checkout also
+# carries the same CMSIS-DSP sources, so keep this regression runnable after a
+# submodule-pruned checkout (the board macro only selects configuration headers).
+board_dir = "SFOC_V2" if (root / "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_sin_f32.c").is_file() else "V1"
+board_macro = "JM_BOARD_SFOC_V2" if board_dir == "SFOC_V2" else "JM_BOARD_V1"
 
 headers = {
     "drv_config.h": r"""
@@ -67,7 +75,7 @@ typedef struct dev_motor {
     struct host_phase phase_current;
     struct host_encoder encoder;
     struct host_bridge half_bridge;
-    struct { float slide_rad_s, ele_radian; unsigned poles; } motor_param;
+    struct { float slide_rad_s, ele_radian, acceleration; unsigned poles; } motor_param;
     struct { float current_target, velocity_target, position_target; } target;
     float (*ele_radian_callback)(void);
 } dev_motor_t;
@@ -88,15 +96,16 @@ sources = [
     "User/Config/motor_profile.c",
     "User/MotorControl/CascadeControl/cascade_control.c",
     "User/MotorControl/PidManager/motor_pid_profile.c", "User/Common/pid_core.c",
-    "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_sin_f32.c",
-    "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_cos_f32.c",
+    "User/MotorAlgorithms/motion_param.c",
+    f"Board/{board_dir}/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_sin_f32.c",
+    f"Board/{board_dir}/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_cos_f32.c",
 ]
 with tempfile.TemporaryDirectory(prefix="jointmotor-cogging-") as task_dir:
     out = Path(task_dir)
     for name, contents in headers.items():
         (out / name).write_text(contents, encoding="utf-8")
     # Use the board's actual CMSIS implementation/table, including interpolation.
-    tables = (root / "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/CommonTables/arm_common_tables.c").read_text(encoding="utf-8")
+    tables = (root / f"Board/{board_dir}/Drivers/CMSIS/DSP/Source/CommonTables/arm_common_tables.c").read_text(encoding="utf-8")
     sine_table = re.search(r"const\s+float32_t\s+sinTable_f32\s*\[FAST_MATH_TABLE_SIZE\s*\+\s*1\]\s*=\s*\{.*?\};", tables, re.S)
     assert sine_table is not None
     table_source = out / "host_sine_table.c"
@@ -110,7 +119,7 @@ with tempfile.TemporaryDirectory(prefix="jointmotor-cogging-") as task_dir:
     (out / "cogging_protocol_callback.inc").write_text(ops_source[callback_start:callback_end], encoding="utf-8")
     args = [compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
             "-Wno-unused-function", "-Wno-unused-const-variable", "-Wno-unused-variable",
-            "-D_CRT_SECURE_NO_WARNINGS", "-DJM_BOARD_SFOC_V2",
+            "-D_CRT_SECURE_NO_WARNINGS", f"-D{board_macro}",
             "-DMOTOR_LOOP_ENABLE_DEV_DRIVER=0", "-I" + str(out)]
     args += ["-I" + str(root / item) for item in include_dirs]
     for name, calibration, extra in [
@@ -125,12 +134,21 @@ with tempfile.TemporaryDirectory(prefix="jointmotor-cogging-") as task_dir:
         exe = out / (name + ".exe")
         fixture = "test_cogging_calibration.c" if name == "baseline" else "test_cogging_methods.c"
         feature_args = ["-DCALIB_CFG_L5_COG_STATIC_ENABLE=1"] if name == "static-enabled" else []
+        if name == "baseline":
+            # Only the historical forced-frame source needs these obsolete knobs.
+            feature_args += ["-DCALIB_CFG_L5_COG_HOLD_CURRENT=0.15f",
+                             "-DCALIB_CFG_L5_COG_VOLTAGE_MUL=2.0f",
+                             "-DCALIB_CFG_L5_COG_SLIP_RATIO=0.25f",
+                             "-DCALIB_CFG_L5_COG_SLIP_TICKS=6000u"]
         result = subprocess.run(args + feature_args + [str(root / "User/MotorCalibration/tests" / fixture)] +
                                 [str(root / item) for item in sources] +
                                 [str(calibration), "-o", str(exe)], cwd=root, capture_output=True)
         if result.returncode:
             print((result.stdout + result.stderr).decode("utf-8", errors="replace"))
             raise SystemExit(result.returncode)
+        if name == "fixed" and any(item in sys.argv for item in ("--qh", "--quality", "--crawl", "--user", "--settle")):
+            subprocess.run([str(exe), sys.argv[1]], cwd=root, check=True)
+            raise SystemExit(0)
         subprocess.run([str(exe), *extra], cwd=root, check=True)
     for variant, feature_args in (("default", []), ("static-enabled", ["-DCALIB_CFG_L5_COG_STATIC_ENABLE=1"])):
         exe = out / ("manager-" + variant + ".exe")
@@ -146,7 +164,7 @@ with tempfile.TemporaryDirectory(prefix="jointmotor-cogging-") as task_dir:
                             [str(root / "User/MotorCalibration" / name) for name in (
                                 "calib_mgr.c", "calib_level2_motor.c", "calib_level3_encoder.c",
                                 "calib_level7_auto.c")] +
-                            [str(root / "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/FastMathFunctions" / name)
+                             [str(root / f"Board/{board_dir}/Drivers/CMSIS/DSP/Source/FastMathFunctions" / name)
                              for name in ("arm_sin_f32.c", "arm_cos_f32.c")] +
                             [str(table_source), "-o", str(exe)],
                             cwd=root, capture_output=True)
@@ -268,8 +286,8 @@ int main(void)
     exe = out / "cmsis-ac-injection.exe"
     result = subprocess.run(args + [str(ac_fixture),
                             str(root / "User/MotorCalibration/calib_ac_injection.c"),
-                            str(root / "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_sin_f32.c"),
-                            str(root / "Board/SFOC_V2/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_cos_f32.c"),
+                            str(root / f"Board/{board_dir}/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_sin_f32.c"),
+                            str(root / f"Board/{board_dir}/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_cos_f32.c"),
                             str(table_source), "-o", str(exe)], cwd=root, capture_output=True)
     if result.returncode:
         print((result.stdout + result.stderr).decode("utf-8", errors="replace"))

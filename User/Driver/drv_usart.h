@@ -75,6 +75,10 @@ typedef struct
 	uint32_t idle_count;
 	uint32_t get_count;
 	uint32_t rx_bytes;
+	volatile uint8_t recovery_pending;
+	uint32_t error_count;
+	uint32_t recovery_count;
+	uint32_t recovery_fail_count;
 	int last_error;
 	uint8_t *p;
 } idleData_t;
