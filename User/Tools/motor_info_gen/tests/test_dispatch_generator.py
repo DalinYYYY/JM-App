@@ -19,6 +19,21 @@ def parameter(pid, name, dtype, minimum, maximum, access="RW"):
 
 
 class DispatchGeneratorTests(unittest.TestCase):
+    def test_accumulated_zero_float32_range(self):
+        maximum = '3.4028234663852886e38'
+        self.assertEqual(generator.format_float(maximum), maximum + 'f')
+        self.compile_and_run([parameter(48, 'device_zero', 'float', '-' + maximum, maximum)], """
+    float value = 1257.25f;
+    uint32_t bits; memcpy(&bits, &value, 4);
+    write_check(48, bits, 4, 0);
+    read_check(48, 6, 4, bits);
+    value = -1257.25f; memcpy(&bits, &value, 4);
+    write_check(48, bits, 4, 0);
+    value = NAN; memcpy(&bits, &value, 4); write_check(48, bits, 4, -2);
+    value = INFINITY; memcpy(&bits, &value, 4); write_check(48, bits, 4, -2);
+    value = -INFINITY; memcpy(&bits, &value, 4); write_check(48, bits, 4, -2);
+""")
+
     def compile_and_run(self, params, checks):
         compiler = os.environ.get("CLANG") or shutil.which("clang")
         if not compiler:

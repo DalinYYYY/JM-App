@@ -108,6 +108,8 @@ TYPE_CODE = {
 # ----------------------------------------------------------------------------
 def format_float(val_str):
     """格式化浮点字面量，整数值补 .0f，其余补 f（兼容科学计数法）"""
+    if 'e' in val_str.lower():
+        return f'{val_str}f'
     num_val = float(val_str)
     if num_val.is_integer():
         return f'{int(num_val)}.0f'

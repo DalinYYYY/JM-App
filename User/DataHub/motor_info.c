@@ -1,7 +1,7 @@
 /**
  * @file    motor_info.c
  * @brief   MotorInfo 配置参数 API 实现
- * @date    2026-10-15
+ * @date    2026-10-22
  *
  * @warning 【自动生成文件，请勿手动修改】
  *          本文件由脚本 motor_info_generate.py 根据 motor_info.csv 自动生成，
@@ -89,6 +89,7 @@ int motor_info_init(motor_info_t *cfg)
 	cfg->blocks.device.can_fd_enable = 0U;
 	cfg->blocks.device.can_fd_baudrate = 8000000U;
 	cfg->blocks.device.uart_baudrate = 115200U;
+	cfg->blocks.device.device_zero_reference = 0U;
 
 	/* ---- 控制参数（三环PID+前馈+滤波） ---- */
 	cfg->blocks.control.kp_ld = 0.5f;
@@ -252,7 +253,7 @@ int motor_info_validate(const motor_info_t *cfg)
 		return 44; /* max_speed */
 
 	/* 设备参数（CAN/UART） */
-	if (cfg->blocks.device.device_zero < -12.566f || cfg->blocks.device.device_zero > 12.566f)
+	if (cfg->blocks.device.device_zero < -3.4028234663852886e38f || cfg->blocks.device.device_zero > 3.4028234663852886e38f)
 		return 48; /* device_zero */
 	if (cfg->blocks.device.device_time > (uint32_t)99999999)
 		return 49; /* device_time */
@@ -268,6 +269,8 @@ int motor_info_validate(const motor_info_t *cfg)
 		return 54; /* can_fd_baudrate */
 	if (cfg->blocks.device.uart_baudrate < (uint32_t)1200 || cfg->blocks.device.uart_baudrate > (uint32_t)8000000)
 		return 55; /* uart_baudrate */
+	if (cfg->blocks.device.device_zero_reference > (uint32_t)1297350657)
+		return 56; /* device_zero_reference */
 
 	/* 控制参数（三环PID+前馈+滤波） */
 	if (cfg->blocks.control.kp_ld < 0.0f || cfg->blocks.control.kp_ld > 1000.0f)
@@ -478,6 +481,7 @@ void motor_info_print(const motor_info_t *cfg)
 	printf("can_fd_enable: %u\n", (unsigned)cfg->blocks.device.can_fd_enable);
 	printf("can_fd_baudrate: %u bps\n", (unsigned)cfg->blocks.device.can_fd_baudrate);
 	printf("uart_baudrate: %u bps\n", (unsigned)cfg->blocks.device.uart_baudrate);
+	printf("device_zero_reference: %u\n", (unsigned)cfg->blocks.device.device_zero_reference);
 
 	printf("\n--- Control Parameters ---\n");
 	printf("kp_ld: %f V/A\n", cfg->blocks.control.kp_ld);
@@ -588,240 +592,242 @@ typedef struct
 
 static const uint8_t s_pid_to_desc_index[MOTOR_INFO_MAX_PID + 1u] = {
 	0u,   1u,   2u,   3u,   4u,   5u,   255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 6u,   7u,   8u,   9u,   10u,  11u,  12u,  13u,  14u,  15u,  16u,  17u,  18u,  19u,  20u,
-	21u,  22u,  23u,  24u,  25u,  26u,  27u,  28u,  29u,  30u,  31u,  32u,  33u,  34u,  255u, 255u, 255u, 35u,  36u,  37u,  38u,  39u,  40u,  41u,  42u,  255u, 255u, 255u, 255u, 255u, 255u,
-	255u, 255u, 43u,  44u,  45u,  46u,  47u,  48u,  49u,  50u,  51u,  52u,  53u,  54u,  55u,  56u,  57u,  58u,  59u,  60u,  61u,  62u,  63u,  64u,  65u,  66u,  67u,  255u, 255u, 255u, 255u,
+	21u,  22u,  23u,  24u,  25u,  26u,  27u,  28u,  29u,  30u,  31u,  32u,  33u,  34u,  255u, 255u, 255u, 35u,  36u,  37u,  38u,  39u,  40u,  41u,  42u,  43u,  255u, 255u, 255u, 255u, 255u,
+	255u, 255u, 44u,  45u,  46u,  47u,  48u,  49u,  50u,  51u,  52u,  53u,  54u,  55u,  56u,  57u,  58u,  59u,  60u,  61u,  62u,  63u,  64u,  65u,  66u,  67u,  68u,  255u, 255u, 255u, 255u,
 	255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u,
-	255u, 255u, 255u, 68u,  69u,  70u,  71u,  72u,  73u,  74u,  75u,  76u,  77u,  78u,  79u,  80u,  81u,  82u,  83u,  84u,  85u,  255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 86u,
-	87u,  88u,  89u,  90u,  91u,  92u,  93u,  94u,  95u,  96u,  97u,  98u,  99u,  100u, 101u, 102u, 255u, 255u, 255u, 255u, 255u, 103u, 104u, 105u, 106u, 107u, 108u, 109u, 110u, 111u, 112u,
+	255u, 255u, 255u, 69u,  70u,  71u,  72u,  73u,  74u,  75u,  76u,  77u,  78u,  79u,  80u,  81u,  82u,  83u,  84u,  85u,  86u,  255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 87u,
+	88u,  89u,  90u,  91u,  92u,  93u,  94u,  95u,  96u,  97u,  98u,  99u,  100u, 101u, 102u, 103u, 255u, 255u, 255u, 255u, 255u, 104u, 105u, 106u, 107u, 108u, 109u, 110u, 111u, 112u, 113u,
 };
 
 static const motor_info_param_desc_t s_motor_info_desc[MOTOR_INFO_PARAM_COUNT] = {
 	/* config_version */
-	{(uint16_t)offsetof(motor_info_t, blocks.system.config_version),                    MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{(uint16_t)offsetof(motor_info_t, blocks.system.config_version),                    MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},                      {.u32 = 4294967295U}           },
 	/* enable_uart */
-	{(uint16_t)offsetof(motor_info_t, blocks.system.enable_uart),                       MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 15U}        },
+	{(uint16_t)offsetof(motor_info_t, blocks.system.enable_uart),                       MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 15U}                   },
 	/* enable_bus_sensor */
-	{(uint16_t)offsetof(motor_info_t, blocks.system.enable_bus_sensor),                 MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.system.enable_bus_sensor),                 MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* safety_limit */
-	{(uint16_t)offsetof(motor_info_t, blocks.system.safety_limit),                      MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.system.safety_limit),                      MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* total_runtime_s */
-	{(uint16_t)offsetof(motor_info_t, blocks.system.total_runtime_s),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{(uint16_t)offsetof(motor_info_t, blocks.system.total_runtime_s),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},                      {.u32 = 4294967295U}           },
 	/* save_count */
-	{(uint16_t)offsetof(motor_info_t, blocks.system.save_count),                        MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{(uint16_t)offsetof(motor_info_t, blocks.system.save_count),                        MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},                      {.u32 = 4294967295U}           },
 	/* is_calibrated */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.is_calibrated),                MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.is_calibrated),                MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* pole_pairs */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.pole_pairs),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 1U},         {.u32 = 128U}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.pole_pairs),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 1U},                      {.u32 = 128U}                  },
 	/* motor_type */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.motor_type),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 2U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.motor_type),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 2U}                    },
 	/* direction */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.direction),                    MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.direction),                    MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* phase_resistance */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.phase_resistance),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.001f},     {.f32 = 50.0f}      },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.phase_resistance),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.001f},                  {.f32 = 50.0f}                 },
 	/* phase_inductance_d */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.phase_inductance_d),           MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.000001f},  {.f32 = 0.1f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.phase_inductance_d),           MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.000001f},               {.f32 = 0.1f}                  },
 	/* phase_inductance_q */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.phase_inductance_q),           MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.000001f},  {.f32 = 0.1f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.phase_inductance_q),           MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.000001f},               {.f32 = 0.1f}                  },
 	/* flux_linkage */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.flux_linkage),                 MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.00001f},   {.f32 = 1.0f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.flux_linkage),                 MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.00001f},                {.f32 = 1.0f}                  },
 	/* torque_constant */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.torque_constant),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.00001f},   {.f32 = 50.0f}      },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.torque_constant),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.00001f},                {.f32 = 50.0f}                 },
 	/* rotor_inertia */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.rotor_inertia),                MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0000001f}, {.f32 = 1.0f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.rotor_inertia),                MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0000001f},              {.f32 = 1.0f}                  },
 	/* friction_coulomb */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.friction_coulomb),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 500.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.friction_coulomb),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 500.0f}                },
 	/* friction_viscous */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.friction_viscous),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 100.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.friction_viscous),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 100.0f}                },
 	/* gear_ratio */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.gear_ratio),                   MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 1.0f},       {.f32 = 10000.0f}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.gear_ratio),                   MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 1.0f},                    {.f32 = 10000.0f}              },
 	/* gear_efficiency */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.gear_efficiency),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},       {.f32 = 1.0f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.gear_efficiency),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},                    {.f32 = 1.0f}                  },
 	/* calibration_current */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.calibration_current),          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},       {.f32 = 50.0f}      },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.calibration_current),          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},                    {.f32 = 50.0f}                 },
 	/* resistance_calib_max_voltage */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.resistance_calib_max_voltage), MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},       {.f32 = 60.0f}      },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.resistance_calib_max_voltage), MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},                    {.f32 = 60.0f}                 },
 	/* current_lim */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.current_lim),                  MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},       {.f32 = 500.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.current_lim),                  MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},                    {.f32 = 500.0f}                },
 	/* current_control_bandwidth */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.current_control_bandwidth),    MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 50.0f},      {.f32 = 20000.0f}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.current_control_bandwidth),    MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 50.0f},                   {.f32 = 20000.0f}              },
 	/* enc_type */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.enc_type),                     MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 10U}        },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.enc_type),                     MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 10U}                   },
 	/* enc_lines */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.enc_lines),                    MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 100U},       {.u32 = 10000000U}  },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.enc_lines),                    MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 100U},                    {.u32 = 10000000U}             },
 	/* enc_direction */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.enc_direction),                MOTOR_INFO_TYPE_I32, MOTOR_INFO_ACCESS_RW, {.i32 = -1},         {.i32 = 1}          },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.enc_direction),                MOTOR_INFO_TYPE_I32, MOTOR_INFO_ACCESS_RW, {.i32 = -1},                      {.i32 = 1}                     },
 	/* enc_offset */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.enc_offset),                   MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = -360.0f},    {.f32 = 360.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.enc_offset),                   MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = -360.0f},                 {.f32 = 360.0f}                },
 	/* elec_angle_bias */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.elec_angle_bias),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = -3.1416f},   {.f32 = 3.1416f}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.elec_angle_bias),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = -3.1416f},                {.f32 = 3.1416f}               },
 	/* pwm_freq_hz */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.pwm_freq_hz),                  MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 1000U},      {.u32 = 100000U}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.pwm_freq_hz),                  MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 1000U},                   {.u32 = 100000U}               },
 	/* dead_time_ns */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.dead_time_ns),                 MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 50.0f},      {.f32 = 5000.0f}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.dead_time_ns),                 MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 50.0f},                   {.f32 = 5000.0f}               },
 	/* shunt_resistance */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.shunt_resistance),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0001f},    {.f32 = 1.0f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.shunt_resistance),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0001f},                 {.f32 = 1.0f}                  },
 	/* current_amp_gain */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.current_amp_gain),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 1.0f},       {.f32 = 10000.0f}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.current_amp_gain),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 1.0f},                    {.f32 = 10000.0f}              },
 	/* peak_current */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.peak_current),                 MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},       {.f32 = 200.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.peak_current),                 MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},                    {.f32 = 200.0f}                },
 	/* max_speed */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.max_speed),                    MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 10.0f},      {.f32 = 1000.0f}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.max_speed),                    MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 10.0f},                   {.f32 = 1000.0f}               },
 	/* device_zero */
-	{(uint16_t)offsetof(motor_info_t, blocks.device.device_zero),                       MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = -12.566f},   {.f32 = 12.566f}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.device.device_zero),                       MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = -3.4028234663852886e38f}, {.f32 = 3.4028234663852886e38f}},
 	/* device_time */
-	{(uint16_t)offsetof(motor_info_t, blocks.device.device_time),                       MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 99999999U}  },
+	{(uint16_t)offsetof(motor_info_t, blocks.device.device_time),                       MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 99999999U}             },
 	/* can_id */
-	{(uint16_t)offsetof(motor_info_t, blocks.device.can_id),                            MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 1U},         {.u32 = 127U}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.device.can_id),                            MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 1U},                      {.u32 = 127U}                  },
 	/* can_baudrate */
-	{(uint16_t)offsetof(motor_info_t, blocks.device.can_baudrate),                      MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 10000U},     {.u32 = 8000000U}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.device.can_baudrate),                      MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 10000U},                  {.u32 = 8000000U}              },
 	/* can_timeout_s */
-	{(uint16_t)offsetof(motor_info_t, blocks.device.can_timeout_s),                     MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 60.0f}      },
+	{(uint16_t)offsetof(motor_info_t, blocks.device.can_timeout_s),                     MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 60.0f}                 },
 	/* can_fd_enable */
-	{(uint16_t)offsetof(motor_info_t, blocks.device.can_fd_enable),                     MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.device.can_fd_enable),                     MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* can_fd_baudrate */
-	{(uint16_t)offsetof(motor_info_t, blocks.device.can_fd_baudrate),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 100000U},    {.u32 = 8000000U}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.device.can_fd_baudrate),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 100000U},                 {.u32 = 8000000U}              },
 	/* uart_baudrate */
-	{(uint16_t)offsetof(motor_info_t, blocks.device.uart_baudrate),                     MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 1200U},      {.u32 = 8000000U}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.device.uart_baudrate),                     MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 1200U},                   {.u32 = 8000000U}              },
+	/* device_zero_reference */
+	{(uint16_t)offsetof(motor_info_t, blocks.device.device_zero_reference),             MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},                      {.u32 = 1297350657U}           },
 	/* kp_ld */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.kp_ld),                            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 1000.0f}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.kp_ld),                            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 1000.0f}               },
 	/* ki_ld */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.ki_ld),                            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 100000.0f}  },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.ki_ld),                            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 100000.0f}             },
 	/* kp_lq */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.kp_lq),                            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 1000.0f}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.kp_lq),                            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 1000.0f}               },
 	/* ki_lq */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.ki_lq),                            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 100000.0f}  },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.ki_lq),                            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 100000.0f}             },
 	/* integral_limit */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.integral_limit),                   MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 1000.0f}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.integral_limit),                   MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 1000.0f}               },
 	/* decoupling_gain */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.decoupling_gain),                  MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 5.0f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.decoupling_gain),                  MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 5.0f}                  },
 	/* comp_du_V */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.comp_du_V),                        MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 20.0f}      },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.comp_du_V),                        MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 20.0f}                 },
 	/* pwm_duty_max */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.pwm_duty_max),                     MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},       {.f32 = 0.99f}      },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.pwm_duty_max),                     MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},                    {.f32 = 0.99f}                 },
 	/* kp_s */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.kp_s),                             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 10000.0f}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.kp_s),                             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 10000.0f}              },
 	/* ki_s */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.ki_s),                             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 100000.0f}  },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.ki_s),                             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 100000.0f}             },
 	/* speed_integral_limit */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.speed_integral_limit),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 1000.0f}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.speed_integral_limit),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 1000.0f}               },
 	/* vff */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.vff),                              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 5.0f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.vff),                              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 5.0f}                  },
 	/* aff */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.aff),                              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 5.0f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.aff),                              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 5.0f}                  },
 	/* jerk_ff */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.jerk_ff),                          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 5.0f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.jerk_ff),                          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 5.0f}                  },
 	/* speed_filter_alpha */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.speed_filter_alpha),               MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 1.0f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.speed_filter_alpha),               MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 1.0f}                  },
 	/* speed_filter_enable */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.speed_filter_enable),              MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.speed_filter_enable),              MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* kp_p */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.kp_p),                             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 10000.0f}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.kp_p),                             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 10000.0f}              },
 	/* ki_p */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.ki_p),                             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 10000.0f}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.ki_p),                             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 10000.0f}              },
 	/* position_integral_limit */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.position_integral_limit),          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 1000.0f}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.position_integral_limit),          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 1000.0f}               },
 	/* position_filter_alpha */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.position_filter_alpha),            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 1.0f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.position_filter_alpha),            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 1.0f}                  },
 	/* position_filter_enable */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.position_filter_enable),           MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.position_filter_enable),           MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* following_error_limit */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.following_error_limit),            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 1000000.0f} },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.following_error_limit),            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 1000000.0f}            },
 	/* decouple_algo */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.decouple_algo),                    MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 2U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.decouple_algo),                    MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 2U}                    },
 	/* bemf_ff_enable */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.bemf_ff_enable),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.bemf_ff_enable),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* deadtime_comp_enable */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.deadtime_comp_enable),             MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.control.deadtime_comp_enable),             MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* pid_source_mask */
-	{(uint16_t)offsetof(motor_info_t, blocks.control.pid_source_mask),                  MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{(uint16_t)offsetof(motor_info_t, blocks.control.pid_source_mask),                  MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},                      {.u32 = 4294967295U}           },
 	/* protect_enable */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.protect_enable),              MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.protect_enable),              MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* over_current_A */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.over_current_A),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},       {.f32 = 1000.0f}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.over_current_A),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.1f},                    {.f32 = 1000.0f}               },
 	/* over_voltage_V */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.over_voltage_V),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 5.0f},       {.f32 = 120.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.over_voltage_V),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 5.0f},                    {.f32 = 120.0f}                },
 	/* under_voltage_V */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.under_voltage_V),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 60.0f}      },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.under_voltage_V),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 60.0f}                 },
 	/* over_speed_rad_s */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.over_speed_rad_s),            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 1.0f},       {.f32 = 20000.0f}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.over_speed_rad_s),            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 1.0f},                    {.f32 = 20000.0f}              },
 	/* position_following_error_p */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.position_following_error_p),  MOTOR_INFO_TYPE_I32, MOTOR_INFO_ACCESS_RW, {.i32 = 1},          {.i32 = 1000000}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.position_following_error_p),  MOTOR_INFO_TYPE_I32, MOTOR_INFO_ACCESS_RW, {.i32 = 1},                       {.i32 = 1000000}               },
 	/* pos_limit_min */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.pos_limit_min),               MOTOR_INFO_TYPE_I32, MOTOR_INFO_ACCESS_RW, {.i32 = -10000000},  {.i32 = 0}          },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.pos_limit_min),               MOTOR_INFO_TYPE_I32, MOTOR_INFO_ACCESS_RW, {.i32 = -10000000},               {.i32 = 0}                     },
 	/* pos_limit_max */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.pos_limit_max),               MOTOR_INFO_TYPE_I32, MOTOR_INFO_ACCESS_RW, {.i32 = 0},          {.i32 = 10000000}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.pos_limit_max),               MOTOR_INFO_TYPE_I32, MOTOR_INFO_ACCESS_RW, {.i32 = 0},                       {.i32 = 10000000}              },
 	/* ov_mid_v */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.ov_mid_v),                    MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 20.0f},      {.f32 = 100.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.ov_mid_v),                    MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 20.0f},                   {.f32 = 100.0f}                },
 	/* uv_mid_v */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.uv_mid_v),                    MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 5.0f},       {.f32 = 30.0f}      },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.uv_mid_v),                    MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 5.0f},                    {.f32 = 30.0f}                 },
 	/* ibus_over_A */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.ibus_over_A),                 MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 1.0f},       {.f32 = 200.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.ibus_over_A),                 MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 1.0f},                    {.f32 = 200.0f}                },
 	/* ibus_cont_A */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.ibus_cont_A),                 MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 1.0f},       {.f32 = 200.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.ibus_cont_A),                 MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 1.0f},                    {.f32 = 200.0f}                },
 	/* ibus_cont_time_s */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.ibus_cont_time_s),            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.5f},       {.f32 = 60.0f}      },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.ibus_cont_time_s),            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.5f},                    {.f32 = 60.0f}                 },
 	/* temp_fet_over_d */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.temp_fet_over_d),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 50.0f},      {.f32 = 120.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.temp_fet_over_d),             MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 50.0f},                   {.f32 = 120.0f}                },
 	/* temp_motor_over_d */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.temp_motor_over_d),           MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 50.0f},      {.f32 = 200.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.temp_motor_over_d),           MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 50.0f},                   {.f32 = 200.0f}                },
 	/* temp_motor_hot_d */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.temp_motor_hot_d),            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 50.0f},      {.f32 = 200.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.temp_motor_hot_d),            MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 50.0f},                   {.f32 = 200.0f}                },
 	/* temp_under_d */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.temp_under_d),                MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = -40.0f},     {.f32 = 10.0f}      },
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.temp_under_d),                MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = -40.0f},                  {.f32 = 10.0f}                 },
 	/* mask_critical1 */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.mask_critical1),              MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.mask_critical1),              MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 4294967295U}           },
 	/* mask_critical2 */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.mask_critical2),              MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.mask_critical2),              MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 4294967295U}           },
 	/* mask_exception1 */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.mask_exception1),             MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.mask_exception1),             MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 4294967295U}           },
 	/* mask_exception2 */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.mask_exception2),             MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.mask_exception2),             MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 4294967295U}           },
 	/* mask_warning1 */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.mask_warning1),               MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.mask_warning1),               MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 4294967295U}           },
 	/* mask_warning2 */
-	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.mask_warning2),               MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 4294967295U}},
+	{(uint16_t)offsetof(motor_info_t, blocks.protect_comm.mask_warning2),               MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 4294967295U}           },
 	/* mit_kp */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.mit_kp),                          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 10000.0f}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.mit_kp),                          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 10000.0f}              },
 	/* mit_kd */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.mit_kd),                          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 1000.0f}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.mit_kd),                          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 1000.0f}               },
 	/* mit_max_current */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.mit_max_current),                 MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 500.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.mit_max_current),                 MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 500.0f}                },
 	/* mit_feedforward_torque */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.mit_feedforward_torque),          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 500.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.mit_feedforward_torque),          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 500.0f}                },
 	/* force_kp */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.force_kp),                        MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 10000.0f}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.force_kp),                        MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 10000.0f}              },
 	/* force_ki */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.force_ki),                        MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 10000.0f}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.force_ki),                        MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 10000.0f}              },
 	/* force_limit */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.force_limit),                     MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 1000.0f}    },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.force_limit),                     MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 1000.0f}               },
 	/* force_control_enable */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.force_control_enable),            MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.force_control_enable),            MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* homing_method */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.homing_method),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 10U}        },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.homing_method),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 10U}                   },
 	/* homing_speed */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.homing_speed),                    MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.001f},     {.f32 = 500.0f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.homing_speed),                    MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.001f},                  {.f32 = 500.0f}                },
 	/* homing_offset */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.homing_offset),                   MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = -6.283f},    {.f32 = 6.283f}     },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.homing_offset),                   MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = -6.283f},                 {.f32 = 6.283f}                },
 	/* softstart_valid */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_valid),                 MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_valid),                 MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* softstart_enable */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_enable),                MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_enable),                MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* softstart_shape */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_shape),                 MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_shape),                 MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* softstart_duration */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_duration),              MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 1U},         {.u32 = 1000000U}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_duration),              MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 1U},                      {.u32 = 1000000U}              },
 	/* softstart_pos_rate */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_pos_rate),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 10000.0f}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_pos_rate),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 10000.0f}              },
 	/* softstart_vel_rate */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_vel_rate),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 100000.0f}  },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_vel_rate),              MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 100000.0f}             },
 	/* softstart_torque_rate */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_torque_rate),           MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 10000.0f}   },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_torque_rate),           MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 10000.0f}              },
 	/* softstart_current_rate */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_current_rate),          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},       {.f32 = 100000.0f}  },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.softstart_current_rate),          MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = 0.0f},                    {.f32 = 100000.0f}             },
 	/* cogging_comp_enable */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.cogging_comp_enable),             MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},         {.u32 = 1U}         },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.cogging_comp_enable),             MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* cogging_comp_gain */
-	{(uint16_t)offsetof(motor_info_t, blocks.advanced.cogging_comp_gain),               MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = -1.5f},      {.f32 = 1.5f}       },
+	{(uint16_t)offsetof(motor_info_t, blocks.advanced.cogging_comp_gain),               MOTOR_INFO_TYPE_F32, MOTOR_INFO_ACCESS_RW, {.f32 = -1.5f},                   {.f32 = 1.5f}                  },
 };
 
 static const motor_info_param_desc_t *motor_info_find_desc(uint16_t pid)

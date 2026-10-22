@@ -1809,12 +1809,23 @@ static jm_err_e app_param_commit(const motor_param_t *shadow)
 	motor_loop_t *m = motor_loop_get();
 	const motor_param_t *old = &usr.motor_param[M1];
 	bool enc_changed, coord_changed, eff_changed;
+	float zero;
 	uint32_t primask = __get_PRIMASK();
 	__disable_irq();
 	enc_changed = shadow->encoder_param.enc_offset != old->encoder_param.enc_offset ||
 		shadow->encoder_param.enc_direction != old->encoder_param.enc_direction;
 	coord_changed = enc_changed || shadow->gearbox_param.gear_ratio != old->gearbox_param.gear_ratio;
 	eff_changed = shadow->gearbox_param.gear_efficiency != old->gearbox_param.gear_efficiency;
+	zero = m->position.zero;
+	if (shadow->gearbox_param.gear_ratio != old->gearbox_param.gear_ratio)
+	{
+		zero *= m->position.gear_ratio / shadow->gearbox_param.gear_ratio;
+		if (m->position.configured && !app_float_is_finite(zero))
+		{
+			__set_PRIMASK(primask);
+			return JM_ERR_OUT_OF_RANGE;
+		}
+	}
 	if (m->position_config_busy)
 	{
 		__set_PRIMASK(primask);
@@ -1838,6 +1849,7 @@ static jm_err_e app_param_commit(const motor_param_t *shadow)
 		info->blocks.motor_calib.gear_efficiency = shadow->gearbox_param.gear_efficiency;
 		info->blocks.motor_calib.enc_offset = shadow->encoder_param.enc_offset;
 		info->blocks.motor_calib.enc_direction = shadow->encoder_param.enc_direction;
+		info->blocks.device.device_zero = zero;
 	}
 #endif
 	if (enc_changed)
@@ -1851,7 +1863,11 @@ static jm_err_e app_param_commit(const motor_param_t *shadow)
 	}
 	if (coord_changed)
 	{
-		motor_loop_position_reload(shadow->gearbox_param.gear_ratio, m->position.zero, m->position.saved);
+		bool saved = m->position.saved && shadow->gearbox_param.gear_ratio == m->position.gear_ratio;
+		motor_loop_position_reload(shadow->gearbox_param.gear_ratio, zero, m->position.zero_reference, saved);
+#if defined(USE_DEV_FLASH)
+		motor_info_storage_get()->blocks.device.device_zero = m->position.zero;
+#endif
 		s_pp_last_seq_valid = 0u;
 	}
 	__set_PRIMASK(primask);
@@ -2422,6 +2438,12 @@ static void app_position_sync_info(uint16_t pid)
 		return;
 	}
 	usr.motor_param[M1].gearbox_param.gear_ratio = info->blocks.motor_calib.gear_ratio;
+	if (pid == MOTOR_INFO_PID_DEVICE_ZERO)
+		info->blocks.device.device_zero_reference = m->position.source == MOTOR_POSITION_SOURCE_ABSOLUTE ?
+			MOTOR_POSITION_REF_ABSOLUTE : MOTOR_POSITION_REF_SINGLE_TURN;
+	else if (pid == MOTOR_INFO_PID_GEAR_RATIO)
+		info->blocks.device.device_zero = m->position.zero *
+			(m->position.gear_ratio / info->blocks.motor_calib.gear_ratio);
 	if (pid == MOTOR_INFO_PID_ENC_OFFSET || pid == MOTOR_INFO_PID_ENC_DIRECTION)
 	{
 		m->position.ready = false;
@@ -2434,7 +2456,9 @@ static void app_position_sync_info(uint16_t pid)
 				info->blocks.motor_calib.enc_direction ? (int8_t)info->blocks.motor_calib.enc_direction : 1);
 	}
 	motor_loop_position_reload(info->blocks.motor_calib.gear_ratio,
-		info->blocks.device.device_zero, false);
+		info->blocks.device.device_zero, info->blocks.device.device_zero_reference, false);
+	if (m->position.configured)
+		info->blocks.device.device_zero = m->position.zero;
 	s_pp_last_seq_valid = 0u;
 	__set_PRIMASK(primask);
 }
@@ -2461,6 +2485,10 @@ static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, u
 			return e;
 		if ((param_id == MOTOR_INFO_PID_DEVICE_ZERO || param_id == MOTOR_INFO_PID_GEAR_RATIO ||
 			param_id == MOTOR_INFO_PID_GEAR_EFFICIENCY || param_id == MOTOR_INFO_PID_ENC_OFFSET) && !app_float_is_finite(jm_rd_f32(value4)))
+			return JM_ERR_OUT_OF_RANGE;
+		if (param_id == MOTOR_INFO_PID_GEAR_RATIO && motor_loop_get()->position.configured &&
+			!app_float_is_finite(motor_loop_get()->position.zero *
+			(motor_loop_get()->position.gear_ratio / jm_rd_f32(value4))))
 			return JM_ERR_OUT_OF_RANGE;
 	}
 
@@ -2538,7 +2566,8 @@ static jm_err_e app_motor_info_save(uint8_t flags)
 	{
 		motor_loop_get()->position.saved =
 			motor_loop_get()->position.configured &&
-			motor_loop_get()->position.zero == motor_info_storage_get()->blocks.device.device_zero;
+			motor_loop_get()->position.zero == motor_info_storage_get()->blocks.device.device_zero &&
+			motor_loop_get()->position.zero_reference == motor_info_storage_get()->blocks.device.device_zero_reference;
 		return JM_ERR_OK;
 	}
 	/* 详细错误码映射:
@@ -2578,7 +2607,8 @@ static jm_err_e app_position_config(const uint8_t *pl, uint16_t len, uint8_t out
 	motor_loop_t *m = motor_loop_get();
 	motor_info_t *info = motor_info_storage_get();
 	uint8_t op;
-	float value = 0.0f, zero = 0.0f;
+	float value = 0.0f;
+	motor_position_zero_plan_t plan;
 	uint32_t primask;
 	jm_err_e e;
 	if (pl == NULL || len == 0u)
@@ -2612,7 +2642,7 @@ static jm_err_e app_position_config(const uint8_t *pl, uint16_t len, uint8_t out
 			__set_PRIMASK(primask);
 			return e;
 		}
-		if (!motor_position_zero_candidate(&m->position, op == 1u, value, &zero))
+		if (!motor_position_prepare_zero(&m->position, op == 1u, value, &plan))
 		{
 			__set_PRIMASK(primask);
 			return JM_ERR_STATE_DENY;
@@ -2620,11 +2650,12 @@ static jm_err_e app_position_config(const uint8_t *pl, uint16_t len, uint8_t out
 		m->position_config_busy = true;
 		memcpy(&staged, info, sizeof(staged));
 		__set_PRIMASK(primask);
-		if (motor_info_write_f32(&staged, MOTOR_INFO_PID_DEVICE_ZERO, zero) != MOTOR_INFO_DISPATCH_OK)
+		if (motor_info_write_f32(&staged, MOTOR_INFO_PID_DEVICE_ZERO, plan.zero) != MOTOR_INFO_DISPATCH_OK)
 		{
 			m->position_config_busy = false;
 			return JM_ERR_OUT_OF_RANGE;
 		}
+		staged.blocks.device.device_zero_reference = plan.reference;
 		if (!JM_RATE_CHECK(&s_last_tick_motor_info_s, JM_RATE_MIN_INTERVAL_MOTOR_INFO_S_MS))
 		{
 			m->position_config_busy = false;
@@ -2648,16 +2679,15 @@ static jm_err_e app_position_config(const uint8_t *pl, uint16_t len, uint8_t out
 		}
 		primask = __get_PRIMASK();
 		__disable_irq();
-		info->blocks.device.device_zero = zero;
-		motor_loop_position_reload(m->position.gear_ratio, zero, true);
-		m->position.valid = m->position.ready;
-		motor_loop_position_resync();
+		info->blocks.device.device_zero = plan.zero;
+		info->blocks.device.device_zero_reference = plan.reference;
+		motor_loop_position_commit_zero(&plan);
 		s_pp_last_seq_valid = 0u;
 		m->position_config_busy = false;
 		__set_PRIMASK(primask);
 #else
 		(void)staged;
-		(void)zero;
+		(void)plan;
 		return JM_ERR_NOT_SUPPORTED;
 #endif
 	}
@@ -2778,6 +2808,10 @@ static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
 				return e;
 			if ((pid == MOTOR_INFO_PID_DEVICE_ZERO || pid == MOTOR_INFO_PID_GEAR_RATIO ||
 				pid == MOTOR_INFO_PID_GEAR_EFFICIENCY || pid == MOTOR_INFO_PID_ENC_OFFSET) && !app_float_is_finite(jm_rd_f32(&values[i * 4u])))
+				return JM_ERR_OUT_OF_RANGE;
+			if (pid == MOTOR_INFO_PID_GEAR_RATIO && motor_loop_get()->position.configured &&
+				!app_float_is_finite(motor_loop_get()->position.zero *
+				(motor_loop_get()->position.gear_ratio / jm_rd_f32(&values[i * 4u]))))
 				return JM_ERR_OUT_OF_RANGE;
 		}
 	}

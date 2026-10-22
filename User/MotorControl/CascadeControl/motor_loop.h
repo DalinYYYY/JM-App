@@ -93,9 +93,11 @@ void motor_loop_position_resync(void);
  * @param ratio 减速比，无量纲，由参数入口保证有限且 >=1。
  * @param zero 输出轴零位偏移，rad。
  * @param saved 当前零位的保存状态，不决定坐标是否可用于控制。
- * @note 调用约束同 motor_loop_position_resync；位置限位随零位差值平移。
+ * @param reference 保存零位的参考类型，MOTOR_POSITION_REF_*。
+ * @note 调用约束同 motor_loop_position_resync；位置限位随实际坐标变化平移。
  */
-void motor_loop_position_reload(float ratio, float zero, bool saved);
+void motor_loop_position_reload(float ratio, float zero, uint32_t reference, bool saved);
+void motor_loop_position_commit_zero(const motor_position_zero_plan_t *plan);
 
 /**
  * @brief 暂停使用旧采样坐标，保留配置零位，下次稳定更新后自动恢复。

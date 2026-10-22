@@ -48,9 +48,10 @@ typedef struct dev_eeprom {
 ''',
     'motor_loop.h': '''#pragma once
 #include <stdbool.h>
+#include "motor_position.h"
 typedef struct { unsigned unused; } host_smooth_t;
 typedef struct { host_smooth_t smooth_cfg; } host_transition_t;
-typedef struct { bool position_config_busy; struct { host_transition_t trans_mgr; } sys; } host_loop_t;
+typedef struct { bool position_config_busy; motor_position_t position; struct { host_transition_t trans_mgr; } sys; } host_loop_t;
 host_loop_t *motor_loop_get(void);
 void motor_loop_position_invalidate(bool reset);
 ''',
@@ -76,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix='jointmotor-readonly-') as work:
     exe = out / 'readonly.exe'
     args = [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
             '-Wno-unused-function', '-Wno-unused-const-variable', '-D_CRT_SECURE_NO_WARNINGS',
-            '-DJM_BOARD_SFOC_V2', '-I' + str(out)]
+            '-DJM_BOARD_V1', '-I' + str(out)]
     args += ['-I' + str(root / d) for d in dirs]
     args += [str(Path(__file__).with_name('test_motor_info_readonly.c'))]
     args += [str(root / s) for s in sources] + ['-o', str(exe)]

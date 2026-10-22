@@ -56,7 +56,7 @@ int main(void)
     assert(motor_info_storage_init() == MOTOR_INFO_STORAGE_OK);
     motor_info_t *cfg = motor_info_storage_get();
     assert(sizeof(*cfg) == 1024u && cfg->blocks.system.save_count == 1u);
-    const uint16_t readonly[] = {0u, 4u, 5u, 16u, 127u};
+    const uint16_t readonly[] = {0u, 4u, 5u, 16u, 56u, 127u};
     motor_info_t before = *cfg;
     uint8_t raw[8] = {0}, type, len;
     for (unsigned i = 0; i < sizeof(readonly) / sizeof(readonly[0]); i++) {
@@ -76,7 +76,7 @@ int main(void)
     gains[1] = 5.0f;
     assert(app_motor_info_write_bulk(64u, 2u, (uint8_t *)gains, sizeof(gains)) == JM_ERR_OK);
     assert(cfg->blocks.control.kp_ld == gains[0]);
-    puts("PASS five readonly fields reject single/bulk writes and single reset; rejected batches change no bytes");
+    puts("PASS readonly fields including zero reference reject single/bulk writes and single reset; rejected batches change no bytes");
 
     cfg->blocks.system.total_runtime_s = 77u;
     uint32_t count = cfg->blocks.system.save_count;

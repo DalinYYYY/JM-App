@@ -40,6 +40,18 @@ motor_loop_t s_motor_loop;
 
 static void motor_loop_sync_state(motor_loop_t *m);
 
+#if defined(USE_DEV_FLASH)
+/** @brief 旧累计零位仅迁移 RAM，不在启动时反复固化；saved 报告迁移后未保存。 */
+static void motor_loop_position_load(motor_loop_t *m, motor_info_t *info)
+{
+	motor_position_init_reference(&m->position, usr.motor_param[M1].gearbox_param.gear_ratio,
+		info->blocks.device.device_zero, info->blocks.device.device_zero_reference,
+		info->blocks.system.save_count != 0u);
+	if (m->position.configured)
+		info->blocks.device.device_zero = m->position.zero;
+}
+#endif
+
 /** @brief 获取全局电机三环控制上下文 */
 motor_loop_t *motor_loop_get(void)
 {
@@ -117,12 +129,7 @@ void motor_loop_init(float current_freq_hz)
 	// 底层电机设备（真实硬件 或 虚拟 dq 物理模型，由 select 头决定）
 	dev_motor_init(&m->motor, DEV_MOTOR_1, motor_loop_current_cb, motor_loop_ele_radian_cb);
 #if defined(USE_DEV_FLASH)
-	{
-		const motor_info_t *info = motor_info_storage_get();
-		motor_position_init(&m->position, param->gearbox_param.gear_ratio,
-			info->blocks.device.device_zero,
-			info->blocks.system.save_count != 0u);
-	}
+	motor_loop_position_load(m, motor_info_storage_get());
 #else
 	motor_position_init(&m->position, param->gearbox_param.gear_ratio, 0.0f, false);
 #endif
@@ -204,7 +211,9 @@ static void motor_loop_update_feedback(motor_loop_t *m, cascade_fb_t *fb, bool u
 	// 按固定 dt 递推, 错峰位置拍(POS_BEAT=4)不得再触发速度解算(否则间隔变为
 	// 4/1/5 拍交替 → PLL dt 失配纹波)。位置拍仅做多圈累计, fb->vel 用上一速度
 	// 拍结果(≤500µs 旧, 位置环 5Hz 带宽下可忽略)。
-	if (update_pos)
+	/* 未来绝对多圈适配器向 mt->update() 提交完整样本；此处不得用单路回退覆盖它。
+	 * 能力依据实际有效样本，不能仅凭 cfg.mode 或软件 turns!=0 判断。 */
+	if (update_pos && !mt->absolute_valid)
 		mt->update_single(mt, mp->mechanical_angle); // 多圈位置解算（单编码器/软件累圈）
 	if (update_vel)
 		mp->update(mp, MOTION_TYPE_ELE_VEL_RADIAN, mp->mechanical_angle);
@@ -214,11 +223,23 @@ static void motor_loop_update_feedback(motor_loop_t *m, cascade_fb_t *fb, bool u
 		bool settled = true;
 #if (MOTOR_LOOP_ENABLE_DEV_DRIVER)
 		uint16_t settle = mt->cfg.settle_ticks ? mt->cfg.settle_ticks : 1000u;
-		settled = mt->pos_settle_ticks >= settle;
+		settled = mt->absolute_valid || mt->pos_settle_ticks >= settle;
 #endif
+		motor_position_source_e source = mt->absolute_valid ?
+			MOTOR_POSITION_SOURCE_ABSOLUTE : MOTOR_POSITION_SOURCE_SINGLE_TURN;
+		bool source_changed = source != m->position.source;
+		/* 反馈能力变化只能停机后重建；运行中先使坐标无效，由现有门控退出位置模式。
+		 * NVM 事务期间也不切换坐标或清目标，避免破坏失败回滚语义。 */
+		if (source_changed && (m->position_config_busy || m->sys.top_state == TOP_FSM_RUN ||
+			m->sys.top_state == TOP_FSM_CALIB))
+			settled = false;
+		else
+			motor_position_set_source(&m->position, source);
 		motor_position_update(&m->position, mt->get_position(mt),
-			m->motor.encoder.mechanical_angle * (3.14159265358979f / 180.0f),
+			mt->last_single_rad, /* 与累计角同拍，不能混入更晚刷新的一帧机械相位。 */
 			mp->slide_rad_s, settled);
+		if (source_changed && m->position.source == source && m->position.valid)
+			motor_loop_position_resync();
 	}
 	/* PID 反馈仍使用电机侧 rad，与关节反馈使用同一设备零位。 */
 	fb->pos = m->position.pos * m->position.gear_ratio;
@@ -465,21 +486,37 @@ void motor_loop_position_resync(void)
 	motor_observer_position_resync(m);
 }
 
-/** @brief 按新减速比和零位重新投影累计角，平移已有位置限位并同步控制快照。 */
-void motor_loop_position_reload(float ratio, float zero, bool saved)
+/** @brief 按实际坐标变化平移软限位；单圈零位差不包含被重建的整数圈。 */
+static void motor_loop_position_shift_limits(float previous, float scale)
 {
 	motor_position_t *p = &s_motor_loop.position;
-	float shift = zero - p->zero;
-	fault_mgr_get_cfg()->soft_limit_min_rad -= shift;
-	fault_mgr_get_cfg()->soft_limit_max_rad -= shift;
-	p->gear_ratio = ratio;
-	p->inv_ratio = 1.0f / ratio;
-	p->zero = zero;
-	p->configured = isfinite(zero) != 0;
-	p->saved = p->configured && saved;
-	p->pos = p->raw_motor * p->inv_ratio - zero;
-	p->vel = s_motor_loop.motor.motor_param.slide_rad_s * p->inv_ratio;
-	p->valid = p->ready && p->configured && isfinite(p->pos) && isfinite(p->vel);
+	if (isfinite(previous) && isfinite(p->pos))
+	{
+		fault_mgr_get_cfg()->soft_limit_min_rad =
+			(fault_mgr_get_cfg()->soft_limit_min_rad - previous) * scale + p->pos;
+		fault_mgr_get_cfg()->soft_limit_max_rad =
+			(fault_mgr_get_cfg()->soft_limit_max_rad - previous) * scale + p->pos;
+	}
+}
+
+/** @brief 配置热同步；参考类型不得由主机写入，来源由固件维护。 */
+void motor_loop_position_reload(float ratio, float zero, uint32_t reference, bool saved)
+{
+	motor_position_t *p = &s_motor_loop.position;
+	float previous = p->pos;
+	float scale = p->gear_ratio / ratio;
+	p->vel = s_motor_loop.motor.motor_param.slide_rad_s / ratio;
+	motor_position_reconfigure(p, ratio, zero, reference, saved);
+	motor_loop_position_shift_limits(previous, scale);
+	motor_loop_position_resync();
+}
+
+/** @brief 存储成功后用同一采样快照提交零位，保留 IO 期间位移。 */
+void motor_loop_position_commit_zero(const motor_position_zero_plan_t *plan)
+{
+	float previous = s_motor_loop.position.pos;
+	motor_position_commit_zero(&s_motor_loop.position, plan);
+	motor_loop_position_shift_limits(previous, 1.0f);
 	motor_loop_position_resync();
 }
 

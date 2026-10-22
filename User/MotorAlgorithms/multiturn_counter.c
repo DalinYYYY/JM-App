@@ -65,6 +65,7 @@ static float circular_dist(float a, float b)
  */
 static float multiturn_soft(multiturn_t *pobj, float mechanical_angle)
 {
+	pobj->absolute_valid = false;
 	uint16_t settle = (pobj->cfg.settle_ticks != 0u)
 						  ? pobj->cfg.settle_ticks
 						  : MT_DEFAULT_SETTLE_TICKS;
@@ -119,6 +120,11 @@ static float multiturn_nonius(multiturn_t *pobj, const float *gear_angles, uint8
 {
 	const multiturn_config_t *cfg = &pobj->cfg;
 	uint16_t Nm = cfg->gear_teeth[0];
+	if (Nm == 0u)
+	{
+		pobj->absolute_valid = false;
+		return NAN;
+	}
 
 	/* 主齿轮单圈位置 θm [0,1) */
 	int8_t dir_m = (cfg->gear_dir[0] != 0) ? cfg->gear_dir[0] : 1;
@@ -138,6 +144,11 @@ static float multiturn_nonius(multiturn_t *pobj, const float *gear_angles, uint8
 		int8_t dir = (cfg->gear_dir[i + 1u] != 0) ? cfg->gear_dir[i + 1u] : 1;
 		theta_s[i] = normalize_angle((float)dir * gear_angles[i + 1u]) / 360.0f;
 		teeth_s[i] = cfg->gear_teeth[i + 1u];
+		if (teeth_s[i] == 0u || period > INT32_MAX / teeth_s[i])
+		{
+			pobj->absolute_valid = false;
+			return NAN;
+		}
 		period *= (int32_t)teeth_s[i]; /* 量程 = 各副齿轮齿数之积 */
 	}
 
@@ -165,6 +176,8 @@ static float multiturn_nonius(multiturn_t *pobj, const float *gear_angles, uint8
 	pobj->turns = best_turns;
 	pobj->multiturn_position = ((float)best_turns + theta_m) * MT_2PI;
 	pobj->position = pobj->multiturn_position;
+	pobj->last_single_rad = theta_m * MT_2PI;
+	pobj->absolute_valid = isfinite(pobj->position) != 0;
 	return pobj->multiturn_position;
 }
 
@@ -181,7 +194,18 @@ static float multiturn_nonius(multiturn_t *pobj, const float *gear_angles, uint8
 static float multiturn_update(multiturn_t *pobj, const float *gear_angles, uint8_t count)
 {
 	if (pobj == NULL || gear_angles == NULL || count < 1u)
+	{
+		if (pobj != NULL) pobj->absolute_valid = false;
 		return 0.0f;
+	}
+	for (uint8_t i = 0u; i < count && i < MULTITURN_GEAR_MAX; i++)
+	{
+		if (!isfinite(gear_angles[i]))
+		{
+			pobj->absolute_valid = false;
+			return NAN;
+		}
+	}
 
 	switch (pobj->cfg.mode)
 	{
@@ -191,9 +215,13 @@ static float multiturn_update(multiturn_t *pobj, const float *gear_angles, uint8
 			return multiturn_soft(pobj, gear_angles[0]); /* 副齿轮缺失则回退软件累圈 */
 
 		case MULTITURN_MODE_NONIUS_3GEAR:
-			/* 三齿轮模式：齐全(>=3)用双游标，缺一路(==2)自动退化为单游标 */
+			/* 缺一路仍输出单游标诊断值，但量程已缩小，不能声明完整绝对圈号有效。 */
 			if (count >= 2u)
-				return multiturn_nonius(pobj, gear_angles, count);
+			{
+				float position = multiturn_nonius(pobj, gear_angles, count);
+				if (count < 3u) pobj->absolute_valid = false;
+				return position;
+			}
 			return multiturn_soft(pobj, gear_angles[0]);
 
 		case MULTITURN_MODE_SOFT:
@@ -229,6 +257,8 @@ static int32_t multiturn_get_turns(multiturn_t *pobj)
 /** @brief 清零多圈位置，保留上一单圈角与稳定等待状态以保持增量连续。 */
 static void multiturn_reset_position(multiturn_t *pobj)
 {
+	/* 可靠绝对值不能因扫频/设零的本次启动操作而清零。 */
+	if (pobj->absolute_valid) return;
 	/* 保留 last_single_rad 与 settle 状态: 下一拍增量连续, 不引入过零跳变 */
 	pobj->position = 0.0f;
 	pobj->turns = 0;

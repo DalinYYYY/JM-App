@@ -34,7 +34,7 @@ shunt_resistance,电流采样电阻 Rsh,MotorCalibParam,RW,float,0.01,0.0001,1,o
 current_amp_gain,电流放大增益 G,MotorCalibParam,RW,float,50,1,10000,,0x0080,42,电流采样运放增益 电流计算依赖
 peak_current,峰值电流 Ipk,MotorCalibParam,RW,float,3.7,0.1,200,A,0x0080,43,电机峰值电流限幅 切换电机型号需同步
 max_speed,最大转速 ωmax,MotorCalibParam,RW,float,200,10,1000,rad/s,0x0080,44,电机最大转速限幅 切换电机型号需同步
-device_zero,关节零位偏移,DeviceParam,RW,float,0,-12.566,12.566,rad,0x0100,48,输出轴零位偏移 0为合法默认值 上电角度除以减速比后减去此值
+device_zero,关节零位偏移,DeviceParam,RW,float,0,-3.4028234663852886e38,3.4028234663852886e38,rad,0x0100,48,输出轴rad 单圈源保存机械相位除以减速比 绝对多圈源保留完整偏移 参考类型由固件维护
 device_time,设备生产日期,DeviceParam,RW,uint32_t,0,0,99999999,,0x0100,49,设备生产日期 YYYYMMDD格式
 can_id,CAN节点ID,DeviceParam,RW,uint32_t,1,1,127,,0x0100,50,CAN节点ID 0保留为广播
 can_baudrate,CAN波特率,DeviceParam,RW,uint32_t,1000000,10000,8000000,bps,0x0100,51,CAN经典帧波特率
@@ -42,6 +42,7 @@ can_timeout_s,CAN通信超时,DeviceParam,RW,float,0.5,0,60,s,0x0100,52,CAN通�
 can_fd_enable,CAN FD使能,DeviceParam,RW,u32_bool,0,0,1,,0x0100,53,CAN FD使能 0传统CAN 1:CAN FD
 can_fd_baudrate,CAN FD数据波特率,DeviceParam,RW,uint32_t,8000000,100000,8000000,bps,0x0100,54,CAN FD数据段波特率
 uart_baudrate,UART波特率,DeviceParam,RW,uint32_t,115200,1200,8000000,bps,0x0100,55,UART串口波特率
+device_zero_reference,零位参考类型,DeviceParam,RO,uint32_t,0,0,1297350657,,0x0100,56,固件维护 0为单圈相位 0x4D540001为可靠绝对多圈参考 旧预留字段保持偏移兼容
 kp_ld,d轴比例增益 Kp_d,ControlParam,RW,float,0.5,0,1000,V/A,0x0140,64,电流环d轴P增益 autotune默认Kp=ωc·Ld
 ki_ld,d轴积分增益 Ki_d,ControlParam,RW,float,10,0,100000,V/(A·s),0x0140,65,电流环d轴I增益 autotune默认Ki=ωc·R
 kp_lq,q轴比例增益 Kp_q,ControlParam,RW,float,0.5,0,1000,V/A,0x0140,66,电流环q轴P增益 autotune默认Kp=ωc·Lq

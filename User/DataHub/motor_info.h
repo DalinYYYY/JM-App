@@ -1,7 +1,7 @@
 /**
  * @file    motor_info.h
  * @brief   MotorInfo 配置参数 API 接口（1024B 整块空间）
- * @date    2026-10-15
+ * @date    2026-10-22
  *
  * @warning 【自动生成文件，请勿手动修改】
  *          本文件由脚本 motor_info_generate.py 根据 motor_info.csv 自动生成，
@@ -40,8 +40,8 @@ extern "C"
 #endif
 
 /* ===== 自动生成元信息 ===== */
-#define MOTOR_INFO_GEN_DATE      "2026-10-15"
-#define MOTOR_INFO_PARAM_COUNT   113
+#define MOTOR_INFO_GEN_DATE      "2026-10-22"
+#define MOTOR_INFO_PARAM_COUNT   114
 #define MOTOR_INFO_VERSION_MAJOR 1
 #define MOTOR_INFO_VERSION_MINOR 0
 
@@ -135,19 +135,20 @@ extern "C"
 
 	/**
  * @brief   设备参数（CAN/UART）
- * @details 块大小 64B，已用 32B，预留 32B
+ * @details 块大小 64B，已用 36B，预留 28B
  */
 	typedef struct __ALIGNED_8
 	{
-		float device_zero;        /* 关节零位偏移 (rad)  [输出轴零位偏移 0为合法默认值 上电角度除以减速比后减去此值] */
-		uint32_t device_time;     /* 设备生产日期  [设备生产日期 YYYYMMDD格式] */
-		uint32_t can_id;          /* CAN节点ID  [CAN节点ID 0保留为广播] */
-		uint32_t can_baudrate;    /* CAN波特率 (bps)  [CAN经典帧波特率] */
-		float can_timeout_s;      /* CAN通信超时 (s)  [CAN通信超时 超过判失效 0禁用超时] */
-		uint32_t can_fd_enable;   /* CAN FD使能  [CAN FD使能 0传统CAN 1:CAN FD] */
-		uint32_t can_fd_baudrate; /* CAN FD数据波特率 (bps)  [CAN FD数据段波特率] */
-		uint32_t uart_baudrate;   /* UART波特率 (bps)  [UART串口波特率] */
-		uint32_t reserved[8];     /* 预留 32B */
+		float device_zero;              /* 关节零位偏移 (rad)  [输出轴rad 单圈源保存机械相位除以减速比 绝对多圈源保留完整偏移 参考类型由固件维护] */
+		uint32_t device_time;           /* 设备生产日期  [设备生产日期 YYYYMMDD格式] */
+		uint32_t can_id;                /* CAN节点ID  [CAN节点ID 0保留为广播] */
+		uint32_t can_baudrate;          /* CAN波特率 (bps)  [CAN经典帧波特率] */
+		float can_timeout_s;            /* CAN通信超时 (s)  [CAN通信超时 超过判失效 0禁用超时] */
+		uint32_t can_fd_enable;         /* CAN FD使能  [CAN FD使能 0传统CAN 1:CAN FD] */
+		uint32_t can_fd_baudrate;       /* CAN FD数据波特率 (bps)  [CAN FD数据段波特率] */
+		uint32_t uart_baudrate;         /* UART波特率 (bps)  [UART串口波特率] */
+		uint32_t device_zero_reference; /* 零位参考类型  [固件维护 0为单圈相位 0x4D540001为可靠绝对多圈参考 旧预留字段保持偏移兼容] */
+		uint32_t reserved[7];           /* 预留 28B */
 	} DeviceParam_t;
 
 	/**
@@ -310,6 +311,7 @@ extern "C"
 #define MOTOR_INFO_PID_CAN_FD_ENABLE                53u
 #define MOTOR_INFO_PID_CAN_FD_BAUDRATE              54u
 #define MOTOR_INFO_PID_UART_BAUDRATE                55u
+#define MOTOR_INFO_PID_DEVICE_ZERO_REFERENCE        56u
 #define MOTOR_INFO_PID_KP_LD                        64u
 #define MOTOR_INFO_PID_KI_LD                        65u
 #define MOTOR_INFO_PID_KP_LQ                        66u
