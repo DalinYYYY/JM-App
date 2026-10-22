@@ -146,6 +146,7 @@ typedef struct
 	float vel;                 // 目标速度(rad/s)
 	float accel;               // 参考加速度(rad/s²) 解析生成(PV斜坡/过渡导数/扫频)，速度环惯量前馈用
 	float current_lim;         // 可选运行期电流限幅(A)，0=电机峰值限幅
+	float speed_lim;           // 可选运行期限速(rad/s)，0=max_speed；与 vel 使用相同轴侧
 	float torque;              // 目标力矩(N·m)
 	float id;                  // 目标d轴电流(A)
 	float iq;                  // 目标q轴电流(A)

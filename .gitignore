@@ -56,6 +56,10 @@ User/Tools/TwinMotor
 UserRead/
 
 User/MotorControl/tests/*
+!User/MotorControl/tests/run_speed_limit.py
+!User/MotorControl/tests/test_speed_limit.c
+!User/MotorControl/tests/test_torque_startup.c
+!User/MotorControl/tests/speed_limit_host_stubs.h
 User/MotorCalibration/tests/*
 
 Test/

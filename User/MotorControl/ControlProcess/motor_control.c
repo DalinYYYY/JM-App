@@ -96,6 +96,7 @@ void motor_ctrl_dispatch(motor_ctrl_t *ctrl)
 	 * （过渡混合期间的加速度由 transition_update 解析覆盖）*/
 	ctrl->ref.accel = 0.0f;
 	ctrl->ref.current_lim = 0.0f;
+	ctrl->ref.speed_lim = 0.0f;
 
 	motor_mode_fn handler = s_mode_table[ctrl->run_state];
 	if (handler != NULL)

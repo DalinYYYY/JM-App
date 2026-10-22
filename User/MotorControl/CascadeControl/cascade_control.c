@@ -12,6 +12,7 @@
  */
 
 #include "cascade_control.h"
+#include "motor_speed_limit.h"
 #include "motor_loop_config.h" /* MOTOR_LOOP_POS_DEADBAND_EN: 位置误差死区开关 */
 #include "friction_comp.h"     /* friction_comp_current: 摩擦前馈（模块内可裁剪） */
 #include "cogging_comp.h"      /* cogging_comp_current: 齿槽前馈（模块内可裁剪） */
@@ -164,11 +165,37 @@ static float cascade_velocity_calculate(cascade_ctrl_t *c, motor_pid_profile_id_
 		feedforward, c->dt_vel);
 }
 
+/** @brief 限速增益不随扭矩请求放大；有效惯量进一步限制响应带宽。 */
+static float cascade_speed_limit_gain(const cascade_ctrl_t *c, const motor_ref_t *ref,
+	float max_speed, float current_limit)
+{
+	const pid_param_t *profile = motor_pid_profile_get(ref->vel_profile);
+	float gain = current_limit / (0.25f * max_speed);
+	if (profile != NULL && motor_speed_limit_is_finite(profile->kp) && profile->kp > 0.0f && profile->kp < gain)
+		gain = profile->kp;
+	if (motor_speed_limit_is_finite(c->param->motor_base.inertia) && c->param->motor_base.inertia > 0.0f &&
+	    motor_speed_limit_is_finite(c->param->motor_base.kt) && c->param->motor_base.kt > 0.0f)
+	{
+		/* 10 ms 机械响应时间，避免用空载小惯量放大限速环带宽。 */
+		float model_gain = c->param->motor_base.inertia / (c->param->motor_base.kt * 0.010f);
+		if (model_gain < gain) gain = model_gain;
+	}
+	return gain;
+}
+
 /** @brief 运行速度环 + 入环分发，输出 dq 电流参考 */
 void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascade_fb_t *fb, cascade_out_t *out)
 {
 	motor_param_t *p = c->param;
 	float kt = (p)->motor_base.kt;
+	float max_speed = motor_speed_limit_effective(p->motor_base.max_speed, ref->speed_lim);
+	out->id_ref = 0.0f;
+	out->iq_ref = 0.0f;
+	if (max_speed <= 0.0f || !motor_speed_limit_is_finite(fb->vel))
+	{
+		cascade_control_reset(c);
+		return;
+	}
 	/* 峰值电流限幅 × 降功率系数(异常级故障降功率运行, 正常时 1.0) */
 	float peak_i = (p)->motor_base.peak_current * fault_mgr_get_derate();
 	if ((ref->ctrl_type == REF_CTRL_VELOCITY || ref->ctrl_type == REF_CTRL_TORQUE) &&
@@ -179,14 +206,13 @@ void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascad
 	// 入环层级或配置文件变化：先做无扰预装载（仅闭环模式需要）
 	cascade_bumpless_preload(c, ref, fb);
 
-	out->id_ref = 0.0f;
-	out->iq_ref = 0.0f;
-
 	switch (ref->ctrl_type)
 	{
 		// 位置模式：使用位置环输出的速度设定跑速度环（叠加摩擦/齿槽前馈）
 		case REF_CTRL_POSITION:
 		{
+			/* 位置拍与速度拍错峰；热修改上限或切换预装载后仍须最终限幅。 */
+			c->vel_setpoint = clamp(c->vel_setpoint, -max_speed, max_speed);
 			float iq_ff = friction_comp_current(kt, (p)->position_loop.friction_coulomb, (p)->position_loop.friction_viscous, fb->vel);
 			iq_ff += cogging_comp_current(fb->mech_single_rad, (p)->position_loop.cogging_comp_enable, (p)->position_loop.cogging_comp_gain);
 			float iq = cascade_velocity_calculate(c, ref->vel_profile, c->vel_setpoint, fb->vel, iq_ff, peak_i);
@@ -197,7 +223,8 @@ void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascad
 		// 速度模式：速度环 + 前馈（前馈以电流形式叠加）
 		case REF_CTRL_VELOCITY:
 		{
-			c->vel_setpoint = ref->vel; /* 切入位置环时可承接已施加的目标。 */
+			/* 模式入口之后还有平滑/跨模式锚定，最终参考不能越过上限。 */
+			c->vel_setpoint = clamp(ref->vel, -max_speed, max_speed);
 			/* 力矩前馈(N·m→A) + 惯量加速度前馈(accel_ff_gain=J/Kt)。
 			 * accel 为解析参考加速度(PV斜坡/过渡导数/扫频)，无差分噪声；
 			 * 前馈在环外叠加，不改变环路特征方程，经 calculate_with_ff
@@ -212,18 +239,24 @@ void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascad
 #endif
 			iq_ff += friction_comp_current(kt, (p)->position_loop.friction_coulomb, (p)->position_loop.friction_viscous, fb->vel);
 			iq_ff += cogging_comp_current(fb->mech_single_rad, (p)->position_loop.cogging_comp_enable, (p)->position_loop.cogging_comp_gain);
-			float iq = cascade_velocity_calculate(c, ref->vel_profile, ref->vel, fb->vel, iq_ff, peak_i);
+			float iq = cascade_velocity_calculate(c, ref->vel_profile, c->vel_setpoint, fb->vel, iq_ff, peak_i);
 			out->iq_ref = clamp(iq, -peak_i, peak_i);
 			break;
 		}
 
 		// 力矩模式：力矩 ÷ kt 直接得电流参考，跳过外环
-		case REF_CTRL_TORQUE: out->iq_ref = (kt > 0.0f) ? clamp(ref->torque / kt, -peak_i, peak_i) : 0.0f; break;
+		case REF_CTRL_TORQUE:
+			out->iq_ref = (kt > 0.0f) ? clamp(ref->torque / kt, -peak_i, peak_i) : 0.0f;
+			out->iq_ref = motor_speed_limit_govern(out->iq_ref, fb->vel, fb->vel_fast, max_speed,
+				cascade_speed_limit_gain(c, ref, max_speed, peak_i), peak_i);
+			break;
 
 		// 电流模式：直接使用 dq 电流参考，跳过全部外环
 		case REF_CTRL_CURRENT:
 			out->id_ref = clamp(ref->id, -peak_i, peak_i);
 			out->iq_ref = clamp(ref->iq, -peak_i, peak_i);
+			out->iq_ref = motor_speed_limit_govern(out->iq_ref, fb->vel, fb->vel_fast, max_speed,
+				cascade_speed_limit_gain(c, ref, max_speed, peak_i), peak_i);
 			break;
 
 		// 开环电压 / 占空比：电流参考置零，由电流环以电压直通模式处理

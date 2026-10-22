@@ -125,10 +125,12 @@ typedef struct motion_param
 	motion_slide_filter_t slide_filter;     // 速度滑动滤波器
 	motion_slide_filter_t slide_acc_filter; // 加速度滑动滤波器
 	float prev_mech_angle;                  // 上一次机械角度（速度解算用）
+	float raw_prev_mech_angle;              // 快速角差测速独立历史，不干扰 LSQ 连续角状态
 	bool vel_initialized;                   // 速度解算首次标志：首次只记角度不算速度，消除上电尖峰
 	int32_t deg_s;                          // 度每秒
 	volatile float rad_s;                   // 弧度每秒
 	volatile float slide_rad_s;             // 弧度每秒（滑动滤波）
+	volatile float raw_rad_s;               // 相邻速度拍角差(rad/s)，限速保护用，不替代 PLL 反馈
 	int32_t rpm;                            // 转速
 	float omegaHistory[3];                  // 角速度历史（加速度解算用）
 	float acceleration;                     // 当前角加速度 (rad/s^2)

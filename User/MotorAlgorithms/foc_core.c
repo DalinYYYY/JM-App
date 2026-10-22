@@ -3,7 +3,7 @@
  * @brief       FOC 算法实现（Clarke / Park / 逆 Park / SVPWM）
  *
  * @details     全部函数运行在电流环 ISR 内，按执行时间优先实现：
- *              - sin/cos 按电角度缓存，同拍 park 与 inverse_park 只算一次
+ *              - sin/cos 按电角度缓存，采样角与补偿后的电压角分别刷新
  *                （见 foc_update_sincos）
  *              - SVPWM 中间量只用局部变量，仅回写外部消费的 ta/tb/tc
  *              - 三角系数编译期折叠，除法仅在过调制时执行
@@ -55,7 +55,7 @@ static void clarke_transfer(struct foc *pobj)
  * @brief 按电角度刷新 sin/cos 缓存（同一角度则复用，省下一对三角函数）
  * @param pobj foc结构体指针对象
  * @param theta 当前电角度（弧度）
- * @note  电流环内 park 与 inverse_park 同拍同角度，后者命中缓存；
+ * @note  park 与 inverse_park 角度相同时复用；电压超前补偿后按新角度刷新。
  * 标定路径（calib_hw_apply_voltage）不调 park 而强制改角度后单独调
  * inverse_park，此时比较失配会正常重算，不会用到过期 sin/cos。
  * theta 为 NaN 时比较恒假，走重算分支。
@@ -117,9 +117,8 @@ static void park_transfer(struct foc *pobj)
  * @param pobj foc结构体指针对象
  * @note  Uα = Ud·cosθ - Uq·sinθ，Uβ = Ud·sinθ + Uq·cosθ
  */
-static void inverse_park_transfer(struct foc *pobj)
+void foc_inverse_park_at_angle(foc_t *pobj, float theta)
 {
-	float theta = pobj->ele_radian_callback();
 	float s, c, ud, uq;
 
 	foc_update_sincos(pobj, theta);
@@ -130,6 +129,12 @@ static void inverse_park_transfer(struct foc *pobj)
 
 	pobj->u_alphaBeta.alpha = ud * c - uq * s;
 	pobj->u_alphaBeta.beta = ud * s + uq * c;
+}
+
+/** @brief 默认逆 Park 使用回调角度，供标定及未补偿的调用方使用。 */
+static void inverse_park_transfer(struct foc *pobj)
+{
+	foc_inverse_park_at_angle(pobj, pobj->ele_radian_callback());
 }
 
 /**

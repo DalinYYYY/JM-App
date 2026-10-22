@@ -46,6 +46,7 @@ typedef struct
 {
 	float pos; // 实际位置(rad, 多圈累计: 上电零点, 可被位置复位清零)
 	float vel; // 实际速度(rad/s)
+	float vel_fast; // 电机轴相邻速度拍角差测速(rad/s)，仅用于限速保护
 	float id;  // 实际d轴电流(A)
 	float iq;  // 实际q轴电流(A)
 	float mech_single_rad; // 编码器机械单圈角(rad, [0,2π), 每拍刷新)

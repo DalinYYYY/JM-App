@@ -284,15 +284,20 @@ static void update_rad_s(struct motion_param *pobj, float mechanical_angle)
 	{
 		pobj->prev_mech_angle = mechanical_angle;
 		pobj->lsq_buf_last_raw = mechanical_angle;
+		pobj->raw_prev_mech_angle = mechanical_angle;
 		pobj->pll_theta = mechanical_angle;
 		pobj->pll_omega = 0.0f;
 		pobj->vel_initialized = true;
 		pobj->rad_s = 0.0f;
+		pobj->raw_rad_s = 0.0f;
 		pobj->slide_rad_s = slide_filter_calc(&pobj->slide_filter, 0.0f);
 		motor_set_speed_update_state(pobj, true);
 		return;
 	}
 
+	/* 保护路径不能只等待 30 Hz PLL 收敛；保留相邻编码器样本的快速测速。 */
+	pobj->raw_rad_s = wrap_delta_deg(mechanical_angle - pobj->raw_prev_mech_angle) * freq * MOTION_DEG2RAD;
+	pobj->raw_prev_mech_angle = mechanical_angle;
 	float rad_s;
 	float slide_rad_s;
 	switch (pobj->vel_method)

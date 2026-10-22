@@ -73,14 +73,13 @@ static focCurrent_t motor_loop_current_cb(void)
 }
 
 /**
- * @brief FOC 电弧度回调：返回当前电角度弧度（含管线延迟超前补偿）
- * @note  we = 机械角速度(PLL) × 极对数；静止/低速补偿量≈0，标定不受影响。
+ * @brief FOC 电弧度回调：返回电流采样对应的电角度弧度。
+ * @note PWM 生效超前角仅在 current_loop 的电压逆 Park 路径添加，不能旋转电流反馈。
  */
 static float motor_loop_ele_radian_cb(void)
 {
 	motion_param_t *mp = &s_motor_loop.motor.motor_param;
-	float we = mp->slide_rad_s * (float)mp->poles;
-	return mp->ele_radian + we * (FOC_ELE_ANGLE_LEAD_CYCLES * s_motor_loop.current.dt);
+	return mp->ele_radian;
 }
 
 /** @brief 初始化电机三环控制 */
@@ -244,6 +243,7 @@ static void motor_loop_update_feedback(motor_loop_t *m, cascade_fb_t *fb, bool u
 	/* PID 反馈仍使用电机侧 rad，与关节反馈使用同一设备零位。 */
 	fb->pos = m->position.pos * m->position.gear_ratio;
 	fb->vel = mp->slide_rad_s;
+	fb->vel_fast = mp->raw_rad_s;
 	fb->id = m->motor.foc.i_dq.d;
 	fb->iq = m->motor.foc.i_dq.q;
 	/* 机械单圈角(rad): 与 L5.1 齿槽标定分桶同源(编码器 mechanical_angle,
@@ -392,6 +392,7 @@ void motor_loop_isr(void)
 		fault_mgr_clamp_pos(&motor_ref.pos);
 	motor_ref.pos *= m->position.gear_ratio;
 	motor_ref.vel *= m->position.gear_ratio;
+	motor_ref.speed_lim *= m->position.gear_ratio;
 	motor_ref.vel_ff *= m->position.gear_ratio;
 	motor_ref.accel *= m->position.gear_ratio;
 	motor_ref.torque /= motor_mode_torque_ratio(m->sys.motor.param);
@@ -417,6 +418,17 @@ void motor_loop_isr(void)
 	dev_dwt_counter_start(SYS_TIMER_RECORD_CUR_TOTAL); /* step5: 电流环整体 */
 	cur_loop_run(&m->current, &m->sys.motor.ref, &m->out);
 	dev_dwt_counter_stop(SYS_TIMER_RECORD_CUR_TOTAL);
+	if (m->current.protection_fault != 0u)
+	{
+		/* 本拍电流环已撤销 PWM；即使故障掩码关闭，也不能自动恢复失控驱动。 */
+		float value = fabsf(fb.vel_fast) > fabsf(fb.vel) ? fb.vel_fast : fb.vel;
+		if (m->current.protection_fault == FAULT_I_OVER_PEAK)
+			value = fmaxf(fabsf(m->motor.foc.i_dq.d), fabsf(m->motor.foc.i_dq.q));
+		fault_mgr_report(m->current.protection_fault, value);
+		top_fsm_switch(&m->sys, TOP_FSM_FAULT);
+		m->out.id_ref = m->out.iq_ref = 0.0f;
+		motor_loop_sync_state(m);
+	}
 
 #if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(USE_DEV_POWER_MONITOR)
 	/* step6: 合成母线电流 (SYNTH 源, 10kHz 高频)

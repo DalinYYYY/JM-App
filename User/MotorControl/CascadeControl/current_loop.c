@@ -18,6 +18,8 @@
 #include "motor_pid_profile.h"
 #include "foc_core.h"
 #include "motor_loop_config.h"
+#include "motor_speed_limit.h"
+#include "fault_def.h"
 #include "dev_dwt_counter.h"
 #include "runtime_param.h" /* SYS_TIMER_RECORD_ 打点索引 */
 #include <string.h>
@@ -63,6 +65,8 @@ static void cur_loop_clear_diagnostics(cur_loop_t *cl)
 void cur_loop_init(cur_loop_t *cl, dev_motor_t *motor, motor_param_t *param, float dt)
 {
 	cur_loop_clear_diagnostics(cl);
+	cl->protection_fault = 0u;
+	cl->current_excess_time = cl->overcurrent_time = cl->overspeed_time = 0.0f;
 	cl->motor = motor;
 	cl->param = param;
 	cl->dt = dt;
@@ -87,9 +91,54 @@ void cur_loop_set_decoupling_config(cur_loop_t *cl)
 /** @brief 复位电流环 PID 状态 */
 void cur_loop_reset(cur_loop_t *cl)
 {
+	cl->protection_fault = 0u;
+	cl->current_excess_time = cl->overcurrent_time = cl->overspeed_time = 0.0f;
 	motor_pid_profile_reset_state(&cl->pid_id);
 	motor_pid_profile_reset_state(&cl->pid_iq);
 	cur_loop_clear_diagnostics(cl);
+}
+
+/** @brief 电流环失去跟踪或显著超速时锁存撤销输出，避免继续带电失控。 */
+static void cur_loop_check_drive(cur_loop_t *cl, const cascade_out_t *out)
+{
+	float id = cl->motor->foc.i_dq.d, iq = cl->motor->foc.i_dq.q;
+	float measured = id < 0.0f ? -id : id;
+	float q_abs = iq < 0.0f ? -iq : iq;
+	float requested = out->id_ref < 0.0f ? -out->id_ref : out->id_ref;
+	float q_requested = out->iq_ref < 0.0f ? -out->iq_ref : out->iq_ref;
+	float peak = cl->param->motor_base.peak_current;
+	float margin = 0.25f * peak;
+	float limit = cl->param->motor_base.max_speed;
+	float speed = cl->motor->motor_param.slide_rad_s;
+	float fast_speed = cl->motor->motor_param.raw_rad_s;
+	if (q_abs > measured) measured = q_abs;
+	if (q_requested > requested) requested = q_requested;
+	if (margin < 1.0f) margin = 1.0f;
+	if (!cur_float_is_finite(id) || !cur_float_is_finite(iq) ||
+	    !cur_float_is_finite(speed) || !cur_float_is_finite(fast_speed))
+	{
+		cl->protection_fault = FAULT_ALGO_DIVERGE;
+		return;
+	}
+	if ((fast_speed < 0.0f ? -fast_speed : fast_speed) > (speed < 0.0f ? -speed : speed))
+		speed = fast_speed;
+	if (peak > 0.0f)
+	{
+		cl->overcurrent_time = measured > 1.5f * peak ? cl->overcurrent_time + cl->dt : 0.0f;
+		cl->current_excess_time = ((id < 0.0f ? -id : id) >
+			(out->id_ref < 0.0f ? -out->id_ref : out->id_ref) + margin ||
+			(measured > 0.25f * peak && measured > 2.0f * requested + margin))
+			? cl->current_excess_time + cl->dt : 0.0f;
+		if (cl->overcurrent_time >= 0.0003f || cl->current_excess_time >= 0.003f)
+			cl->protection_fault = FAULT_I_OVER_PEAK;
+	}
+	/* 极端越界不等待上层 10 ms 超速消抖；一般限速由级联层闭环处理。 */
+	margin = 0.1f * limit;
+	if (margin < 5.0f) margin = 5.0f;
+	cl->overspeed_time = limit > 0.0f && (speed > limit + margin || speed < -limit - margin)
+		? cl->overspeed_time + cl->dt : 0.0f;
+	if (cl->overspeed_time >= 0.001f && cl->protection_fault == 0u)
+		cl->protection_fault = FAULT_MOTOR_OVER_SPEED;
 }
 
 /** @brief 电流采样零位校准 */
@@ -106,12 +155,39 @@ void cur_loop_calibrate_offset(cur_loop_t *cl)
 void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *out)
 {
 	dev_motor_t *m = cl->motor;
+	float direct_scale = 1.0f;
 
 	/* 直通模式没有 PI/补偿输出。清零诊断量，避免上位机把上一拍闭环
 	 * 快照误认为当前有效值；模式编码保留在 diag_config 的低字节。 */
 	cur_loop_clear_diagnostics(cl);
 	cl->diag_omega_mech = m->motor_param.slide_rad_s;
 	cl->diag_config = (float)ref->ctrl_type;
+	if (cl->protection_fault != 0u)
+	{
+		m->half_bridge.set_3pwm(&m->half_bridge, 0, 0, 0);
+		return;
+	}
+	if (ref->ctrl_type < REF_CTRL_CURRENT)
+		cl->current_excess_time = cl->overcurrent_time = cl->overspeed_time = 0.0f;
+
+	/* 电压/占空比直通不经过级联层，无法按电流方向判断制动。
+	 * 按速度绝对值渐减电压/占空比，达到上限撤销全部 PWM，避免阈值处
+	 * 反复全幅通断；取电机轴 PLL/角差速度绝对值较大者，不除减速比。 */
+	if (ref->ctrl_type == REF_CTRL_VOLTAGE || ref->ctrl_type == REF_CTRL_DUTY)
+	{
+		float limit = motor_speed_limit_effective(cl->param->motor_base.max_speed, 0.0f);
+		float speed = m->motor_param.slide_rad_s;
+		float fast = m->motor_param.raw_rad_s;
+		speed = speed < 0.0f ? -speed : speed;
+		fast = fast < 0.0f ? -fast : fast;
+		if (fast > speed) speed = fast;
+		direct_scale = cur_float_is_finite(fast) ? motor_speed_limit_current(1.0f, speed, limit) : 0.0f;
+		if (direct_scale <= 0.0f)
+		{
+			m->half_bridge.set_3pwm(&m->half_bridge, 0, 0, 0);
+			return;
+		}
+	}
 
 	/* ===== 直通模式：不经过 FOC 电流环 PI ===== */
 	/* 注：编码器与角度解算已在 motor_loop_isr 开头统一刷新，所有模式均可获取角度 */
@@ -129,6 +205,7 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 			duty = -1.0f;
 		if (duty > 1.0f)
 			duty = 1.0f;
+		duty *= direct_scale;
 		uint32_t ccr = cur_pwm_compare(0.5f + 0.5f * duty);
 		m->half_bridge.set_3pwm(&m->half_bridge, ccr, ccr, ccr);
 		return;
@@ -153,14 +230,23 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 	// step3: Park 变换（αβ → dq）
 	m->foc.park(&m->foc);
 	dev_dwt_counter_stop(SYS_TIMER_RECORD_CUR_SAMPLE);
+	if (ref->ctrl_type >= REF_CTRL_CURRENT)
+	{
+		cur_loop_check_drive(cl, out);
+		if (cl->protection_fault != 0u)
+		{
+			m->half_bridge.set_3pwm(&m->half_bridge, 0, 0, 0);
+			return;
+		}
+	}
 
 	float ud, uq;
 
 	if (ref->ctrl_type == REF_CTRL_VOLTAGE)
 	{
 		/* 开环电压：旁路 PI，直接用 ref->ud / ref->voltage 作为 dq 轴电压 */
-		ud = ref->ud;
-		uq = ref->voltage;
+		ud = ref->ud * direct_scale;
+		uq = ref->voltage * direct_scale;
 #if MOTOR_LOOP_ENABLE_DEV_DRIVER
 		/* 真实电机 SVPWM 归一化：foc_core.c 的 SVPWM Ts=1.0（归一化周期），
 		 * 输入 u_alpha/u_beta 须为占空比（0~1）而非电压值（伏特）。
@@ -241,7 +327,15 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 		return;
 	}
 	m->foc.set_udq(&m->foc, ud, uq);
+#if MOTOR_LOOP_ENABLE_DEV_DRIVER
+	/* Park 的 Theta 是采样角。PWM 管线延迟只补偿未来电压方向，不能同时
+	 * 提前旋转当拍电流反馈，否则速度升高后 dq 电流和解耦模型失配。 */
+	float voltage_theta = m->foc.Theta + m->motor_param.slide_rad_s *
+		(float)cl->param->motor_base.pole_pairs * FOC_ELE_ANGLE_LEAD_CYCLES * cl->dt;
+	foc_inverse_park_at_angle(&m->foc, voltage_theta);
+#else
 	m->foc.inverse_park(&m->foc);
+#endif
 
 	// step7: SVPWM
 	m->foc.pfsvpwm(&m->foc);

@@ -22,7 +22,7 @@ typedef struct
  */
 void transition_profile_reset(transition_profile_state_t *state);
 /**
- * @brief 对 JOG/PV 施加加减速约束，对 PT 施加力矩斜率和限速包络。
+ * @brief 对 JOG/PV 施加加减速约束，对 PT 施加力矩斜率；限速由级联层处理。
  * @param state : 轮廓运行状态，调用方保证非空。
  * @param ctrl : 控制配置和反馈，调用方保证非空且 dt 有效。
  * @param mode : 当前运行子模式；仅 JOG/PV/PT 修改参考。
