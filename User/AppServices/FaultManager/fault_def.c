@@ -4,14 +4,14 @@
  *
  * @author      fault_param_generate.py
  * @version     1.0
- * @date        2026-09-24
+ * @date        2026-10-23
  *
  * @copyright   Copyright (c) 2026 RuidiculousTech.co, Ltd. All rights reserved.
  *
  * @par 修改日志:
  * | 日期       | 版本 | 作者  | 修改内容   |
  * |------------|------|-------|------------|
- * | 2026-09-24 | 1.0  | auto  | 初始生成   |
+ * | 2026-10-23 | 1.0  | auto  | 初始生成   |
  *
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  */
@@ -103,7 +103,7 @@ const fault_meta_t fault_meta_table[FAULT_CODE_COUNT] = {
 	{FAULT_FW_CRC,            0x87u, 0x81u}, /* 固件校验错误 L1A8D0P0 BIT39 */
 	{FAULT_FOLLOW_ERR,        0x18u, 0x81u}, /* 跟随误差过大 L1A1D0P0 BIT40 */
 	{FAULT_NOT_CALIB,         0x59u, 0x91u}, /* 未标定运行 L1A5D0P1 BIT41 */
-	{FAULT_ALGO_DIVERGE,      0x1Au, 0x81u}, /* 算法发散 L1A1D0P0 BIT42 */
+	{FAULT_ALGO_DIVERGE,      0x1Au, 0x91u}, /* 算法发散 L1A1D0P1 BIT42 */
 	{FAULT_TRAJ_CLAMP,        0x4Au, 0x42u}, /* 轨迹规划超限 L2A4D0P0 BIT26 */
 	{FAULT_MODE_INVALID,      0x7Bu, 0x42u}, /* 运行模式错误 L2A7D0P0 BIT27 */
 	{FAULT_UNIT_ERR,          0x7Cu, 0x42u}, /* 单位转换错误 L2A7D0P0 BIT28 */
@@ -158,12 +158,21 @@ int8_t fault_code_to_index(uint16_t code)
 }
 
 /**
- * @brief 按故障来源和等级比较优先级。
- * @param f1 : 待比较故障码。
- * @param f2 : 作为比较基准的故障码。
+ * @brief 取故障码元数据
+ * @param code 故障码 0xSLNN
+ * @retval 元数据指针, 未定义码返回 NULL
+ */
+const fault_meta_t *fault_meta_get(uint16_t code)
+{
+	int8_t idx = fault_code_to_index(code);
+	return (idx < 0) ? NULL : &fault_meta_table[idx];
+}
+
+/**
+ * @brief 故障优先级比较
+ * @param f1/f2 故障码
  * @retval 1=f1优先级高, 0=不高于(含相等)
  * @note  先比故障来源(高4位小者优先), 同来源比级别(中4位小者优先)
- * @note 先比较来源，再比较等级；低编号优先，同来源同等级不比较末尾序号。
  */
 uint8_t fault_is_higher_priority(uint16_t f1, uint16_t f2)
 {

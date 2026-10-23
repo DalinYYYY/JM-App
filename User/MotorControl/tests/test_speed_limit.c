@@ -384,11 +384,39 @@ static void drive_loss_latches(void)
     assert(pwm[0] == 0 && pwm[1] == 0 && pwm[2] == 0);
     cur_loop_reset(&loop);
     motor.motor_param.slide_rad_s = 0.0f;
-    motor.motor_param.raw_rad_s = -410.0f; /* fast feedback must not wait for PLL */
+    motor.motor_param.raw_rad_s = -480.0f; /* above 360 * 1.3; must not wait for PLL */
     for (unsigned i = 0; i < 12; ++i) cur_loop_run(&loop, &ref, &out);
     assert(loop.protection_fault == FAULT_MOTOR_OVER_SPEED && pwm[0] == 0);
     cur_loop_reset(&loop);
     motor.motor_param.raw_rad_s = 0.0f;
+    /* The reported 452.2 rad/s must remain below the new 520 rad/s threshold.
+     * Check both speed sources and directions, including equality and debounce. */
+    p.motor_base.max_speed = 400.0f;
+    for (int sign = -1; sign <= 1; sign += 2)
+    {
+        for (unsigned fast = 0; fast < 2; ++fast)
+        {
+            cur_loop_reset(&loop);
+            motor.motor_param.slide_rad_s = fast ? 0.0f : sign * 452.2f;
+            motor.motor_param.raw_rad_s = fast ? sign * 452.2f : 0.0f;
+            for (unsigned i = 0; i < 50; ++i) cur_loop_run(&loop, &ref, &out);
+            assert(loop.protection_fault == 0u);
+            if (fast) motor.motor_param.raw_rad_s = sign * 520.0f;
+            else motor.motor_param.slide_rad_s = sign * 520.0f;
+            for (unsigned i = 0; i < 50; ++i) cur_loop_run(&loop, &ref, &out);
+            assert(loop.protection_fault == 0u);
+            if (fast) motor.motor_param.raw_rad_s = sign * 521.0f;
+            else motor.motor_param.slide_rad_s = sign * 521.0f;
+            for (unsigned i = 0; i < 9; ++i) cur_loop_run(&loop, &ref, &out);
+            assert(loop.protection_fault == 0u); /* less than 1 ms */
+            for (unsigned i = 0; i < 3; ++i) cur_loop_run(&loop, &ref, &out);
+            assert(loop.protection_fault == FAULT_MOTOR_OVER_SPEED);
+            assert(pwm[0] == 0 && pwm[1] == 0 && pwm[2] == 0);
+        }
+    }
+    cur_loop_reset(&loop);
+    motor.motor_param.slide_rad_s = motor.motor_param.raw_rad_s = 0.0f;
+    puts("PASS 30% fast overspeed margin: +/-452.2 and +/-520 retained; +/-521 stops after 1 ms for PLL/raw");
     injected_id = 20.0f;
     for (unsigned i = 0; i < 10; ++i) cur_loop_run(&loop, &ref, &out);
     assert(loop.protection_fault == 0u); /* short settling transient is allowed */

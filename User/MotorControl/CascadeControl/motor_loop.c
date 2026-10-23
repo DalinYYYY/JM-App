@@ -424,8 +424,9 @@ void motor_loop_isr(void)
 		float value = fabsf(fb.vel_fast) > fabsf(fb.vel) ? fb.vel_fast : fb.vel;
 		if (m->current.protection_fault == FAULT_I_OVER_PEAK)
 			value = fmaxf(fabsf(m->motor.foc.i_dq.d), fabsf(m->motor.foc.i_dq.q));
-		fault_mgr_report(m->current.protection_fault, value);
+		fault_mgr_report_drive_stop(m->current.protection_fault, value);
 		top_fsm_switch(&m->sys, TOP_FSM_FAULT);
+		fault_mgr_sync_compat(&m->sys);
 		m->out.id_ref = m->out.iq_ref = 0.0f;
 		motor_loop_sync_state(m);
 	}

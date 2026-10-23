@@ -78,6 +78,18 @@ static const fault_compat_map_t s_compat_map[] = {
 /*  内部工具                                                           */
 /* ------------------------------------------------------------------ */
 
+/** @brief 仅电流环三个不可自动恢复的兜底停机事件使用独立记录位。 */
+static uint8_t fm_drive_stop_bit(uint16_t code)
+{
+	switch (code)
+	{
+		case FAULT_I_OVER_PEAK: return 1u;
+		case FAULT_MOTOR_OVER_SPEED: return 2u;
+		case FAULT_ALGO_DIVERGE: return 4u;
+		default: return 0u;
+	}
+}
+
 /** @brief 历史环形缓冲更新: 同码最近 8 条内命中则刷新, 否则写新条(循环覆盖) */
 static void fm_hist_update(fault_mgr_t *fm, uint16_t code, const fault_rec_t *rec, float value)
 {
@@ -148,6 +160,9 @@ static void fm_set_inactive_core(fault_mgr_t *fm, uint8_t idx)
 
 	if (rec->status != FAULT_STATUS_ACTIVE)
 		return;
+	/* PWM已经因该事件被撤销，条件消失或调试LOG策略不能抹掉停机原因。 */
+	if ((fm->drive_stop_mask & fm_drive_stop_bit(meta->code)) != 0u)
+		return;
 
 	fm->dirty = 1u;
 
@@ -168,7 +183,7 @@ static void fm_set_active(fault_mgr_t *fm, uint16_t code, float value)
 
 	if (idx < 0 || idx >= FAULT_CODE_COUNT)
 		return; /* 未定义码或越界: 忽略(防御性检查) */
-	/* 三级使能掩码是统一入口，所有故障来源都在记录前受其约束。 */
+	/* 常规检测/外部事件遵守使能掩码；已执行的强制停机走专用记录入口。 */
 	if (!fault_mgr_is_enabled_idx((uint8_t)idx))
 		return;
 	fm_set_active_core(fm, (uint8_t)idx, value);
@@ -221,6 +236,9 @@ static void fm_eval(fault_mgr_t *fm)
 		action = fm->cfg.action_policy[lv - 1u];
 		if (action == 0u)
 			action = (uint8_t)FAULT_META_ACTION(meta);
+		/* 电流环已执行停机，仲裁必须与实际动作一致并保持原因锁存。 */
+		if ((fm->drive_stop_mask & fm_drive_stop_bit(meta->code)) != 0u)
+			action = FAULT_ACTION_STOP_POWER;
 		if (lv == FAULT_LEVEL_CRITICAL && action != FAULT_ACTION_STOP_RAMP)
 			other_critical = 1u;
 
@@ -374,6 +392,27 @@ void fault_mgr_report(uint16_t code, float value)
 	fm_eval(fm);
 }
 
+/** @brief 已执行的电流环强制停机必须留存记录，即使其常规检测被屏蔽。 */
+void fault_mgr_report_drive_stop(uint16_t code, float value)
+{
+	fault_mgr_t *fm = &g_fault_mgr;
+	uint8_t bit = fm_drive_stop_bit(code);
+	int8_t idx;
+	uint32_t primask;
+	if (bit == 0u)
+		return;
+	idx = fault_code_to_index(code);
+	if (idx < 0)
+		return;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	fm->uptime_ms = usr.sys.info.uptime_ms;
+	fm->drive_stop_mask |= bit;
+	fm_set_active_core(fm, (uint8_t)idx, value);
+	__set_PRIMASK(primask);
+	fm_eval(fm);
+}
+
 /** @brief 清除故障/历史 */
 void fault_mgr_clear(uint8_t flags)
 {
@@ -381,6 +420,8 @@ void fault_mgr_clear(uint8_t flags)
 
 	if ((flags & FAULT_CLEAR_LATCHED) != 0u)
 	{
+		uint32_t primask = __get_PRIMASK();
+		__disable_irq();
 		/* 停机类故障条件已消失的记录置 CLEARED; 仍活动的保留
 		 * (状态机据此维持 FAULT 态, 与旧 fault_code!=0 拒绝清障语义一致) */
 		for (int i = 0; i < FAULT_CODE_COUNT; i++)
@@ -401,7 +442,9 @@ void fault_mgr_clear(uint8_t flags)
 			 * 此处先全部放行: 下拍仍触发的会重新 ACTIVE */
 			rec->status = FAULT_STATUS_CLEARED;
 		}
+		fm->drive_stop_mask = 0u;
 		fm->dirty = 1u;
+		__set_PRIMASK(primask);
 		fm_eval(fm);
 	}
 	if ((flags & FAULT_CLEAR_HISTORY) != 0u)
@@ -509,7 +552,8 @@ void fault_mgr_set_enable_mask(const uint64_t mask[3])
 	{
 		uint8_t level = (uint8_t)FAULT_META_LEVEL(&fault_meta_table[i]);
 		if (level >= FAULT_LEVEL_CRITICAL && level <= FAULT_LEVEL_WARNING &&
-			mask[level - 1u] == 0u)
+			mask[level - 1u] == 0u &&
+			(fm->drive_stop_mask & fm_drive_stop_bit(fault_meta_table[i].code)) == 0u)
 		{
 			fm->rec[i].status = FAULT_STATUS_CLEARED;
 		}

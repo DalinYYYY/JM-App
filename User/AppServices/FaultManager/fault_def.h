@@ -4,21 +4,21 @@
  *
  * @author      fault_param_generate.py
  * @version     1.0
- * @date        2026-09-24
+ * @date        2026-10-23
  *
  * @copyright   Copyright (c) 2026 RuidiculousTech.co, Ltd. All rights reserved.
  *
  * @par 修改日志:
  * | 日期       | 版本 | 作者  | 修改内容   |
  * |------------|------|-------|------------|
- * | 2026-09-24 | 1.0  | auto  | 初始生成   |
+ * | 2026-10-23 | 1.0  | auto  | 初始生成   |
  *
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  *
  * @details 故障码编码 0xSLNN: S=故障来源(高4位, 数值越小优先级越高),
  *          L=故障级别(中4位), NN=编号(低8位)。
  *          优先级 = 码值数值比较(先来源后级别), 码值越小优先级越高。
- *          共 110 项: 一期 17 + 二期 0 + 预留 93(硬件缺失/未实现, 永不触发)。
+ *          共 110 项: 一期 18 + 二期 0 + 预留 92(硬件缺失/未实现, 永不触发)。
  *          阈值参数经 motor_info FaultParam 块配置, 字段名见 CSV 参数Key列。
  */
 
@@ -179,7 +179,7 @@ extern "C"
 		FAULT_FW_CRC = 0x8107,            /* 固件校验错误 */
 		FAULT_FOLLOW_ERR = 0x8108,        /* 跟随误差过大 */
 		FAULT_NOT_CALIB = 0x8109,         /* 未标定运行 P1 */
-		FAULT_ALGO_DIVERGE = 0x810A,      /* 算法发散 */
+		FAULT_ALGO_DIVERGE = 0x810A,      /* 算法发散 P1 */
 		FAULT_TRAJ_CLAMP = 0x8201,        /* 轨迹规划超限 */
 		FAULT_MODE_INVALID = 0x8202,      /* 运行模式错误 */
 		FAULT_UNIT_ERR = 0x8203,          /* 单位转换错误 */
@@ -475,20 +475,13 @@ extern "C"
 
 	extern const fault_meta_t fault_meta_table[FAULT_CODE_COUNT];
 
-	/**
-	 * @brief 故障码 -> 元数据表索引, 未定义码返回 -1 (表升序, 二分查找)
-	 * @param code : 故障码，格式见 fault_code_e。
-	 * @return : 元数据表索引 0~FAULT_CODE_COUNT-1；未定义码为 -1。
-	 */
+	/* 故障码 -> 元数据表索引, 未定义码返回 -1 (表升序, 二分查找) */
 	int8_t fault_code_to_index(uint16_t code);
 
-	/**
-	 * @brief 按故障来源和等级比较优先级。
-	 * @param f1 : 待比较故障码。
-	 * @param f2 : 作为比较基准的故障码。
-	 * @return : 1=f1 优先级更高；0=不高于 f2。
-	 * @note 先比较来源，再比较等级；低编号优先，同来源同等级不比较末尾序号。
-	 */
+	/* 取故障码元数据, 未定义码返回 NULL */
+	const fault_meta_t *fault_meta_get(uint16_t code);
+
+	/* 优先级比较: 返回 1 表示 f1 优先级高于 f2 (码值数值小者优先) */
 	uint8_t fault_is_higher_priority(uint16_t f1, uint16_t f2);
 
 #ifdef __cplusplus

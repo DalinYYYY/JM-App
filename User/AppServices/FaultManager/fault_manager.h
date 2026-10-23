@@ -161,6 +161,7 @@ extern "C"
 		uint8_t clamp_active;  /* 软限位钳制激活(CLAMP_POS 动作) */
 		uint8_t deny_enable;   /* 禁止使能标志(DENY 动作: 未标定/低温) */
 		uint8_t ramp_stop_active; /* 仅电机过温要求渐停且无其他故障级阻断 */
+		uint8_t drive_stop_mask; /* 电流环已撤销PWM的停机原因: bit0过流/bit1超速/bit2发散, 清障前保留 */
 
 		/* 兼容旧状态机字段(system_state 派生映射源) */
 		uint32_t compat_mask;    /* 旧 fault_mask 语义(低13位=旧6故障映射) */
@@ -234,6 +235,14 @@ extern "C"
  *          事件由事发点调用。短临界区保护, ISR/线程双上下文安全。
  *****************************************************************************/
 	void fault_mgr_report(uint16_t code, float value);
+
+	/**
+	 * @brief 记录电流环已经执行的强制停机，不受常规检测掩码和动作策略过滤。
+	 * @param code 仅接受 FAULT_I_OVER_PEAK / FAULT_MOTOR_OVER_SPEED / FAULT_ALGO_DIVERGE。
+	 * @param value 触发物理量，与原故障记录格式一致。
+	 * @note 只在电流环已经撤销PWM后调用；不修改使能配置，原因锁存到人工清障。
+	 */
+	void fault_mgr_report_drive_stop(uint16_t code, float value);
 
 	/*****************************************************************************
  * @brief   清除故障/历史
