@@ -632,6 +632,26 @@ static jm_err_e app_profile_config(const uint8_t *pl, uint16_t len,
 	return JM_ERR_OUT_OF_RANGE;
 }
 
+/** @brief 使能前读取当前标定标志，解除已恢复的未标定事件，保留其他使能限制。 */
+static jm_err_e app_enable_calibration_check(void)
+{
+	if (motor_info_storage_get()->blocks.motor_calib.is_calibrated != 1u)
+	{
+#if defined(JM_PROTO_HAS_FAULT_MANAGER)
+		fault_mgr_report(FAULT_NOT_CALIB, 0.0f);
+#endif
+		return JM_ERR_STATE_DENY;
+	}
+#if defined(JM_PROTO_HAS_FAULT_MANAGER)
+	/* 先前 ENABLE 失败留下的 DENY 记录须解除，否则写成 1 后仍无法使能。
+	 * L7 自动置位和主机单写/批量/导入共享此入口，不清除其他故障和历史。 */
+	fault_mgr_resolve(FAULT_NOT_CALIB);
+	if (fault_mgr_deny_enable() != 0u)
+		return JM_ERR_STATE_DENY;
+#endif
+	return JM_ERR_OK;
+}
+
 /** @brief 校验模式载荷及运行条件，解码目标并提交控制命令。 */
 static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 {
@@ -715,15 +735,9 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 				ret = (top == TOP_FSM_FAULT || top == TOP_FSM_SAFETY) ? JM_ERR_FAULT_STATE : JM_ERR_STATE_DENY;
 				goto done;
 			}
-			/* 未标定运行(0x8109): 使能前检查标定完成标志, 上报故障码供 0xAB 查询 */
-			if (motor_info_storage_get()->blocks.motor_calib.is_calibrated == 0u)
-			{
-#if defined(JM_PROTO_HAS_FAULT_MANAGER)
-				fault_mgr_report(FAULT_NOT_CALIB, 0.0f);
-#endif
-				ret = JM_ERR_STATE_DENY;
+			ret = app_enable_calibration_check();
+			if (ret != JM_ERR_OK)
 				goto done;
-			}
 			break;
 		}
 

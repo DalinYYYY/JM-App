@@ -3,6 +3,8 @@
 #include "fault_manager.h"
 #include "system_state.h"
 #include "runtime_param.h"
+#include "motor_info.h"
+#include "jm_cmd_def.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -39,6 +41,37 @@ static float electrical_angle(void) { return 0.0f; }
 static int pwm(host_bridge_t *bridge, uint32_t a, uint32_t b, uint32_t c)
 { (void)bridge; pwm_value[0] = a; pwm_value[1] = b; pwm_value[2] = c; return 0; }
 #include "drive_stop_under_test.inc"
+
+static motor_info_t fixture_info;
+static motor_info_t *motor_info_storage_get(void) { return &fixture_info; }
+#define JM_PROTO_HAS_FAULT_MANAGER 1
+#include "calibrated_enable_under_test.inc"
+
+static void test_calibrated_enable_recovery(void)
+{
+    fault_mgr_init();
+    memset(&fixture_info, 0, sizeof(fixture_info));
+    assert(app_enable_calibration_check() == JM_ERR_STATE_DENY);
+    assert(fault_mgr_deny_enable() && fault_mgr_get_top_fault() == FAULT_NOT_CALIB);
+    assert(fault_mgr_history_count() == 1u);
+    fixture_info.blocks.motor_calib.is_calibrated = 1u;
+    assert(app_enable_calibration_check() == JM_ERR_OK);
+    assert(!fault_mgr_deny_enable() && fault_mgr_active_count() == 0u);
+    assert(fault_mgr_history_count() == 1u); /* Recovery keeps the diagnostic history. */
+    fixture_info.blocks.motor_calib.is_calibrated = 0u;
+    assert(app_enable_calibration_check() == JM_ERR_STATE_DENY);
+    fault_mgr_report(FAULT_FET_UNDER_TEMP, -30.0f);
+    fixture_info.blocks.motor_calib.is_calibrated = 1u;
+    assert(app_enable_calibration_check() == JM_ERR_STATE_DENY);
+    assert(fault_mgr_deny_enable() && fault_mgr_get_top_fault() == FAULT_FET_UNDER_TEMP);
+    assert(fault_mgr_active_count() == 1u && fault_mgr_history_count() == 2u);
+    fault_mgr_resolve(FAULT_FET_UNDER_TEMP);
+    assert(app_enable_calibration_check() == JM_ERR_OK);
+    fault_mgr_report_drive_stop(FAULT_MOTOR_OVER_SPEED, 360.0f);
+    fault_mgr_resolve(FAULT_MOTOR_OVER_SPEED);
+    assert(fault_mgr_get_top_fault() == FAULT_MOTOR_OVER_SPEED && g_fault_mgr.fault_latched != 0u);
+    puts("PASS production enable check recovers after flag 0->1, preserves history, other DENY faults and stop latches");
+}
 
 static void run_case(const char *label, float speed, float d, uint16_t code, int enabled)
 {
@@ -132,6 +165,7 @@ static void run_case(const char *label, float speed, float d, uint16_t code, int
 
 int main(void)
 {
+    test_calibrated_enable_recovery();
     run_case("masked raw overspeed", 360.0f, 0.0f, FAULT_MOTOR_OVER_SPEED, 0);
     run_case("masked nonfinite current", 120.0f, NAN, FAULT_ALGO_DIVERGE, 0);
     run_case("masked d-current tracking loss", 120.0f, 20.0f, FAULT_I_OVER_PEAK, 0);

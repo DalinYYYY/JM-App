@@ -101,7 +101,7 @@ extern "C"
  */
 	typedef struct __ALIGNED_8
 	{
-		uint32_t is_calibrated;             /* 电机是否校准  [全流程标定完成状态由标定服务维护 重新标定使用专用命令 上位机只读] */
+		uint32_t is_calibrated;             /* 电机是否校准  [标定状态可手动设置 0未标定 1已标定 L7完成自动置1 修改后需0xEA固化 不修改标定参数] */
 		uint32_t pole_pairs;                /* 电机极对数 p (pairs)  [电机极对数 电角度=机械角×极对数] */
 		uint32_t motor_type;                /* 电机类型  [电机类型 0:SPMSM 1:IPMSM 2:BLDC] */
 		uint32_t direction;                 /* 电机方向  [电机输出方向 0正向 1反向] */

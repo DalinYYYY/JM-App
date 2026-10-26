@@ -237,6 +237,12 @@ extern "C"
 	void fault_mgr_report(uint16_t code, float value);
 
 	/**
+	 * @brief 解除已恢复的事件条件并立即重新仲裁，保留故障历史及停机锁存。
+	 * @param code 条件已消失的故障码；其他活动故障不受影响。
+	 */
+	void fault_mgr_resolve(uint16_t code);
+
+	/**
 	 * @brief 记录电流环已经执行的强制停机，不受常规检测掩码和动作策略过滤。
 	 * @param code 仅接受 FAULT_I_OVER_PEAK / FAULT_MOTOR_OVER_SPEED / FAULT_ALGO_DIVERGE。
 	 * @param value 触发物理量，与原故障记录格式一致。

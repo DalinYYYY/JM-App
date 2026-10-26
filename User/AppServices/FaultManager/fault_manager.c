@@ -392,6 +392,13 @@ void fault_mgr_report(uint16_t code, float value)
 	fm_eval(fm);
 }
 
+/** @brief 解除已恢复的事件条件，并立即更新使能限制等仲裁结果。 */
+void fault_mgr_resolve(uint16_t code)
+{
+	fm_set_inactive(&g_fault_mgr, code);
+	fm_eval(&g_fault_mgr);
+}
+
 /** @brief 已执行的电流环强制停机必须留存记录，即使其常规检测被屏蔽。 */
 void fault_mgr_report_drive_stop(uint16_t code, float value)
 {

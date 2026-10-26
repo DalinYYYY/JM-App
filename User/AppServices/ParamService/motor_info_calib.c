@@ -155,7 +155,7 @@ int motor_info_calib_mark_calibrated(void)
 	motor_info_t *p = get_info_checked();
 	if (p == NULL)
 		return -1;
-	p->blocks.motor_calib.is_calibrated = 1U; /* 固件内部状态，外部参数接口只读。 */
+	p->blocks.motor_calib.is_calibrated = 1U; /* L7 自动置位，也允许主机显式设置 0/1。 */
 	return 0;
 }
 

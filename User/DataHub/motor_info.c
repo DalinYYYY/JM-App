@@ -613,7 +613,7 @@ static const motor_info_param_desc_t s_motor_info_desc[MOTOR_INFO_PARAM_COUNT] =
 	/* save_count */
 	{(uint16_t)offsetof(motor_info_t, blocks.system.save_count),                        MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},                      {.u32 = 4294967295U}           },
 	/* is_calibrated */
-	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.is_calibrated),                MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RO, {.u32 = 0U},                      {.u32 = 1U}                    },
+	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.is_calibrated),                MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 0U},                      {.u32 = 1U}                    },
 	/* pole_pairs */
 	{(uint16_t)offsetof(motor_info_t, blocks.motor_calib.pole_pairs),                   MOTOR_INFO_TYPE_U32, MOTOR_INFO_ACCESS_RW, {.u32 = 1U},                      {.u32 = 128U}                  },
 	/* motor_type */

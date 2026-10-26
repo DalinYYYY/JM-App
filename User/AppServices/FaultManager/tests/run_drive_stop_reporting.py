@@ -27,6 +27,10 @@ with tempfile.TemporaryDirectory(prefix="jointmotor-drive-stop-") as directory:
     (temp / "drive_stop_under_test.inc").write_text(
         "static void submit_drive_stop(host_loop_t *m, cascade_fb_t fb) {\n" +
         loop[start:end] + "\n}\n", encoding="utf-8")
+    protocol = (root / "User/Protocol/joint_proto/jm_proto_ops.c").read_text(encoding="utf-8-sig")
+    start = protocol.index("static jm_err_e app_enable_calibration_check(void)")
+    end = protocol.index("\n}", start) + 2
+    (temp / "calibrated_enable_under_test.inc").write_text(protocol[start:end], encoding="utf-8")
     args = [compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
             "-Wno-unused-local-typedef", "-DJM_BOARD_V1", "-I" + str(temp),
             "-include", str(temp / "irq_stubs.h"), "-include",
@@ -35,7 +39,8 @@ with tempfile.TemporaryDirectory(prefix="jointmotor-drive-stop-") as directory:
         "User/MotorControl/ControlProcess", "User/MotorControl/CascadeControl",
         "User/MotorControl/PidManager", "User/AppServices/StateMachine",
         "User/AppServices/FaultManager", "User/MotorAlgorithms", "User/DataHub",
-        "User/Common", "User/Config", "User/Devices", "User/Driver", "User/MotorCalibration")]
+        "User/Common", "User/Config", "User/Devices", "User/Driver", "User/MotorCalibration",
+        "User/Protocol/joint_proto")]
     args += [str(root / p) for p in (
         "User/AppServices/FaultManager/tests/test_drive_stop_reporting.c",
         "User/AppServices/FaultManager/fault_manager.c", "User/AppServices/FaultManager/fault_def.c",

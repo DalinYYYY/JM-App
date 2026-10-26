@@ -56,7 +56,7 @@ int main(void)
     assert(motor_info_storage_init() == MOTOR_INFO_STORAGE_OK);
     motor_info_t *cfg = motor_info_storage_get();
     assert(sizeof(*cfg) == 1024u && cfg->blocks.system.save_count == 1u);
-    const uint16_t readonly[] = {0u, 4u, 5u, 16u, 56u, 127u};
+    const uint16_t readonly[] = {0u, 4u, 5u, 56u, 127u};
     motor_info_t before = *cfg;
     uint8_t raw[8] = {0}, type, len;
     for (unsigned i = 0; i < sizeof(readonly) / sizeof(readonly[0]); i++) {
@@ -70,6 +70,33 @@ int main(void)
     uint32_t values[] = {1u, 1u, 1u, 9u, 0u};
     assert(app_motor_info_write_bulk(1u, 5u, (uint8_t *)values, sizeof(values)) == JM_ERR_READ_ONLY);
     assert(memcmp(cfg, &before, sizeof(before)) == 0);
+    /* ID16 is an explicit host-writable 0/1 flag; it never rewrites calibration data. */
+    for (uint32_t calibrated = 0u; calibrated <= 1u; calibrated++) {
+        assert(app_motor_info_write(16u, (uint8_t *)&calibrated, 4) == JM_ERR_OK);
+        before.blocks.motor_calib.is_calibrated = calibrated;
+        assert(memcmp(cfg, &before, sizeof(before)) == 0);
+    }
+    uint32_t calibrated_bad = 2u;
+    assert(app_motor_info_write(16u, (uint8_t *)&calibrated_bad, 4) == JM_ERR_OUT_OF_RANGE);
+    assert(memcmp(cfg, &before, sizeof(before)) == 0);
+    uint32_t calib_batch[] = {0u, 8u};
+    assert(app_motor_info_write_bulk(16u, 2u, (uint8_t *)calib_batch, sizeof(calib_batch)) == JM_ERR_OK);
+    assert(cfg->blocks.motor_calib.is_calibrated == 0u && cfg->blocks.motor_calib.pole_pairs == 8u);
+    before = *cfg;
+    calib_batch[0] = 1u; calib_batch[1] = 0u; /* Valid flag followed by invalid pole pairs. */
+    assert(app_motor_info_write_bulk(16u, 2u, (uint8_t *)calib_batch, sizeof(calib_batch)) == JM_ERR_OUT_OF_RANGE);
+    assert(memcmp(cfg, &before, sizeof(before)) == 0);
+    calib_batch[0] = 2u; calib_batch[1] = 9u;
+    assert(app_motor_info_write_bulk(16u, 2u, (uint8_t *)calib_batch, sizeof(calib_batch)) == JM_ERR_OUT_OF_RANGE);
+    assert(memcmp(cfg, &before, sizeof(before)) == 0);
+    calib_batch[0] = 1u;
+    assert(app_motor_info_write_bulk(16u, 2u, (uint8_t *)calib_batch, sizeof(calib_batch)) == JM_ERR_OK);
+    assert(cfg->blocks.motor_calib.is_calibrated == 1u && cfg->blocks.motor_calib.pole_pairs == 9u);
+    before = *cfg;
+    assert(app_motor_info_reset(16u) == JM_ERR_OK);
+    before.blocks.motor_calib.is_calibrated = 0u;
+    assert(memcmp(cfg, &before, sizeof(before)) == 0);
+    puts("PASS is_calibrated single/bulk 0/1 writes, range checks, atomic rejected batches and flag-only reset");
     float gains[] = {1.25f, NAN};
     assert(app_motor_info_write_bulk(64u, 2u, (uint8_t *)gains, sizeof(gains)) == JM_ERR_OUT_OF_RANGE);
     assert(memcmp(cfg, &before, sizeof(before)) == 0);
@@ -164,12 +191,15 @@ int main(void)
     cfg->blocks.system.save_count = count;
     for (valid = 0u; valid <= 1u; valid++) {
         assert(app_motor_info_write(176u, (uint8_t *)&valid, 4) == JM_ERR_OK);
+        assert(app_motor_info_write(16u, (uint8_t *)&valid, 4) == JM_ERR_OK);
         assert(motor_info_storage_save(cfg, 0u) == MOTOR_INFO_STORAGE_OK);
         cfg->blocks.advanced.softstart_valid = 1u - valid;
+        cfg->blocks.motor_calib.is_calibrated = 1u - valid;
         g_motor_info_storage.motor_info_loaded = false; /* Simulate a new boot. */
         assert(motor_info_storage_init() == MOTOR_INFO_STORAGE_OK);
         assert(cfg->blocks.advanced.softstart_valid == valid);
+        assert(cfg->blocks.motor_calib.is_calibrated == valid);
     }
-    puts("PASS softstart_valid 0 and 1 survive successful EEPROM save/reload");
+    puts("PASS softstart_valid and is_calibrated 0 and 1 survive successful EEPROM save/reload");
     return 0;
 }

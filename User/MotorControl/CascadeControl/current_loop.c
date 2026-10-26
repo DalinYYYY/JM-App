@@ -22,6 +22,7 @@
 #include "fault_def.h"
 #include "dev_dwt_counter.h"
 #include "runtime_param.h" /* SYS_TIMER_RECORD_ 打点索引 */
+#include <math.h>
 #include <string.h>
 #if MOTOR_LOOP_ENABLE_DEV_DRIVER
 #include "dev_power_monitor.h" /* 真实电机：SVPWM 归一化用 Vbus */
@@ -33,6 +34,52 @@ static int cur_float_is_finite(float value)
 	uint32_t bits;
 	memcpy(&bits, &value, sizeof(bits));
 	return (bits & 0x7F800000u) != 0x7F800000u;
+}
+
+/** @brief 补偿后总电压按 SVPWM 全电角度线性区等比限幅；未饱和不做开方。 */
+static float cur_loop_voltage_scale(float ud, float uq, float vbus)
+{
+	float limit = vbus * ONE_BY_SQRT3;
+	float norm_sq;
+	if (!cur_float_is_finite(ud) || !cur_float_is_finite(uq))
+		return 1.0f; /* 保留非法值，由输出前的统一检查关闭 PWM。 */
+	norm_sq = ud * ud + uq * uq;
+	if (cur_float_is_finite(norm_sq))
+	{
+		if (norm_sq <= limit * limit)
+			return 1.0f;
+		return limit / sqrtf(norm_sq);
+	}
+	/* 有限但极大的指令可能在平方时溢出，缩放后求模以保持限幅方向。 */
+	{
+		float d_abs = ud < 0.0f ? -ud : ud;
+		float q_abs = uq < 0.0f ? -uq : uq;
+		float peak = d_abs > q_abs ? d_abs : q_abs;
+		float d = ud / peak;
+		float q = uq / peak;
+		float scale = (limit / peak) / sqrtf(d * d + q * q);
+		return scale < 1.0f ? scale : 1.0f;
+	}
+}
+
+/** @brief 总电压饱和时，保持仍向约束外推进的积分，反向退积分正常执行。 */
+static float cur_loop_hold_outward_integral(
+	pid_state_t *state, const pid_state_t *before,
+	motor_pid_profile_id_e profile, float target, float actual, float dt,
+	float total_voltage, float pi_voltage)
+{
+	const pid_param_t *param = motor_pid_profile_get(profile);
+	float delta = state->integral - before->integral;
+	if (param != NULL && (param->flags & PID_FLAG_ANTI_WINDUP) != 0u &&
+		((total_voltage > 0.0f && delta > 0.0f) ||
+		 (total_voltage < 0.0f && delta < 0.0f)))
+	{
+		/* 恢复完整状态后重算本拍，保证 P/D、输出滤波及 prev_* 只推进一次。 */
+		*state = *before;
+		return pid_core_calculate_with_ff_conditional(state, param, target, actual,
+			0.0f, dt, false);
+	}
+	return pi_voltage;
 }
 
 /** @brief 占空比[0,1] → TIM 比较寄存器值，越界/非法输入钳位到安全值 */
@@ -268,17 +315,24 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 		/* 每拍从 param 同步解耦配置，确保 0xE1/0xE7 修改立即生效（3 字段赋值，开销可忽略）*/
 		cur_loop_set_decoupling_config(cl);
 
-		ud = motor_pid_profile_calculate(&cl->pid_id, MOTOR_PID_PROFILE_CURRENT_D, out->id_ref, m->foc.i_dq.d, cl->dt);
-		uq = motor_pid_profile_calculate(&cl->pid_iq, MOTOR_PID_PROFILE_CURRENT_Q, out->iq_ref, m->foc.i_dq.q, cl->dt);
-
 		/* 提前取 Vbus：解耦死区补偿自动计算 + SVPWM 归一化共用，避免重复读取 */
 #if MOTOR_LOOP_ENABLE_DEV_DRIVER
 		float vbus = dev_power_monitor.vbus;
+		if (!cur_float_is_finite(vbus))
+		{
+			m->half_bridge.set_3pwm(&m->half_bridge, 0, 0, 0);
+			dev_dwt_counter_stop(SYS_TIMER_RECORD_CUR_PI);
+			return;
+		}
 		if (vbus < 1.0f)
 			vbus = 1.0f; /* 保护：Vbus 未就绪时避免除零 */
 #else
 		float vbus = 12.0f; /* 虚拟电机标称电压 */
 #endif
+		pid_state_t id_before = cl->pid_id;
+		pid_state_t iq_before = cl->pid_iq;
+		ud = motor_pid_profile_calculate(&cl->pid_id, MOTOR_PID_PROFILE_CURRENT_D, out->id_ref, m->foc.i_dq.d, cl->dt);
+		uq = motor_pid_profile_calculate(&cl->pid_iq, MOTOR_PID_PROFILE_CURRENT_Q, out->iq_ref, m->foc.i_dq.q, cl->dt);
 
 		/* === DQ 解耦补偿（V 域，PI 输出之后、Vbus 归一化之前）=== */
 		foc_decoupling_in_t din = {
@@ -293,7 +347,28 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 		};
 		foc_decoupling_out_t dout;
 		foc_decoupling_run(&din, &dout, &cl->decoupling, cl->param);
-		/* 保存 V 域量，必须在真实硬件除以 Vbus 之前记录。 */
+		float voltage_scale = cur_loop_voltage_scale(dout.ud, dout.uq, vbus);
+		if (voltage_scale < 1.0f)
+		{
+			/* 对合成后的矢量做条件积分，不能只判断 PI 自己的单轴限幅。
+			 * 单独保持向外积分的轴；另一轴向内退积分仍然有效。 */
+			float ud_hold = cur_loop_hold_outward_integral(&cl->pid_id, &id_before,
+				MOTOR_PID_PROFILE_CURRENT_D, out->id_ref, m->foc.i_dq.d, cl->dt,
+				dout.ud, din.ud_pi);
+			float uq_hold = cur_loop_hold_outward_integral(&cl->pid_iq, &iq_before,
+				MOTOR_PID_PROFILE_CURRENT_Q, out->iq_ref, m->foc.i_dq.q, cl->dt,
+				dout.uq, din.uq_pi);
+			dout.ud += ud_hold - din.ud_pi;
+			dout.uq += uq_hold - din.uq_pi;
+			din.ud_pi = ud_hold;
+			din.uq_pi = uq_hold;
+			/* 积分保持改变了本拍 PI 输出，必须用新的总矢量重新计算限幅。 */
+			voltage_scale = cur_loop_voltage_scale(dout.ud, dout.uq, vbus);
+			dout.ud *= voltage_scale;
+			dout.uq *= voltage_scale;
+		}
+		/* 保存 V 域量，必须在真实硬件除以 Vbus 之前记录。
+		 * diag_ud/uq 为全部补偿及矢量限幅后的指令。 */
 		cl->diag_ud_pi = din.ud_pi;
 		cl->diag_uq_pi = din.uq_pi;
 		cl->diag_ud_cross = dout.ud_cross;
