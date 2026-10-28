@@ -135,6 +135,7 @@ static void app_pid_debug_abort(void)
 	motor_pid_profile_reset_state(&motor_loop_get()->current.pid_iq);
 	motor_pid_profile_reset_state(&motor_loop_get()->cascade.pid_vel);
 	motor_pid_profile_reset_state(&motor_loop_get()->cascade.pid_pos);
+	cascade_control_reset_torque_speed(&motor_loop_get()->cascade);
 	motor_pid_reload();
 	motor_loop_set_cmd(CONTROL_MODE_IDLE);
 	__set_PRIMASK(primask);
@@ -1527,7 +1528,10 @@ static void app_pid_reset_runtime(uint8_t ring)
 	else if (ring == 1u)
 		motor_pid_profile_reset_state(&motor_loop_get()->current.pid_iq);
 	else if (ring == 2u)
+	{
 		motor_pid_profile_reset_state(&motor_loop_get()->cascade.pid_vel);
+		cascade_control_reset_torque_speed(&motor_loop_get()->cascade);
+	}
 	else
 		motor_pid_profile_reset_state(&motor_loop_get()->cascade.pid_pos);
 	__set_PRIMASK(primask);

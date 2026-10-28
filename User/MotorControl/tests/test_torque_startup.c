@@ -95,7 +95,23 @@ static void run_case(float gear, float speed_limit, float torque, int ramp, int 
     cascade_out_t out = {0};
     motor_ref_t ref = {.ctrl_type = REF_CTRL_TORQUE, .vel_profile = MOTOR_PID_PROFILE_VELOCITY};
     load_probe_params(&p);
-    if (tune) apply_configured_bandwidth(&p);
+    int loaded = fabsf(torque) > 20.0f;
+    if (loaded)
+    {
+        /* 20261023 reference export; board tests still require the actual saved PID. */
+        p.motor_base.r = 0.073f;
+        p.motor_base.ld = p.motor_base.lq = 85.0e-6f;
+        p.motor_base.peak_current = 30.0f;
+        p.position_loop.speed_ki = 2.0f;
+        p.protection_param.protect_over_current = 40.0f;
+    }
+    if (tune == 1) apply_configured_bandwidth(&p);
+    if (tune == 2)
+    {
+        /* Actual user-supplied config, not the nominal bandwidth estimator. */
+        p.current_loop.current_kp_d = p.current_loop.current_kp_q = 0.64f;
+        p.current_loop.current_ki_d = p.current_loop.current_ki_q = 550.0f;
+    }
     p.motor_base.max_speed = speed_limit;
     memset(&motor, 0, sizeof(motor));
     id = iq = omega = alpha_v = beta_v = 0.0f; position = 0.0;
@@ -120,13 +136,19 @@ static void run_case(float gear, float speed_limit, float torque, int ramp, int 
             MOTION_TYPE_ELE_VEL_RADIAN : MOTION_TYPE_ELE_RADIAN, degrees);
         if (tick % 5u == 0u)
         {
-            float command = ramp ? fminf(fabsf(torque), tick * 0.0001f * 20.0f) : fabsf(torque);
+            float command = ramp ? fminf(fabsf(torque), tick * 0.0001f * (loaded ? 100.0f : 20.0f)) : fabsf(torque);
             ref.torque = copysignf(command, torque) / (gear * 0.85f);
             cascade_fb_t fb = {.vel = motor.motor_param.slide_rad_s,
                 .vel_fast = motor.motor_param.raw_rad_s};
             cascade_control_run(&cascade, &ref, &fb, &out);
+            assert(copysignf(1.0f, torque) * out.iq_ref <= fabsf(ref.torque / p.motor_base.kt) + 0.0001f);
         }
         cur_loop_run(&cl, &ref, &out);
+        if (loaded)
+        {
+            const focCurrent_t *phase_i = &motor.foc.current;
+            assert(fmaxf(fabsf(phase_i->ia), fmaxf(fabsf(phase_i->ib), fabsf(phase_i->ic))) < 33.0f);
+        }
         float magnitude = fmaxf(fabsf(motor.foc.i_dq.d), fabsf(motor.foc.i_dq.q));
         peak_i = fmaxf(peak_i, magnitude);
         peak_w = fmaxf(peak_w, fabsf(omega));
@@ -141,15 +163,19 @@ static void run_case(float gear, float speed_limit, float torque, int ramp, int 
             float diq = (vq - p.motor_base.r * iq - we * p.motor_base.ld * id - we * p.motor_base.flux) / p.motor_base.lq;
             id += did * 0.000005f;
             iq += diq * 0.000005f;
-            omega += (p.motor_base.kt * iq - 0.000002f * omega) / p.motor_base.inertia * 0.000005f;
+            float load = loaded && tick >= 6000u && tick < 11000u ?
+                copysignf(20.0f / (gear * 0.85f), torque) : 0.0f;
+            omega += (p.motor_base.kt * iq - load - 0.000002f * omega) / p.motor_base.inertia * 0.000005f;
             position += omega * 0.000005;
         }
+        if (loaded && tick == 10500u) assert(fabsf(fabsf(omega) - speed_limit) < 1.0f);
     }
     if (tune)
     {
         assert(cl.protection_fault == 0u && tick == 15000u);
         assert(peak_i < p.protection_param.protect_over_current);
         assert(peak_w < speed_limit * 1.1f && peak_w > speed_limit * 0.99f);
+        if (loaded) assert(fabsf(fabsf(omega) - speed_limit) < 1.0f);
     }
     else
     {
@@ -196,6 +222,12 @@ int main(void)
     for (int ramp = 0; ramp < 2; ++ramp)
     for (int sign = -1; sign <= 1; sign += 2)
         run_case(19.6f, limits[v], sign * 5.0f, ramp, 1);
+    for (int ramp = 0; ramp < 2; ++ramp)
+    for (int sign = -1; sign <= 1; sign += 2)
+        run_case(19.6f, 330.0f, sign * 30.0f, ramp, 1);
+    for (int ramp = 0; ramp < 2; ++ramp)
+    for (int sign = -1; sign <= 1; sign += 2)
+        run_case(19.6f, 330.0f, sign * 30.0f, ramp, 2);
     run_case(19.6f, 360.0f, 5.0f, 0, 0);
     run_case(19.6f, 360.0f, -5.0f, 0, 0);
     return 0;

@@ -130,7 +130,8 @@ static void current_and_torque_modes(void)
         ctrl.cmd.torque = ctrl.cmd.torque_ff = sign * 2.0f;
         motor_ctrl_dispatch(&ctrl);
         assert(near(run(&c, &ctrl.ref, sign * 74.0f).iq_ref, sign * 4.0f));
-        assert(near(run(&c, &ctrl.ref, sign * 87.5f).iq_ref, sign * 2.0f));
+        float tapered = ctrl.ref.ctrl_type == REF_CTRL_TORQUE ? 4.0f : 2.0f;
+        assert(near(run(&c, &ctrl.ref, sign * 87.5f).iq_ref, sign * tapered));
         assert(run(&c, &ctrl.ref, sign * 100.0f).iq_ref == 0.0f);
         assert(sign * run(&c, &ctrl.ref, sign * 120.0f).iq_ref < 0.0f);
         assert(near(run(&c, &ctrl.ref, -sign * 120.0f).iq_ref, sign * 4.0f));
@@ -145,7 +146,7 @@ static void current_and_torque_modes(void)
         cascade_control_run(&c, &ctrl.ref, &fb, &out);
         assert(sign * out.iq_ref < 0.0f); /* current motion direction needs braking */
     }
-    puts("PASS CURRENT/TORQUE/MIT/FIELD_WEAKENING/SENSORLESS: both signs, taper, cutoff, braking, reversal and recovery");
+    puts("PASS CURRENT/TORQUE/MIT/FIELD_WEAKENING/SENSORLESS: both signs, independent torque/current caps, braking, reversal and recovery");
 }
 
 static void pt_after_transition(void)
@@ -389,7 +390,7 @@ static void drive_loss_latches(void)
     assert(loop.protection_fault == FAULT_MOTOR_OVER_SPEED && pwm[0] == 0);
     cur_loop_reset(&loop);
     motor.motor_param.raw_rad_s = 0.0f;
-    /* The reported 452.2 rad/s must remain below the new 520 rad/s threshold.
+    /* Production uses a 10% (at least 5 rad/s) fast fault margin.
      * Check both speed sources and directions, including equality and debounce. */
     p.motor_base.max_speed = 400.0f;
     for (int sign = -1; sign <= 1; sign += 2)
@@ -397,16 +398,16 @@ static void drive_loss_latches(void)
         for (unsigned fast = 0; fast < 2; ++fast)
         {
             cur_loop_reset(&loop);
-            motor.motor_param.slide_rad_s = fast ? 0.0f : sign * 452.2f;
-            motor.motor_param.raw_rad_s = fast ? sign * 452.2f : 0.0f;
+            motor.motor_param.slide_rad_s = fast ? 0.0f : sign * 439.0f;
+            motor.motor_param.raw_rad_s = fast ? sign * 439.0f : 0.0f;
             for (unsigned i = 0; i < 50; ++i) cur_loop_run(&loop, &ref, &out);
             assert(loop.protection_fault == 0u);
-            if (fast) motor.motor_param.raw_rad_s = sign * 520.0f;
-            else motor.motor_param.slide_rad_s = sign * 520.0f;
+            if (fast) motor.motor_param.raw_rad_s = sign * 440.0f;
+            else motor.motor_param.slide_rad_s = sign * 440.0f;
             for (unsigned i = 0; i < 50; ++i) cur_loop_run(&loop, &ref, &out);
             assert(loop.protection_fault == 0u);
-            if (fast) motor.motor_param.raw_rad_s = sign * 521.0f;
-            else motor.motor_param.slide_rad_s = sign * 521.0f;
+            if (fast) motor.motor_param.raw_rad_s = sign * 441.0f;
+            else motor.motor_param.slide_rad_s = sign * 441.0f;
             for (unsigned i = 0; i < 9; ++i) cur_loop_run(&loop, &ref, &out);
             assert(loop.protection_fault == 0u); /* less than 1 ms */
             for (unsigned i = 0; i < 3; ++i) cur_loop_run(&loop, &ref, &out);
@@ -416,7 +417,7 @@ static void drive_loss_latches(void)
     }
     cur_loop_reset(&loop);
     motor.motor_param.slide_rad_s = motor.motor_param.raw_rad_s = 0.0f;
-    puts("PASS 30% fast overspeed margin: +/-452.2 and +/-520 retained; +/-521 stops after 1 ms for PLL/raw");
+    puts("PASS existing 10% fast overspeed margin: +/-439 and +/-440 retained; +/-441 stops after 1 ms for PLL/raw");
     injected_id = 20.0f;
     for (unsigned i = 0; i < 10; ++i) cur_loop_run(&loop, &ref, &out);
     assert(loop.protection_fault == 0u); /* short settling transient is allowed */
@@ -533,6 +534,234 @@ static void qh_dynamic_regression(void)
     printf("PASS QH G=19.6 3->4 Nm, real PLL/encoder + delayed current, 18 cases: old peak=%g, fixed peak=%g rad/s\n", old_peak, new_peak);
 }
 
+static motor_param_t qh_hold_params(void)
+{
+    motor_param_t p = params();
+    p.motor_base.kt = 0.0874096f;
+    p.motor_base.inertia = 0.000260139f;
+    p.motor_base.peak_current = 30.0f;
+    p.motor_base.peak_torque = p.motor_base.kt * p.motor_base.peak_current;
+    p.motor_base.max_speed = 330.0f;
+    p.position_loop.speed_kp = 0.2f;
+    p.position_loop.speed_ki = 2.0f;
+    p.gearbox_param.gear_ratio = 19.6f;
+    p.gearbox_param.gear_efficiency = 0.85f;
+    return p;
+}
+
+static void torque_hold_limits_and_reset(void)
+{
+    for (int sign = -1; sign <= 1; sign += 2)
+    {
+        motor_param_t p = qh_hold_params();
+        cascade_ctrl_t c;
+        motor_ref_t ref = {.ctrl_type = REF_CTRL_TORQUE,
+            .vel_profile = MOTOR_PID_PROFILE_VELOCITY,
+            .pos_profile = MOTOR_PID_PROFILE_POSITION};
+        cascade_fb_t fb = {.vel = sign * 330.0f, .vel_fast = sign * 330.0f};
+        cascade_out_t out;
+        float request = 30.0f / motor_mode_torque_ratio(&p) / p.motor_base.kt;
+        ref.torque = sign * request * p.motor_base.kt;
+        fb.iq = sign * request;
+        motor_pid_profile_init(&p);
+        cascade_control_init(&c, &p, 0.001f, 0.0005f);
+        c.pid_vel.integral = 7.0f;
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(near(out.iq_ref, sign * request)); /* nonzero torque at exactly the cap */
+        assert(near(c.pid_vel.integral, 7.0f));
+        ref.torque = sign * 2.0f * p.motor_base.kt;
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(near(out.iq_ref, sign * 2.0f) && c.torque_speed_integral <= 2.0f);
+        ref.current_lim = 0.75f;
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(near(out.iq_ref, sign * 0.75f));
+        derate = 0.01f;
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(near(out.iq_ref, sign * 0.3f) && c.torque_speed_integral <= 0.3f);
+        derate = 1.0f;
+        ref.current_lim = 0.0f;
+        ref.torque = -sign * p.motor_base.kt;
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(near(out.iq_ref, -sign * 1.0f) && c.torque_speed_integral == 0.0f);
+        ref.torque = 0.0f;
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(out.iq_ref == 0.0f && c.torque_speed_direction == 0);
+        ref.torque = sign * request * p.motor_base.kt;
+        fb.vel_fast = sign * 350.0f; /* persistent raw overspeed must overrule a lagging PLL */
+        fb.vel = sign * 320.0f;
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(sign * out.iq_ref < 0.0f && c.torque_speed_integral > 0.0f);
+        fb.vel_fast = fb.vel = sign * 330.0f;
+        cascade_control_reset_torque_speed(&c);
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(c.torque_speed_integral > 0.0f);
+        ref.ctrl_type = REF_CTRL_CURRENT;
+        ref.iq = sign * 2.0f;
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(out.iq_ref == 0.0f && c.torque_speed_integral == 0.0f);
+        ref.ctrl_type = REF_CTRL_TORQUE;
+        const float invalid[] = {NAN, INFINITY, -INFINITY};
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            fb.vel_fast = invalid[i];
+            cascade_control_run(&c, &ref, &fb, &out);
+            assert(out.iq_ref == 0.0f && c.torque_speed_direction == 0);
+        }
+        fb.vel_fast = fb.vel;
+        s_motor_pid_profiles[MOTOR_PID_PROFILE_VELOCITY].param.ki = NAN;
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(out.iq_ref == 0.0f);
+        s_motor_pid_profiles[MOTOR_PID_PROFILE_VELOCITY].param.ki = 0.0f;
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(out.iq_ref == 0.0f && c.torque_speed_integral == 0.0f);
+        s_motor_pid_profiles[MOTOR_PID_PROFILE_VELOCITY].param.ki = 2.0f;
+        ref.speed_lim = 0.1f;
+        fb.vel = fb.vel_fast = sign * 0.125f;
+        cascade_control_reset_torque_speed(&c);
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(sign * out.iq_ref < 0.0f); /* tiny cap must not inherit a 0.5 rad/s guard */
+        cascade_control_reset(&c);
+        assert(c.torque_speed_integral == 0.0f && c.torque_speed_direction == 0);
+    }
+    puts("PASS torque hold at max speed; live torque/current/derating caps, passive braking, zero, current-mode handoff, raw overspeed, tiny caps, reset and invalid values");
+}
+
+static void torque_feedback_spikes_and_guard_continuity(void)
+{
+    for (int sign = -1; sign <= 1; sign += 2)
+    {
+        motor_param_t p = qh_hold_params();
+        cascade_ctrl_t c;
+        motor_ref_t ref = {.ctrl_type = REF_CTRL_TORQUE,
+            .vel_profile = MOTOR_PID_PROFILE_VELOCITY,
+            .torque = sign * 30.0f / (19.6f * 0.85f)};
+        cascade_fb_t fb = {.vel = sign * 330.0f, .vel_fast = sign * 330.0f,
+            .iq = sign * 14.0f};
+        cascade_out_t out;
+        motor_pid_profile_init(&p);
+        cascade_control_init(&c, &p, 0.001f, 0.0005f);
+        cascade_control_run(&c, &ref, &fb, &out);
+        for (unsigned i = 0; i < 2000; ++i)
+        {
+            /* A valid but isolated encoder difference-speed spike is not a PLL error. */
+            fb.vel_fast = sign * (330.0f + (i % 20u == 0u ? 20.0f : 0.0f));
+            cascade_control_run(&c, &ref, &fb, &out);
+            assert(near(out.iq_ref, sign * 14.0f));
+            assert(near(c.torque_speed_integral, 14.0f));
+        }
+        cascade_control_reset(&c);
+        float request = fabsf(ref.torque / p.motor_base.kt);
+        fb.iq = sign * request;
+        fb.vel_fast = sign * 336.59f;
+        cascade_control_run(&c, &ref, &fb, &out);
+        float before = out.iq_ref;
+        fb.vel_fast = sign * 336.61f;
+        cascade_control_run(&c, &ref, &fb, &out);
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(fabsf(out.iq_ref - before) < 0.1f);
+        assert(c.torque_speed_integral > request - 0.1f); /* no threshold integral wipe */
+        fb.vel_fast = sign * 350.0f;
+        cascade_control_run(&c, &ref, &fb, &out);
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(sign * out.iq_ref < 0.0f);
+        float stored = c.torque_speed_integral;
+        for (unsigned i = 0; i < 100; ++i)
+            cascade_control_run(&c, &ref, &fb, &out);
+        assert(c.torque_speed_integral < stored && c.torque_speed_integral >= 0.0f);
+        ref.torque = 0.0f;
+        cascade_control_run(&c, &ref, &fb, &out);
+        assert(out.iq_ref == 0.0f && c.torque_fast_valid == 0u);
+    }
+    puts("PASS +/- raw single-beat spikes do not modulate holding torque; guard crossing is continuous; sustained raw overspeed brakes and tracks down integral");
+}
+
+/* Real mode dispatch, ISR coordinate conversion, production cascade and encoder/PLL.
+ * Plant: rigid inertia + 0.2/1/2 ms current lag, not a switching inverter or real bench. */
+static void qh_load_hold_case(int sign, float actual_inertia, float tau, float ki)
+{
+    const float loads[] = {0.0f, 5.0f, 10.0f, 20.0f, 28.0f, 0.0f, 35.0f, 0.0f};
+    const unsigned stage_ticks = 20000u;
+    motor_param_t p = qh_hold_params();
+    host_loop_t m = {0};
+    cascade_ctrl_t c;
+    motion_param_t observer;
+    cascade_out_t out = {0};
+    p.position_loop.speed_ki = ki;
+    m.position.gear_ratio = p.gearbox_param.gear_ratio;
+    motor_pid_profile_init(&p);
+    motor_ctrl_init(&m.sys.motor, &p, 0.0001f);
+    m.sys.motor.run_state = RUN_STATE_TORQUE;
+    m.sys.motor.cmd.torque = sign * 30.0f;
+    motor_ctrl_dispatch(&m.sys.motor);
+    motor_ref_t ref = convert_reference(&m);
+    float requested = fabsf(ref.torque / p.motor_base.kt);
+    cascade_control_init(&c, &p, 0.001f, 0.0005f);
+    c.pid_vel.integral = 7.0f;
+    motion_param_init(&observer, 14u, 10u, NULL);
+    observer.set_update_freq(&observer, 2000u);
+    observer.set_vel_method(&observer, VEL_METHOD_PLL);
+    float speed = 0.0f, iq = 0.0f, peak = 0.0f, max_error = 0.0f;
+    double position = 0.0;
+    for (unsigned stage = 0; stage < sizeof(loads) / sizeof(loads[0]); ++stage)
+    {
+        double tail_speed = 0.0;
+        for (unsigned tick = 0; tick < stage_ticks; ++tick)
+        {
+            if (tick % 5u == 0u)
+            {
+                double turns = position / 6.283185307179586;
+                turns -= floor(turns);
+                float degrees = (float)(floor(turns * 2097152.0) * 360.0 / 2097152.0);
+                observer.update(&observer, MOTION_TYPE_ELE_VEL_RADIAN, degrees);
+                cascade_fb_t fb = {.vel = observer.slide_rad_s, .vel_fast = observer.raw_rad_s, .iq = iq};
+                cascade_control_run(&c, &ref, &fb, &out);
+                assert(sign * out.iq_ref <= requested + 0.0001f);
+                assert(fabsf(out.iq_ref) <= p.motor_base.peak_current + 0.0001f);
+                assert(c.torque_speed_integral >= 0.0f && c.torque_speed_integral <= requested);
+                assert(near(c.pid_vel.integral, 7.0f));
+            }
+            /* Gradual loading, but an abrupt unload at stage 5 exercises stored holding current. */
+            float load = loads[stage];
+            if (stage > 0u && load > loads[stage - 1u] && tick < 1000u)
+                load = loads[stage - 1u] + (load - loads[stage - 1u]) * tick / 1000.0f;
+            iq += (1.0f - expf(-0.0001f / tau)) * (out.iq_ref - iq);
+            float drag = load / motor_mode_torque_ratio(&p) + 0.08f;
+            float next = speed + (p.motor_base.kt * iq - sign * drag - 0.000002f * speed)
+                                   / actual_inertia * 0.0001f;
+            speed = sign * next < 0.0f ? 0.0f : next; /* resisting load holds at stall */
+            position += speed * 0.0001;
+            peak = fmaxf(peak, fabsf(speed));
+            assert(isfinite(speed) && fabsf(speed) < 363.0f); /* unchanged 10% fault boundary */
+            if (tick >= stage_ticks - 2500u) tail_speed += sign * speed;
+        }
+        float average = (float)(tail_speed / 2500.0);
+        if (stage == 6u)
+        {
+            assert(average < 0.01f); /* more load than 30 Nm: torque saturates and stalls */
+            assert(near(out.iq_ref, sign * requested));
+        }
+        else
+        {
+            max_error = fmaxf(max_error, fabsf(average - 330.0f));
+            assert(fabsf(average - 330.0f) < 1.0f);
+        }
+    }
+    printf("PASS QH 30 Nm / 330 rad/s sign=%d J=%g tau=%g Ki=%g: loads 0/5/10/20/28/unload/35-stall/restart, steady error=%g, peak=%g rad/s\n",
+        sign, actual_inertia, tau, ki, max_error, peak);
+}
+
+static void qh_load_hold_regression(void)
+{
+    const float inertia[] = {0.000260139f, 0.001040556f};
+    const float tau[] = {0.0002f, 0.001f, 0.002f};
+    const float ki[] = {2.0f, 6.0f};
+    for (unsigned j = 0; j < 2; ++j)
+    for (unsigned t = 0; t < 3; ++t)
+    for (unsigned k = 0; k < 2; ++k)
+    for (int sign = -1; sign <= 1; sign += 2)
+        qh_load_hold_case(sign, inertia[j], tau[t], ki[k]);
+}
+
 int main(void)
 {
     joint_speed_conversion();
@@ -545,5 +774,8 @@ int main(void)
     drive_loss_latches();
     speed_observer_compatibility();
     qh_dynamic_regression();
+    torque_hold_limits_and_reset();
+    torque_feedback_spikes_and_guard_continuity();
+    qh_load_hold_regression();
     return 0;
 }
