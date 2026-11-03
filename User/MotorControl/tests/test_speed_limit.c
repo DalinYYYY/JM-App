@@ -66,8 +66,8 @@ typedef struct {
 
 static void joint_speed_conversion(void)
 {
-    const float ratios[] = {1.0f, 10.0f, 100.0f};
-    for (unsigned i = 0; i < 3; ++i)
+    const float ratios[] = {1.0f, 10.0f, 19.6f, 100.0f};
+    for (unsigned i = 0; i < sizeof(ratios) / sizeof(ratios[0]); ++i)
     {
         motor_param_t p = params();
         host_loop_t m = {0};
@@ -108,7 +108,7 @@ static void joint_speed_conversion(void)
         (void)run(&c, &ref, 0.0f);
         assert(near(c.vel_setpoint, 10.0f));
     }
-    puts("PASS max_speed=10 remains motor-side; output limit=10/G at G=1/10/100 across CURRENT/TORQUE/PT/VELOCITY and position PID");
+    puts("PASS max_speed=10 remains motor-side; output limit=10/G at G=1/10/19.6/100 across CURRENT/TORQUE/PT/VELOCITY and position PID");
 }
 
 static void current_and_torque_modes(void)

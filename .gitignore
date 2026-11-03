@@ -62,6 +62,8 @@ User/MotorControl/tests/*
 !User/MotorControl/tests/speed_limit_host_stubs.h
 !User/MotorControl/tests/run_current_anti_windup.py
 !User/MotorControl/tests/test_current_anti_windup.c
+!User/MotorControl/tests/run_position_hold.py
+!User/MotorControl/tests/test_position_hold.c
 User/MotorCalibration/tests/*
 
 Test/

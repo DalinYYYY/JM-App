@@ -35,6 +35,12 @@ static float abs_f(float x)
 	return (x >= 0.0f) ? x : -x;
 }
 
+/** @brief 无运动前馈的位置参考按静止定位处理，换向零速拍仍由加速度识别。 */
+static bool cascade_position_reference_stationary(const motor_ref_t *ref)
+{
+	return ref->vel_ff == 0.0f && ref->accel == 0.0f;
+}
+
 /** @brief 初始化级联控制器 */
 void cascade_control_init(cascade_ctrl_t *c, motor_param_t *param, float dt_pos, float dt_vel)
 {
@@ -112,15 +118,15 @@ void cascade_control_run_position(cascade_ctrl_t *c, const motor_ref_t *ref, con
 	float pos_ref = ref->pos;
 
 #if (MOTOR_LOOP_POS_DEADBAND_EN)
-	/* 位置误差死区（带迟滞）: 带内不推（vel_sp=0）, 速度环以 0 为目标主动
-	 * 刹停, 并按位置环节拍泄漏速度环积分, 切断"摩擦死区+积分蓄能"stick-slip
-	 * 极限环的能量来源。位置 profile 为纯 P（ki=0）, 跳过计算无状态残留。
+	/* 电机侧位置误差死区（带迟滞）: 带内 vel_sp=0，速度环主动刹停。
+	 * 默认保留抵抗静态载荷所需的速度积分；可选泄漏由配置显式开启。
+	 * 位置 profile 为纯 P（ki=0）, 跳过计算无状态残留。
 	 * 迟滞退出: 无迟滞时噪声/齿槽使误差在边界来回穿越, 每次出界触发一次
 	 * 全增益位置环打击, 形成边界极限环（周期性"嗒"声）。 */
 	float abs_err = abs_f(pos_ref - fb->pos);
 	/* 运动轨迹/POSITION_VELOCITY 的小误差意味着跟踪良好，不能刹停。
 	 * 换向零速拍由非零 accel 识别；终点 vel_ff/accel 均为零才允许保持。 */
-	bool stationary_ref = (ref->vel_ff == 0.0f && ref->accel == 0.0f);
+	bool stationary_ref = cascade_position_reference_stationary(ref);
 	if (!stationary_ref)
 	{
 		c->pos_in_deadband = 0u;
@@ -131,7 +137,7 @@ void cascade_control_run_position(cascade_ctrl_t *c, const motor_ref_t *ref, con
 		{
 			c->vel_setpoint = 0.0f;
 			if (MOTOR_LOOP_VEL_INT_LEAK_TAU > 0.0f)
-				c->pid_vel.integral *= 1.0f - c->dt_pos / MOTOR_LOOP_VEL_INT_LEAK_TAU;
+				c->pid_vel.integral *= MOTOR_LOOP_VEL_INT_LEAK_TAU / (MOTOR_LOOP_VEL_INT_LEAK_TAU + c->dt_pos);
 			return;
 		}
 		c->pos_in_deadband = 0u; /* 超出迟滞阈值, 恢复位置环出力 */
@@ -141,7 +147,7 @@ void cascade_control_run_position(cascade_ctrl_t *c, const motor_ref_t *ref, con
 		c->pos_in_deadband = 1u;
 		c->vel_setpoint = 0.0f;
 		if (MOTOR_LOOP_VEL_INT_LEAK_TAU > 0.0f)
-			c->pid_vel.integral *= 1.0f - c->dt_pos / MOTOR_LOOP_VEL_INT_LEAK_TAU;
+			c->pid_vel.integral *= MOTOR_LOOP_VEL_INT_LEAK_TAU / (MOTOR_LOOP_VEL_INT_LEAK_TAU + c->dt_pos);
 		return;
 	}
 #endif
@@ -334,7 +340,12 @@ void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascad
 		{
 			/* 位置拍与速度拍错峰；热修改上限或切换预装载后仍须最终限幅。 */
 			c->vel_setpoint = clamp(c->vel_setpoint, -max_speed, max_speed);
-			float iq_ff = friction_comp_current(kt, (p)->position_loop.friction_coulomb, (p)->position_loop.friction_viscous, fb->vel);
+			/* 静止定位（含死区外的小误差纠偏）由 PI 提供保持/纠偏电流。
+			 * 按微动速度施加摩擦前馈会削弱制动，不能只在死区内关掉后
+			 * 又在退出边界恢复约 Tf/Kt 的电流。运动轨迹保留原前馈。 */
+			float iq_ff = 0.0f;
+			if (!cascade_position_reference_stationary(ref))
+				iq_ff = friction_comp_current(kt, (p)->position_loop.friction_coulomb, (p)->position_loop.friction_viscous, fb->vel);
 			iq_ff += cogging_comp_current(fb->mech_single_rad, (p)->position_loop.cogging_comp_enable, (p)->position_loop.cogging_comp_gain);
 			float iq = cascade_velocity_calculate(c, ref->vel_profile, c->vel_setpoint, fb->vel, iq_ff, peak_i);
 			out->iq_ref = clamp(iq, -peak_i, peak_i);
