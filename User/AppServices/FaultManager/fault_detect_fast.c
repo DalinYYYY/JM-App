@@ -186,8 +186,10 @@ void fault_detect_fast(fault_mgr_t *fm)
 			{
 				fault_mgr_internal_clear_idx(FAULT_IDX_VBUS_OVER);
 #if FAULT_DET_EN_VBUS_MID
-				if (fb->bus_voltage > cfg->ov_mid_v)
-					fault_mgr_internal_set_idx(FAULT_IDX_VBUS_OVER_MID, fb->bus_voltage);
+				if (en_ov != 0u)
+					fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_VBUS_OVER_MID,
+						fb->bus_voltage > cfg->ov_mid_v,
+						fb->bus_voltage < cfg->ov_mid_v - FAULT_VBUS_OVER_HYST_V, fb->bus_voltage);
 				else
 					fault_mgr_internal_clear_idx(FAULT_IDX_VBUS_OVER_MID);
 #else
@@ -195,19 +197,27 @@ void fault_detect_fast(fault_mgr_t *fm)
 #endif /* FAULT_DET_EN_VBUS_MID */
 			}
 
-			/* 欠压: 仅使能后检测(上电前母线未建立) */
+			/* 欠压: 仅使能后检测(上电前母线未建立)，恢复回差为 48V 的 20%。
+			 * 故障记录保持人工清障锁存；条件回差独立保持，不能在触发线附近清障。 */
+			if (en_uv != 0u && fault_mgr_is_enabled_idx(FAULT_IDX_VBUS_UNDER) && not_idle)
+				fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_VBUS_UNDER,
+					fb->bus_voltage < pp->protect_under_voltage,
+					fb->bus_voltage > pp->protect_under_voltage + FAULT_VBUS_UNDER_HYST_V, fb->bus_voltage);
+			else
+				fault_mgr_internal_clear_idx(FAULT_IDX_VBUS_UNDER);
+
 			if (en_uv != 0u && fault_mgr_is_enabled_idx(FAULT_IDX_VBUS_UNDER) &&
 			    not_idle && fb->bus_voltage < pp->protect_under_voltage)
 			{
-				fault_mgr_internal_set_idx(FAULT_IDX_VBUS_UNDER, fb->bus_voltage);
 				fault_mgr_internal_clear_idx(FAULT_IDX_VBUS_UNDER_MID);
 			}
 			else
 			{
-				fault_mgr_internal_clear_idx(FAULT_IDX_VBUS_UNDER);
 #if FAULT_DET_EN_VBUS_MID
-				if (not_idle && fb->bus_voltage < cfg->uv_mid_v)
-					fault_mgr_internal_set_idx(FAULT_IDX_VBUS_UNDER_MID, fb->bus_voltage);
+				if (en_uv != 0u && not_idle)
+					fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_VBUS_UNDER_MID,
+						fb->bus_voltage < cfg->uv_mid_v,
+						fb->bus_voltage > cfg->uv_mid_v + FAULT_VBUS_UNDER_HYST_V, fb->bus_voltage);
 				else
 					fault_mgr_internal_clear_idx(FAULT_IDX_VBUS_UNDER_MID);
 #else
@@ -315,15 +325,18 @@ void fault_detect_fast(fault_mgr_t *fm)
 	if (sys->top_state == TOP_FSM_RUN && fb->position_valid)
 	{
 		float warn_rad = cfg->soft_limit_warn_deg * 0.01745329f;
+		float recover_rad = warn_rad * (1.0f + FAULT_SOFT_LIMIT_WARN_HYST_RATIO);
 		if (fb->pos > cfg->soft_limit_max_rad || fb->pos < cfg->soft_limit_min_rad)
 			fault_mgr_internal_set_idx(FAULT_IDX_SOFT_LIMIT, fb->pos);
 		else
 			fault_mgr_internal_clear_idx(FAULT_IDX_SOFT_LIMIT);
 
-		if (fb->pos > (cfg->soft_limit_max_rad - warn_rad) || fb->pos < (cfg->soft_limit_min_rad + warn_rad))
-			fault_mgr_internal_set_idx(FAULT_IDX_NEAR_SOFT_LIMIT, fb->pos);
-		else
-			fault_mgr_internal_clear_idx(FAULT_IDX_NEAR_SOFT_LIMIT);
+		/* 接近警告的码表动作为降功率；离开警告线后再退回一段才恢复。
+		 * 实际软限位钳制仍严格使用物理边界，允许反向退回。 */
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_NEAR_SOFT_LIMIT,
+			fb->pos > cfg->soft_limit_max_rad - warn_rad || fb->pos < cfg->soft_limit_min_rad + warn_rad,
+			fb->pos < cfg->soft_limit_max_rad - recover_rad && fb->pos > cfg->soft_limit_min_rad + recover_rad,
+			fb->pos);
 	}
 	else
 	{

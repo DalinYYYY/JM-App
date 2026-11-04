@@ -45,6 +45,9 @@ static void transition_mgr_apply_softstart(host_transition_t *mgr, const motor_i
 { (void)mgr; smooth_valid = cfg->blocks.advanced.softstart_valid; smooth_applies++; }
 static void ref_smooth_cfg_init_defaults(host_smooth_t *cfg) { memset(cfg, 0, sizeof(*cfg)); }
 static uint32_t g_run_state_trans_count;
+static uint32_t __get_PRIMASK(void) { return 0u; }
+static void __disable_irq(void) {}
+static void __set_PRIMASK(uint32_t mask) { (void)mask; }
 #define JM_RATE_CHECK(last, interval) (1)
 #include "readonly_protocol_under_test.inc"
 

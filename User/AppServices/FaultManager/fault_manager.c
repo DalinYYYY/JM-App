@@ -24,6 +24,7 @@
 #include "system_state.h"
 #include "runtime_param.h"
 #include "main.h" /* RCC 复位标志读取 */
+#include <math.h>
 #include <string.h>
 
 fault_mgr_t g_fault_mgr; /* 单例(工程无多电机故障管理需求) */
@@ -157,23 +158,25 @@ static void fm_set_inactive_core(fault_mgr_t *fm, uint8_t idx)
 	const fault_meta_t *meta = &fault_meta_table[idx];
 	fault_rec_t *rec = &fm->rec[idx];
 	uint8_t lv, act;
+	uint32_t primask = __get_PRIMASK();
 
-	if (rec->status != FAULT_STATUS_ACTIVE)
-		return;
+	__disable_irq();
+	fm->hysteresis_active[idx / 32u] &= ~(1u << (idx % 32u));
 	/* PWM已经因该事件被撤销，条件消失或调试LOG策略不能抹掉停机原因。 */
-	if ((fm->drive_stop_mask & fm_drive_stop_bit(meta->code)) != 0u)
-		return;
+	if (rec->status == FAULT_STATUS_ACTIVE &&
+	    (fm->drive_stop_mask & fm_drive_stop_bit(meta->code)) == 0u)
+	{
+		fm->dirty = 1u;
+		lv = (uint8_t)FAULT_META_LEVEL(meta);
+		act = fm->cfg.action_policy[lv - 1u];
+		if (act == 0u)
+			act = (uint8_t)FAULT_META_ACTION(meta);
 
-	fm->dirty = 1u;
-
-	lv = (uint8_t)FAULT_META_LEVEL(meta);
-	act = fm->cfg.action_policy[lv - 1u];
-	if (act == 0u)
-		act = (uint8_t)FAULT_META_ACTION(meta);
-
-	if (act != FAULT_ACTION_STOP_POWER && act != FAULT_ACTION_STOP_BRAKE &&
-		act != FAULT_ACTION_STOP_IDLE && act != FAULT_ACTION_STOP_RAMP)
-		rec->status = FAULT_STATUS_CLEARED;
+		if (act != FAULT_ACTION_STOP_POWER && act != FAULT_ACTION_STOP_BRAKE &&
+			act != FAULT_ACTION_STOP_IDLE && act != FAULT_ACTION_STOP_RAMP)
+			rec->status = FAULT_STATUS_CLEARED;
+	}
+	__set_PRIMASK(primask);
 }
 
 /** @brief code 版入口(冷路径: 慢速检测/外部上报), 二分查索引后走 idx 核心 */
@@ -436,10 +439,24 @@ void fault_mgr_clear(uint8_t flags)
 			fault_rec_t *rec = &fm->rec[i];
 			if (rec->status != FAULT_STATUS_ACTIVE)
 				continue;
-			/* 过温渐停故障须待温度回落且 NTC 采样恢复后才允许清障。 */
+			/* 回差区间内仍属于活动条件，清障不能导致提前恢复功率/解除锁存。 */
+			if ((fm->hysteresis_active[i / 32u] & (1u << (i % 32u))) != 0u)
+				continue;
+			/* 欠压停机后需升到触发阈值 + 9.6V 以上才可清障。
+			 * 同时读取最新反馈，防止检测节拍间的电压回落/无效值绕过回差。 */
+			if (i == FAULT_IDX_VBUS_UNDER &&
+				(fm->sys == NULL || fm->sys->motor.param == NULL ||
+				 !isfinite(fm->sys->motor.fb.bus_voltage) ||
+				 !(fm->sys->motor.fb.bus_voltage >
+				   fm->sys->motor.param->protection_param.protect_under_voltage + FAULT_VBUS_UNDER_HYST_V)))
+				continue;
+			/* 绕组过热须冷却越过恢复线、NTC 健康且渐停完成后才允许清障。
+			 * 反向比较同时拒绝 NaN，避免无效温度绕过保护。 */
 			if (i == FAULT_IDX_MOTOR_OVER_TEMP &&
-				(usr.motor_state[M1].thermal.temp_motor > fm->cfg.temp_motor_over_d ||
-				 fm->ntc_motor_bad_cycles != 0u))
+				(!(usr.motor_state[M1].thermal.temp_motor <
+				   fm->cfg.temp_motor_over_d - FAULT_TEMP_HYST_D) ||
+				 fm->ntc_motor_bad_cycles != 0u ||
+				 (fm->sys != NULL && fm->sys->top_state == TOP_FSM_RUN)))
 				continue;
 			/* 温度采样仍无效时不能清除采样故障并短暂重新使能。 */
 			if ((i == FAULT_IDX_FET_TEMP_SAMPLE && fm->ntc_fet_bad_cycles != 0u) ||
@@ -563,6 +580,7 @@ void fault_mgr_set_enable_mask(const uint64_t mask[3])
 			(fm->drive_stop_mask & fm_drive_stop_bit(fault_meta_table[i].code)) == 0u)
 		{
 			fm->rec[i].status = FAULT_STATUS_CLEARED;
+			fm->hysteresis_active[i / 32u] &= ~(1u << (i % 32u));
 		}
 	}
 	fm->dirty = 1u;
@@ -678,5 +696,36 @@ void fault_mgr_internal_clear_idx(uint8_t idx)
 	if (idx >= FAULT_CODE_COUNT)
 		return;
 	fm_set_inactive_core(&g_fault_mgr, idx);
+}
+
+/** @brief 保持触发/恢复两条线之间的条件状态，停机锁存仍由记录核心处理。 */
+void fault_mgr_internal_check_hysteresis_idx(uint8_t idx, bool triggered,
+                                           bool recovered, float value)
+{
+	fault_mgr_t *fm = &g_fault_mgr;
+	uint32_t primask;
+	uint32_t bit;
+	if (idx >= FAULT_CODE_COUNT)
+		return;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	bit = 1u << (idx % 32u);
+	if (!fault_mgr_is_enabled_idx(idx))
+	{
+		fm_set_inactive_core(fm, idx);
+	}
+	else
+	{
+		if (triggered)
+			fm->hysteresis_active[idx / 32u] |= bit;
+		else if (recovered)
+			fm->hysteresis_active[idx / 32u] &= ~bit;
+
+		if ((fm->hysteresis_active[idx / 32u] & bit) != 0u)
+			fm_set_active_core(fm, idx, value);
+		else
+			fm_set_inactive_core(fm, idx);
+	}
+	__set_PRIMASK(primask);
 }
 

@@ -1,7 +1,7 @@
 /**
  * @file    motor_info.h
  * @brief   MotorInfo 配置参数 API 接口（1024B 整块空间）
- * @date    2026-10-22
+ * @date    2026-11-04
  *
  * @warning 【自动生成文件，请勿手动修改】
  *          本文件由脚本 motor_info_generate.py 根据 motor_info.csv 自动生成，
@@ -40,7 +40,7 @@ extern "C"
 #endif
 
 /* ===== 自动生成元信息 ===== */
-#define MOTOR_INFO_GEN_DATE      "2026-10-22"
+#define MOTOR_INFO_GEN_DATE      "2026-11-04"
 #define MOTOR_INFO_PARAM_COUNT   114
 #define MOTOR_INFO_VERSION_MAJOR 1
 #define MOTOR_INFO_VERSION_MINOR 0
@@ -206,7 +206,7 @@ extern "C"
 		float ibus_cont_A;                  /* 持续过流阈值 (A)  [母线电流持续过流(异常级降功率)] */
 		float ibus_cont_time_s;             /* 持续过流时长 (s)  [持续过流判定时间] */
 		float temp_fet_over_d;              /* 驱动器过温阈值 (℃)  [驱动器过温降功率(异常级)] */
-		float temp_motor_over_d;            /* 电机过温熔断阈值 (℃)  [电机过温熔断(故障级停机)] */
+		float temp_motor_over_d;            /* 绕组过热故障阈值 (℃)  [绕组故障级过热 按缓启动渐停并锁存 应高于绕组过热降功率阈值] */
 		float temp_motor_hot_d;             /* 绕组过热阈值 (℃)  [绕组过热降功率(异常级)] */
 		float temp_under_d;                 /* 低温阈值 (℃)  [低于此值禁止使能(预热解除)] */
 		uint32_t mask_critical1;            /* 故障级使能掩码低32位  [故障级检测使能掩码 bit0-31 与mask_critical2合成64bit 非0=启用] */

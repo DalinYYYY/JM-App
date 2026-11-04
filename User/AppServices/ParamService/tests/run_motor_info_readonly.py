@@ -65,7 +65,8 @@ sources = ['User/DataHub/motor_info.c', 'User/Config/motor_profile.c',
            'User/AppServices/ParamService/motor_info_calib.c', 'User/Common/utils.c']
 ops = (root / 'User/Protocol/joint_proto/jm_proto_ops.c').read_text(encoding='utf-8-sig')
 parts = [function_body(ops, name) for name in (
-    'mi_dispatch_to_err', 'app_motor_info_write', 'app_motor_info_write_bulk',
+    'mi_dispatch_to_err', 'app_motor_info_fault_pid', 'app_motor_info_sync_fault_cfg',
+    'app_motor_info_write', 'app_motor_info_write_bulk',
     'app_motor_info_reset', 'app_smooth_cfg_set')]
 table = re.search(r'static const \w+ s_smooth_pid_to_info[^=]*=\s*\{.*?\};', ops, re.S)
 assert table is not None

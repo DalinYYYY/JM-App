@@ -2482,6 +2482,23 @@ static void app_position_sync_info(uint16_t pid)
 }
 
 /* ---- 0xE7 写单个电机配置(RAM, 需 0xEA 固化) ---- */
+/** @brief 识别本次写入是否涉及已有故障分级阈值。 */
+static bool app_motor_info_fault_pid(uint16_t pid)
+{
+	return pid >= MOTOR_INFO_PID_OV_MID_V && pid <= MOTOR_INFO_PID_TEMP_UNDER_D;
+}
+
+/** @brief 已有保护阈值写入、批量写入和恢复默认后立即同步，回差使用程序宏。 */
+static void app_motor_info_sync_fault_cfg(void)
+{
+#if defined(JM_BOARD_V1) || defined(JM_BOARD_SFOC_V2)
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	motor_profile_sync_fault_cfg_reload(motor_info_storage_get());
+	__set_PRIMASK(primask);
+#endif
+}
+
 /** @brief 校验 motor_info 单项写入，并同步相关控制及坐标状态。 */
 static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, uint8_t len)
 {
@@ -2515,6 +2532,8 @@ static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, u
 		return mi_dispatch_to_err(rc);
 	if (app_position_info_pid(param_id))
 		app_position_sync_info(param_id);
+	if (app_motor_info_fault_pid(param_id))
+		app_motor_info_sync_fault_cfg();
 	/* 电流环 ISR 读取 motor_param；E7 修改 motor_info 后同步补偿字段，
 	 * 使上位机切换解耦/BEMF 开关无需重启即可生效。 */
 	if (param_id == MOTOR_INFO_PID_DECOUPLING_GAIN ||
@@ -2792,6 +2811,7 @@ static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
 	bool softstart_touched = false;
 	bool current_comp_touched = false;
 	bool timing_touched = false;
+	bool fault_cfg_touched = false;
 	if (motor_loop_get()->position_config_busy)
 		return JM_ERR_BUSY;
 
@@ -2845,6 +2865,8 @@ static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
 		}
 		if (app_position_info_pid(pid))
 			app_position_sync_info(pid);
+		if (app_motor_info_fault_pid(pid))
+			fault_cfg_touched = true;
 		if (pid >= MOTOR_INFO_PID_SOFTSTART_VALID &&
 			pid <= MOTOR_INFO_PID_SOFTSTART_CURRENT_RATE)
 			softstart_touched = true;
@@ -2862,6 +2884,8 @@ static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
 		app_motor_info_sync_control();
 	if (timing_touched)
 		app_motor_info_sync_timing();
+	if (fault_cfg_touched)
+		app_motor_info_sync_fault_cfg();
 	/* 整批写完再按 valid 同步；不覆盖批内显式写入的 0/1。 */
 	if (softstart_touched)
 	{
@@ -2888,6 +2912,7 @@ static jm_err_e app_motor_info_reset(uint16_t param_id)
 	{
 		motor_profile_reset_info_config(cfg);
 		app_position_sync_info(MOTOR_INFO_PID_ENC_OFFSET);
+		app_motor_info_sync_fault_cfg();
 		app_motor_info_sync_control();
 		app_motor_info_sync_timing();
 		/* 全部恢复默认后 softstart_valid 回 0：运行时同步恢复编译期默认 */
@@ -2917,6 +2942,8 @@ static jm_err_e app_motor_info_reset(uint16_t param_id)
 		{
 			return mi_dispatch_to_err(rc);
 		}
+		if (app_motor_info_fault_pid(param_id))
+			app_motor_info_sync_fault_cfg();
 		if (param_id == MOTOR_INFO_PID_DECOUPLING_GAIN ||
 			param_id == MOTOR_INFO_PID_COMP_DU_V ||
 			param_id == MOTOR_INFO_PID_DECOUPLE_ALGO ||

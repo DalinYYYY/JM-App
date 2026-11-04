@@ -61,7 +61,8 @@ loop = (root / 'User/MotorControl/CascadeControl/motor_loop.c').read_text(encodi
 parts = [function_body(ops, name) for name in ('app_float_is_finite', 'app_position_stopped_check', 'app_position_idle_check')]
 parts += [function_body(loop, name) for name in ('motor_loop_position_load', 'motor_loop_position_resync',
           'motor_loop_position_shift_limits', 'motor_loop_position_reload', 'motor_loop_position_commit_zero')]
-parts += [function_body(ops, name) for name in ('mi_dispatch_to_err', 'app_position_info_pid',
+parts += [function_body(ops, name) for name in ('mi_dispatch_to_err', 'app_motor_info_fault_pid',
+          'app_motor_info_sync_fault_cfg', 'app_position_info_pid',
           'app_position_sync_info', 'app_motor_info_write', 'app_motor_info_write_bulk',
           'app_motor_info_reset', 'app_motor_info_save', 'app_param_commit', 'app_position_config')]
 dirs = ['User/DataHub', 'User/Common', 'User/Config', 'User/Devices', 'User/MotorAlgorithms', 'User/MotorCalibration',

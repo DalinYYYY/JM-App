@@ -49,6 +49,16 @@ extern "C"
 #define FAULT_CLEAR_LATCHED (1u << 0) /* 清锁存故障(默认行为, 兼容旧 0xB0) */
 #define FAULT_CLEAR_HISTORY (1u << 1) /* 清历史记录 */
 
+/* 恢复回差统一由程序宏配置，不占用 motor_info 参数或持久化空间。 */
+#define FAULT_TEMP_HYST_D 20.0f
+#define FAULT_IBUS_CONT_HYST_RATIO 0.2f
+#define FAULT_VBUS_OVER_HYST_V 2.0f
+/* 欠压恢复需高于触发线约 48V 的 20%，故障级和中度欠压共用。 */
+#define FAULT_VBUS_UNDER_HYST_V (48.0f * 0.2f)
+#define FAULT_TEMP_WARN_HYST_D 5.0f
+#define FAULT_TEMP_UNDER_HYST_D 5.0f
+#define FAULT_SOFT_LIMIT_WARN_HYST_RATIO 0.2f
+
 /*****************************************************************************
  * @brief   异常检测项编译期启用开关(1=启用 0=禁用)
  * @note    电气类快速检测、慢速母线过流/堵转与温度检测已启用;
@@ -90,7 +100,7 @@ extern "C"
 		float ibus_cont_time_s; /* 持续过流判定时长 s */
 		/* 温度阈值 */
 		float temp_fet_over_d;    /* 驱动器过温 ℃ (异常级降功率) */
-		float temp_motor_over_d;  /* 电机过温熔断 ℃ (故障级) */
+		float temp_motor_over_d;  /* 绕组过热故障 ℃ (渐停后锁存) */
 		float temp_motor_hot_d;   /* 绕组过热 ℃ (异常级降功率) */
 		float temp_under_d;       /* 低温阈值 ℃ (DENY 禁止运行) */
 		float temp_warn_offset_d; /* 预警偏移 ℃ (过温阈值-偏移=预警线) */
@@ -148,6 +158,7 @@ extern "C"
 	typedef struct fault_mgr_s
 	{
 		fault_rec_t rec[FAULT_CODE_COUNT];      /* 活动记录表(码表序) */
+		uint32_t hysteresis_active[(FAULT_CODE_COUNT + 31u) / 32u]; /* 回差条件状态，独立于停机锁存 */
 		fault_hist_t hist[FAULT_HISTORY_DEPTH]; /* 历史环形缓冲 */
 		uint16_t hist_head;                     /* 环形写指针(下一条写入位置) */
 		uint16_t hist_count;                    /* 有效历史条数 */
@@ -394,6 +405,13 @@ extern "C"
 	 * @param idx : 故障元数据索引，使用 FAULT_IDX_*。
 	 */
 	void fault_mgr_internal_clear_idx(uint8_t idx);
+
+	/**
+	 * @brief 带回差的条件更新：触发置位、越过恢复线复位，区间内保持。
+	 * @note 条件独立于故障记录锁存；人工清障不能绕过尚未恢复的回差条件。
+	 */
+	void fault_mgr_internal_check_hysteresis_idx(uint8_t idx, bool triggered,
+	                                           bool recovered, float value);
 
 	/* 管理器单例(协议层 0xAA 直接读仲裁结果, 只读语义) */
 	extern fault_mgr_t g_fault_mgr;

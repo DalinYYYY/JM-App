@@ -4,14 +4,14 @@
  *
  * @author      fault_param_generate.py
  * @version     1.0
- * @date        2026-10-23
+ * @date        2026-11-04
  *
  * @copyright   Copyright (c) 2026 RuidiculousTech.co, Ltd. All rights reserved.
  *
  * @par 修改日志:
  * | 日期       | 版本 | 作者  | 修改内容   |
  * |------------|------|-------|------------|
- * | 2026-10-23 | 1.0  | auto  | 初始生成   |
+ * | 2026-11-04 | 1.0  | auto  | 初始生成   |
  *
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  *
@@ -129,7 +129,7 @@ extern "C"
 		FAULT_I_RIPPLE = 0x3301,          /* 驱动波形畸变 */
 		FAULT_FAN_FAULT = 0x3302,         /* 风扇故障 */
 		FAULT_FET_TEMP_WARN = 0x3303,     /* 驱动器温度预警 P1 */
-		FAULT_MOTOR_OVER_TEMP = 0x4101,   /* 电机过温熔断 P1 */
+		FAULT_MOTOR_OVER_TEMP = 0x4101,   /* 绕组过热故障 P1 */
 		FAULT_PHASE_SHORT = 0x4102,       /* 相间短路 */
 		FAULT_GND_SHORT = 0x4103,         /* 电机对地短路 */
 		FAULT_PHASE_OPEN = 0x4104,        /* 电机断路 */
@@ -350,7 +350,7 @@ extern "C"
 		FAULT_BIT_IB_RANGE = 12,         /* 0x3106 B相电流采样错误 */
 		FAULT_BIT_IC_RANGE = 13,         /* 0x3107 C相电流采样错误 */
 		FAULT_BIT_MCU_SELFTEST = 14,     /* 0x3108 MCU/FPGA故障 */
-		FAULT_BIT_MOTOR_OVER_TEMP = 15,  /* 0x4101 电机过温熔断 */
+		FAULT_BIT_MOTOR_OVER_TEMP = 15,  /* 0x4101 绕组过热故障 */
 		FAULT_BIT_PHASE_SHORT = 16,      /* 0x4102 相间短路 */
 		FAULT_BIT_GND_SHORT = 17,        /* 0x4103 电机对地短路 */
 		FAULT_BIT_PHASE_OPEN = 18,       /* 0x4104 电机断路 */

@@ -4,14 +4,14 @@
  *
  * @author      fault_param_generate.py
  * @version     1.0
- * @date        2026-10-23
+ * @date        2026-11-04
  *
  * @copyright   Copyright (c) 2026 RuidiculousTech.co, Ltd. All rights reserved.
  *
  * @par 修改日志:
  * | 日期       | 版本 | 作者  | 修改内容   |
  * |------------|------|-------|------------|
- * | 2026-10-23 | 1.0  | auto  | 初始生成   |
+ * | 2026-11-04 | 1.0  | auto  | 初始生成   |
  *
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  */
@@ -53,7 +53,7 @@ const fault_meta_t fault_meta_table[FAULT_CODE_COUNT] = {
 	{FAULT_I_RIPPLE,          0x74u, 0x03u}, /* 驱动波形畸变 L3A7D0P0 BIT4 */
 	{FAULT_FAN_FAULT,         0x75u, 0x03u}, /* 风扇故障 L3A7D0P0 BIT5 */
 	{FAULT_FET_TEMP_WARN,     0x76u, 0x13u}, /* 驱动器温度预警 L3A7D0P1 BIT6 */
-	{FAULT_MOTOR_OVER_TEMP,   0x9Fu, 0x11u}, /* 电机过温熔断 L1A9D0P1 BIT15 */
+	{FAULT_MOTOR_OVER_TEMP,   0x9Fu, 0x11u}, /* 绕组过热故障 L1A9D0P1 BIT15 */
 	{FAULT_PHASE_SHORT,       0x00u, 0x41u}, /* 相间短路 L1A0D0P0 BIT16 */
 	{FAULT_GND_SHORT,         0x01u, 0x41u}, /* 电机对地短路 L1A0D0P0 BIT17 */
 	{FAULT_PHASE_OPEN,        0x02u, 0x41u}, /* 电机断路 L1A0D0P0 BIT18 */

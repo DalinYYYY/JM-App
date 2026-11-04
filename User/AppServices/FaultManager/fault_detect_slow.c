@@ -98,87 +98,32 @@ void fault_detect_slow(fault_mgr_t *fm)
 	/* ---- 驱动器温度两级: 0x3303 预警 / 0x3201 过温降功率 ---- */
 	if (fet_sample_ok != 0u)
 	{
-		/* 0x3201 驱动器过温 */
-		if (fault_mgr_is_enabled(FAULT_FET_OVER_TEMP))
-		{
-			if (temp_fet > cfg->temp_fet_over_d)
-				fault_mgr_internal_set(FAULT_FET_OVER_TEMP, temp_fet);
-			else
-				fault_mgr_internal_clear(FAULT_FET_OVER_TEMP);
-		}
-		else
-		{
-			fault_mgr_internal_clear(FAULT_FET_OVER_TEMP);
-		}
-
-		/* 0x3303 驱动器温度预警 */
-		if (fault_mgr_is_enabled(FAULT_FET_TEMP_WARN))
-		{
-			if (temp_fet > (cfg->temp_fet_over_d - cfg->temp_warn_offset_d))
-				fault_mgr_internal_set(FAULT_FET_TEMP_WARN, temp_fet);
-			else
-				fault_mgr_internal_clear(FAULT_FET_TEMP_WARN);
-		}
-		else
-		{
-			fault_mgr_internal_clear(FAULT_FET_TEMP_WARN);
-		}
-
-		/* ---- 0x3202 驱动器低温(DENY 禁止运行, 预热后解除) ---- */
-		if (fault_mgr_is_enabled(FAULT_FET_UNDER_TEMP))
-		{
-			if (temp_fet < cfg->temp_under_d)
-				fault_mgr_internal_set(FAULT_FET_UNDER_TEMP, temp_fet);
-			else
-				fault_mgr_internal_clear(FAULT_FET_UNDER_TEMP);
-		}
-		else
-		{
-			fault_mgr_internal_clear(FAULT_FET_UNDER_TEMP);
-		}
+		const float warn = cfg->temp_fet_over_d - cfg->temp_warn_offset_d;
+		/* 0x3201 过温降功率：冷却越过恢复线才恢复，区间内保持。 */
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_FET_OVER_TEMP,
+			temp_fet > cfg->temp_fet_over_d,
+			temp_fet < cfg->temp_fet_over_d - FAULT_TEMP_HYST_D, temp_fet);
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_FET_TEMP_WARN,
+			temp_fet > warn, temp_fet < warn - FAULT_TEMP_WARN_HYST_D, temp_fet);
+		/* 0x3202 低温禁止运行：预热越过恢复线才允许使能。 */
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_FET_UNDER_TEMP,
+			temp_fet < cfg->temp_under_d,
+			temp_fet > cfg->temp_under_d + FAULT_TEMP_UNDER_HYST_D, temp_fet);
 	}
 
-	/* ---- 电机温度三级: 0x4302 预警 / 0x4204 绕组过热降功率 / 0x4101 熔断 ---- */
+	/* ---- 绕组三级: 0x4302 预警 / 0x4204 降功率 / 0x4101 故障渐停 ---- */
 	if (motor_sample_ok != 0u)
 	{
-		/* 0x4101 电机熔断级过温 */
-		if (fault_mgr_is_enabled(FAULT_MOTOR_OVER_TEMP))
-		{
-			if (temp_motor > cfg->temp_motor_over_d)
-				fault_mgr_internal_set(FAULT_MOTOR_OVER_TEMP, temp_motor);
-			else
-				fault_mgr_internal_clear(FAULT_MOTOR_OVER_TEMP);
-		}
-		else
-		{
-			fault_mgr_internal_clear(FAULT_MOTOR_OVER_TEMP);
-		}
-
-		/* 0x4204 绕组过热 */
-		if (fault_mgr_is_enabled(FAULT_WINDING_HOT))
-		{
-			if (temp_motor > cfg->temp_motor_hot_d)
-				fault_mgr_internal_set(FAULT_WINDING_HOT, temp_motor);
-			else
-				fault_mgr_internal_clear(FAULT_WINDING_HOT);
-		}
-		else
-		{
-			fault_mgr_internal_clear(FAULT_WINDING_HOT);
-		}
-
-		/* 0x4302 电机温度预警 */
-		if (fault_mgr_is_enabled(FAULT_MOTOR_TEMP_WARN))
-		{
-			if (temp_motor > (cfg->temp_motor_hot_d - cfg->temp_warn_offset_d))
-				fault_mgr_internal_set(FAULT_MOTOR_TEMP_WARN, temp_motor);
-			else
-				fault_mgr_internal_clear(FAULT_MOTOR_TEMP_WARN);
-		}
-		else
-		{
-			fault_mgr_internal_clear(FAULT_MOTOR_TEMP_WARN);
-		}
+		const float warn = cfg->temp_motor_hot_d - cfg->temp_warn_offset_d;
+		/* 0x4101 保持 STOP_RAMP 锁存：冷却后仍需停机完成并人工清障。 */
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_MOTOR_OVER_TEMP,
+			temp_motor > cfg->temp_motor_over_d,
+			temp_motor < cfg->temp_motor_over_d - FAULT_TEMP_HYST_D, temp_motor);
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_WINDING_HOT,
+			temp_motor > cfg->temp_motor_hot_d,
+			temp_motor < cfg->temp_motor_hot_d - FAULT_TEMP_HYST_D, temp_motor);
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_MOTOR_TEMP_WARN,
+			temp_motor > warn, temp_motor < warn - FAULT_TEMP_WARN_HYST_D, temp_motor);
 	}
 #endif /* FAULT_DET_EN_THERMAL */
 
@@ -206,15 +151,16 @@ void fault_detect_slow(fault_mgr_t *fm)
 			{
 				if (fm->ibus_cont_cycles < 0xFFFFFFFFu)
 					fm->ibus_cont_cycles++;
-				/* 拍数 = 时长(s) / 拍周期 */
-				if (fm->ibus_cont_cycles >= (uint32_t)(cfg->ibus_cont_time_s / FDET_SLOW_DT_S))
-					fault_mgr_internal_set(FAULT_IBUS_CONT, ibus);
 			}
 			else
 			{
 				fm->ibus_cont_cycles = 0u;
-				fault_mgr_internal_clear(FAULT_IBUS_CONT);
 			}
+			/* 触发前必须连续超限满时长；触发后即使计时归零也保持降额，
+			 * 仅当电流绝对值低于独立恢复线才解除。正反向/回馈同样处理。 */
+			fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_IBUS_CONT,
+				fm->ibus_cont_cycles >= (uint32_t)(cfg->ibus_cont_time_s / FDET_SLOW_DT_S),
+				fdet_absf(ibus) < cfg->ibus_cont_A * (1.0f - FAULT_IBUS_CONT_HYST_RATIO), ibus);
 		}
 		else
 		{
