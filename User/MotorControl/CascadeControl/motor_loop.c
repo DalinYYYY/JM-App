@@ -302,6 +302,19 @@ void motor_loop_isr(void)
 	motor_ref_t motor_ref;
 	motor_loop_t *m = &s_motor_loop;
 	cascade_fb_t fb;
+#if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(USE_DEV_POWER_MONITOR)
+	/* ADC 是已施加 PWM 的响应；必须在 cur_loop_run 覆盖 CCR 之前取上一拍
+	 * 实际提交值，包含限幅/急停结果。新 SVPWM 属于下一拍，不能与本拍电流相乘。 */
+	bool synth_ibus = dev_power_monitor_has_channel(PM_CH_IBUS_SYNTH);
+	float bus_da = 0.0f, bus_db = 0.0f, bus_dc = 0.0f;
+	if (synth_ibus && m->motor.half_bridge.output_enable && m->motor.half_bridge.autoreload != 0u)
+	{
+		float inv_period = 1.0f / (float)m->motor.half_bridge.autoreload;
+		bus_da = (float)m->motor.half_bridge.ccr[0] * inv_period;
+		bus_db = (float)m->motor.half_bridge.ccr[1] * inv_period;
+		bus_dc = (float)m->motor.half_bridge.ccr[2] * inv_period;
+	}
+#endif
 
 	/* 超周期错峰调度: POS_DIV 拍内 速度0/VEL_DIV、位置POS_BEAT(4)、
 	 * 故障FAULT_BEAT(2)、遥测SYNC_BEAT(7), 特殊增量互不叠加(削峰);
@@ -336,12 +349,24 @@ void motor_loop_isr(void)
 		motor_loop_sync_state(m);
 	dev_dwt_counter_stop(SYS_TIMER_RECORD_FSM_RUN);
 
+#if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(USE_DEV_POWER_MONITOR)
+	if (synth_ibus && m->sys.top_state != TOP_FSM_RUN && m->sys.top_state != TOP_FSM_CALIB)
+		dev_power_monitor_reset_synth_ibus();
+#endif
+
 	// CALIB 态：标定模块在 calib_mgr_poll() 中直接操作 FOC 链路施加电压，
 	// 不走 cur_loop_run（避免被 IDLE 直通覆盖为零 PWM）
 	// 但须刷新相电流采样, 供 R/Ld/Lq/flux 标定调用 foc.clarke/park 读取实时电流
 	if (m->sys.top_state == TOP_FSM_CALIB)
 	{
 		m->motor.phase_current.update(&m->motor.phase_current);
+#if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(USE_DEV_POWER_MONITOR)
+		if (synth_ibus)
+		{
+			const dev_phase_current_t *pc = &m->motor.phase_current;
+			dev_power_monitor_synthesize_ibus(pc->current.a, pc->current.b, pc->current.c, bus_da, bus_db, bus_dc);
+		}
+#endif
 		return;
 	}
 
@@ -384,6 +409,10 @@ void motor_loop_isr(void)
 		cur_loop_reset(&m->current);
 		m->out.id_ref = m->out.iq_ref = 0.0f;
 		cur_loop_run(&m->current, &m->sys.motor.ref, &m->out);
+#if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(USE_DEV_POWER_MONITOR)
+		if (synth_ibus)
+			dev_power_monitor_reset_synth_ibus();
+#endif
 		return;
 	}
 	/* Clamp mechanical boundaries in joint coordinates, then convert for unchanged PID. */
@@ -432,17 +461,16 @@ void motor_loop_isr(void)
 	}
 
 #if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(USE_DEV_POWER_MONITOR)
-	/* step6: 合成母线电流 (SYNTH 源, 10kHz 高频)
-	 * 仅板级配置了 PM_CH_IBUS_SYNTH 通道时执行; SFOC 板配置 IBUS_HW 不执行
-	 * 仅 RUN 态执行: CALIB/IDLE 态 PWM 未真正驱动电机, ibus 保持上次值
-	 * 公式: Ibus = da*Ia + db*Ib + dc*Ic (功率守恒推导)
-	 * has_channel 检测 const 配置表, 编译器可常量折叠, 运行期无开销 */
-	if (dev_power_monitor_has_channel(PM_CH_IBUS_SYNTH))
+	/* step6: 用本次电流采样和进入 ISR 时保存的占空比估算母线电流。 */
+	if (synth_ibus)
 	{
 		dev_dwt_counter_start(SYS_TIMER_RECORD_POWER_SYNTH); /* step6: 母线电流合成 */
-		const foc_t *foc = &m->motor.foc;
 		const dev_phase_current_t *pc = &m->motor.phase_current;
-		dev_power_monitor_synthesize_ibus(pc->current.a, pc->current.b, pc->current.c, foc->svpwm.ta, foc->svpwm.tb, foc->svpwm.tc);
+		if (m->sys.top_state != TOP_FSM_RUN || m->sys.motor.ref.ctrl_type == REF_CTRL_IDLE ||
+			m->sys.motor.ref.ctrl_type == REF_CTRL_DUTY || !m->motor.half_bridge.output_enable)
+			dev_power_monitor_reset_synth_ibus();
+		else
+			dev_power_monitor_synthesize_ibus(pc->current.a, pc->current.b, pc->current.c, bus_da, bus_db, bus_dc);
 		dev_dwt_counter_stop(SYS_TIMER_RECORD_POWER_SYNTH);
 	}
 #endif

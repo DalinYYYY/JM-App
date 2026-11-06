@@ -46,12 +46,14 @@ void power_monitor_update(void)
 		(void)dev_power_monitor.get_ibus(&dev_power_monitor);
 
 		/* 同步电源监控到电机实时参数(usr.motor_state.power)
-		 * 任务层直接写 usr, 与中断 publish_power_thermal 解耦, 100ms 足够遥测 */
+		 * 快速电流保留给故障检测，协议另取平滑电流用于遥测。 */
 		{
 			motor_power_t *p = &usr.motor_state[M1].power;
-			p->v_bus = dev_power_monitor.vbus;
-			p->i_bus = dev_power_monitor.ibus;
-			p->power_elec_w = dev_power_monitor.vbus * dev_power_monitor.ibus;
+			float vbus = dev_power_monitor.vbus;
+			float ibus = dev_power_monitor.ibus;
+			p->v_bus = vbus;
+			p->i_bus = ibus;
+			p->power_elec_w = vbus * ibus;
 		}
 		usr.motor_state[M1].thermal.temp_fet = dev_power_monitor.temp_driver;
 		usr.motor_state[M1].thermal.temp_motor = dev_power_monitor.temp_motor;

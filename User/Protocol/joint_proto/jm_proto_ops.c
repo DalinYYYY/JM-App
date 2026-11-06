@@ -1637,6 +1637,12 @@ jm_err_e jm_app_get_feedback(jm_feedback_t *fb)
 	fb->ic = m->electrical.ic;              /* C 相电流 A */
 	fb->vbus = m->power.v_bus;              /* 母线电压 V */
 	fb->ibus = m->power.i_bus;              /* 母线电流 A */
+#if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(USE_DEV_POWER_MONITOR)
+	/* 合成电流遥测单独平滑；DataHub 快速值仍供故障检测使用。
+	 * READ_BUS 和周期遥测共用本反馈，电流与功率始终来自同一估算。 */
+	if (dev_power_monitor_has_channel(PM_CH_IBUS_SYNTH))
+		fb->ibus = dev_power_monitor.ibus_telemetry;
+#endif
 	fb->temp_fet = m->thermal.temp_fet;     /* 功率管温度 ℃ */
 	fb->temp_motor = m->thermal.temp_motor; /* 电机温度 ℃ */
 	fb->multiturn = m->motion.multiturn;    /* 多圈计数(整圈,带符号) -> UI"多圈计数" */

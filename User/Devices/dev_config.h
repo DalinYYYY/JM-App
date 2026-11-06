@@ -50,6 +50,11 @@
 #ifndef PM_IBUS_LPF_ALPHA
 #define PM_IBUS_LPF_ALPHA (0.05f)
 #endif
+/* 遥测额外低通：10kHz 下时间常数约 20ms，抑制 50Hz 上报对 PWM 纹波的混叠。
+ * 仅用于协议显示；故障检测继续读取上面的快速 ibus，不增加保护延迟。 */
+#ifndef PM_IBUS_TELEMETRY_LPF_ALPHA
+#define PM_IBUS_TELEMETRY_LPF_ALPHA (0.005f)
+#endif
 #endif
 
 #if defined(USE_DEV_PHASE_CURRENT)
