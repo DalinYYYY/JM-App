@@ -21,9 +21,16 @@
 
 #include "assert_report.h"
 #include "dev_dwt_counter.h" /* 零位标定采样间隔等待 */
+#include "current_sample_window.h"
+#if defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+#include "dev_half_bridge.h"
+#include "drv_dwt_timer.h"
+#include "adc.h"
+#include "tim.h"
+#endif
 
 /* 一阶低通: y = alpha*x + (1-alpha)*y_prev */
-#define _lpfilter(alpha, cur_val, prev_val) ((alpha) * (cur_val) + (1.0f - (alpha)) * (prev_val))
+#define PHASE_CURRENT_LPF(alpha, cur_val, prev_val) ((alpha) * (cur_val) + (1.0f - (alpha)) * (prev_val))
 
 /**
  * @brief 依据配置表为每相推导(ADC,rank)并启动注入组
@@ -99,6 +106,81 @@ static void dev_phase_current_get_value(struct dev_adc_injected *pobj)
 #endif
 }
 
+void dev_phase_current_capture_pwm_sample(dev_phase_current_t *pobj,
+                                        const struct dev_half_bridge *bridge,
+                                        uint8_t reconstruct)
+{
+#if defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+	uint32_t tick_first, tick_last, arr, cnt, dir, elapsed, valley_first, valley_last;
+	uint32_t required_max = 0u;
+	uint8_t ranks[3];
+	unsigned i;
+	pobj->reconstruction_active = reconstruct;
+	pobj->reconstructed_mask = 0u;
+	pobj->pwm_sample_known = 0u;
+	pobj->valid_mask = 7u;
+	/* 先读完整三相，随后取完成时间作为采样孔径终点的保守上界。 */
+	dev_phase_current_get_value(pobj);
+	pobj->captured_adc_ready = 1u;
+	if (pobj->sample_count != UINT32_MAX) pobj->sample_count++;
+	if (!reconstruct) return;
+	pobj->valid_mask = 0u;
+	pobj->minimum_duty = 0.5f;
+	tick_first = drv_dwt_timer_get_ticks();
+	dir = TIM1->CR1 & TIM_CR1_DIR;
+	cnt = TIM1->CNT;
+	tick_last = drv_dwt_timer_get_ticks();
+	arr = TIM1->ARR;
+	if ((TIM1->CR1 & TIM_CR1_DIR) != dir || arr == 0u || cnt > arr ||
+	    TIM1->PSC != 0u || TIM1->RCR != 0u || (TIM1->CR1 & TIM_CR1_UDIS) != 0u || bridge == NULL ||
+	    SystemCoreClock != HAL_RCC_GetHCLKFreq() ||
+	    HAL_RCC_GetPCLK2Freq() != HAL_RCC_GetHCLKFreq() ||
+	    hadc1.Init.ClockPrescaler != ADC_CLOCK_SYNC_PCLK_DIV4 || hadc1.Init.Resolution != ADC_RESOLUTION_12B ||
+	    (ADC1->JSQR & ADC_JSQR_JL) != 2u ||
+	    ((ADC1->SMPR1 >> 6u) & 7u) != 2u ||
+	    ((ADC1->SMPR1 >> 9u) & 7u) != 2u ||
+	    ((ADC1->SMPR1 >> 12u) & 7u) != 2u ||
+	    (DWT_CR & DWT_CR_CYCCNTENA) == 0u)
+		return;
+	/* V1: core=HCLK=TIM1，ADC=HCLK/4；25 ADC周期/rank=100 TIM ticks。
+	 * DIR 下数的 CC4 触发在谷底前 CCR4 ticks；不支持的时基拒绝用于闭环。 */
+	elapsed = dir ? (TIM1->CCR4 + 2u * arr - cnt) : (TIM1->CCR4 + cnt);
+	if (elapsed >= 2u * arr) elapsed -= 2u * arr;
+	/* A normal 60us controller submits after the peak, so its preload loads at
+	 * this valley. Preserve BOTH vectors instead of rejecting every late beat. */
+	if (elapsed < 300u || elapsed >= arr ||
+	    (uint32_t)(tick_first - bridge->ccr_update_tick) < elapsed + (tick_last - tick_first) ||
+	    TIM1->CCR1 != bridge->ccr[0] || TIM1->CCR2 != bridge->ccr[1] ||
+	    TIM1->CCR3 != bridge->ccr[2])
+		return;
+	valley_first = tick_first - elapsed + TIM1->CCR4;
+	valley_last = tick_last - elapsed + TIM1->CCR4;
+	/* The middle of the preceding descending half has the same active CCRs as
+	 * just before the valley, with ample distance from the ambiguous UEV edge. */
+	if (!pwm_preload_resolve(&bridge->preload_history, valley_first - arr / 2u,
+		valley_last - arr / 2u, pobj->sampled_ccr) ||
+	    !pwm_preload_resolve(&bridge->preload_history, tick_first, tick_last, pobj->sampled_ccr_after))
+		return;
+	for (i = 0u; i < 3u; ++i)
+	{
+		ranks[i] = (uint8_t)pobj->src[i].rank;
+	}
+	pobj->pwm_sample_known = 1u;
+	pobj->valid_mask = current_sample_window_mask(pobj->sampled_ccr, pobj->sampled_ccr_after, ranks,
+		(int32_t)TIM1->CCR4, (int32_t)elapsed - (int32_t)TIM1->CCR4,
+		100, 50,
+		(int32_t)((SystemCoreClock / 1000000u) * PHASE_CURRENT_SETTLE_NS / 1000u),
+		(int32_t)((SystemCoreClock / 1000000u) * PHASE_CURRENT_EDGE_MARGIN_NS / 1000u),
+		pobj->required_ccr);
+	for (i = 0u; i < 3u; ++i)
+		if (pobj->required_ccr[i] > required_max) required_max = pobj->required_ccr[i];
+	/* 加2个比较计数，覆盖float->CCR向下取整；下一拍至少留两相有效窗口。 */
+	pobj->minimum_duty = (float)(required_max + 2u) / (float)arr;
+#else
+	(void)pobj; (void)bridge; (void)reconstruct;
+#endif
+}
+
 /* 原始ADC值去偏置后转为采样电压(V) */
 static void dev_phase_current_get_voltage(struct dev_adc_injected *pobj)
 {
@@ -167,13 +249,46 @@ static void dev_phase_current_update(struct dev_adc_injected *pobj)
 {
 	assert_report(pobj != NULL);
 
-	dev_phase_current_get_value(pobj);
+	if (!pobj->captured_adc_ready)
+	{
+		if (pobj->reconstruction_active)
+		{
+			pobj->sample_usable = 0u;
+			pobj->valid_mask = pobj->reconstructed_mask = 0u;
+			if (pobj->invalid_count != UINT32_MAX) pobj->invalid_count++;
+			return; /* 每次闭环更新必须有自己的冻结采样，禁止重复用上拍窗口。 */
+		}
+		dev_phase_current_get_value(pobj);
+	}
+	pobj->captured_adc_ready = 0u;
 	dev_phase_current_get_voltage(pobj);
 	dev_current_f3axis_t current = dev_adc_get_current(pobj);
+	pobj->raw_current = current;
+	pobj->reconstructed_mask = 0u;
+	pobj->sample_usable = 1u;
+	if (pobj->reconstruction_active)
+	{
+		float value[3] = {current.a, current.b, current.c};
+		uint8_t valid = pobj->pwm_sample_known ? pobj->valid_mask : 0u;
+		/* 到达ADC量程边界的实测相也不能参与两相重建。 */
+		if (pobj->adc.a <= 0 || pobj->adc.a >= 4095) valid &= (uint8_t)~1u;
+		if (pobj->adc.b <= 0 || pobj->adc.b >= 4095) valid &= (uint8_t)~2u;
+		if (pobj->adc.c <= 0 || pobj->adc.c >= 4095) valid &= (uint8_t)~4u;
+		pobj->valid_mask = valid;
+		pobj->sample_usable = current_sample_reconstruct(value, valid, &pobj->reconstructed_mask);
+		if (!pobj->sample_usable)
+		{
+			if (pobj->invalid_count != UINT32_MAX) pobj->invalid_count++;
+			return; /* 不污染滤波历史；调用方本拍禁止推进PI。 */
+		}
+		current.a = value[0]; current.b = value[1]; current.c = value[2];
+		if (pobj->reconstructed_mask && pobj->reconstructed_count != UINT32_MAX)
+			pobj->reconstructed_count++;
+	}
 
-	pobj->current.a = _lpfilter(pobj->lpf_alpha, current.a, pobj->prev_current.a);
-	pobj->current.b = _lpfilter(pobj->lpf_alpha, current.b, pobj->prev_current.b);
-	pobj->current.c = _lpfilter(pobj->lpf_alpha, current.c, pobj->prev_current.c);
+	pobj->current.a = PHASE_CURRENT_LPF(pobj->lpf_alpha, current.a, pobj->prev_current.a);
+	pobj->current.b = PHASE_CURRENT_LPF(pobj->lpf_alpha, current.b, pobj->prev_current.b);
+	pobj->current.c = PHASE_CURRENT_LPF(pobj->lpf_alpha, current.c, pobj->prev_current.c);
 
 	pobj->prev_current = pobj->current;
 }
@@ -181,9 +296,12 @@ static void dev_phase_current_update(struct dev_adc_injected *pobj)
 void dev_phase_current_init(struct dev_adc_injected *pobj, float gain, float shunt_resistor)
 {
 	assert_report(pobj != NULL);
+	memset(pobj, 0, sizeof(*pobj));
 	pobj->gain = gain;
 	pobj->shunt_resistor = shunt_resistor;
 	pobj->lpf_alpha = PHASE_CURRENT_LPF_ALPHA;
+	pobj->sample_usable = 1u;
+	pobj->valid_mask = 7u;
 
 	pobj->offset = (dev_current_i3axis_t){0, 0, 0};
 	pobj->current = (dev_current_f3axis_t){0.0f, 0.0f, 0.0f};

@@ -74,7 +74,13 @@
 /* ===== 3. PWM 时基 (TIM1 中心对齐) =====*/
 #define HALF_BRIDGE_PWM_PERIOD (8500u)
 // TODO: 目前V1版硬件因为原理图设计问题（PWM HL 高度接反了），导致采样的时机反向
-#define HALF_BRIDGE_ADC_TRIG_CCR (20u) /* 谷底前 ~1.18µs 采样(下管导通窗口), 见上 */
+#define HALF_BRIDGE_ADC_TRIG_CCR (20u) /* 170MHz 时谷底前约0.118us触发；三相依次采样 */
+
+/* V1 低侧三分流动态重建。10 us 是初始建立余量，须用本板波形校准；
+ * 不占 motor_info 持久化字段。窗口计算另计 ADC rank 时差与关断边沿余量。 */
+#define PHASE_CURRENT_RECONSTRUCT_EN 1u
+#define PHASE_CURRENT_SETTLE_NS 10000u
+#define PHASE_CURRENT_EDGE_MARGIN_NS 500u
 
 /* ===== 4. 相电流采样链路 (外置 INA240A2 运放, GAIN=50V/V, 采样电阻 1mΩ) =====
  * V1 用外置 INA240A2 运放 (U26/U27/U28),采样电阻 R33/R34/R35 = 1mΩ (0.001Ω) */

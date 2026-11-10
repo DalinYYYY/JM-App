@@ -1,8 +1,9 @@
 /**
  * @file calib_level2_motor.c
  * @brief L2 电机电气身份辨识（相序/极对数/R/Ld/Lq/flux）
- * @note 六个子模式均已实现：正常阻值电机用 DC 差分法/高频幅值法/反电势法，
- *       低阻电机自动切换交流注入法。硬件访问通过 calib_hw 共享层，参数由
+ * @note CALIB_CFG_L2_RL_USE_PROFILE=1 时，R/Ld/Lq 临时采用 motor_profile 默认值，
+ *       不执行实测辨识；设为 0 恢复 DC 差分/高频幅值/低阻交流注入法。
+ *       其他子模式保留实测流程。硬件访问通过 calib_hw 共享层，参数由
  *       calib_config.h 集中管理，结果写入 motor_param 与 motor_info_calib 提交接口，
  *       相序识别结果写入 encoder_param.enc_direction（开环旋转平均法）。
  */
@@ -19,7 +20,11 @@
 #include "calib_step.h"
 #include "calib_validate.h"
 #include "motor_info_calib.h"
+#if CALIB_CFG_L2_RL_USE_PROFILE
+#include "motor_profile.h" /* 临时 R/L 假标定直接取编译期默认值，不取 Flash 旧值 */
+#else
 #include "calib_ac_injection.h" /* 交流注入法（低阻电机 R/Ld 辨识）*/
+#endif
 #if defined(USE_DEV_FLASH)
 #include "motor_info_storage.h"
 #endif
@@ -30,6 +35,7 @@ static struct
 	uint8_t submode;
 	calib_step_t step;          /* 统一状态机骨架（cur/tick/sample_cnt/sample_sum）*/
 	calib_hw_session_t session; /* 标定电压会话（替换电角度回调 + 施加电压）*/
+#if !CALIB_CFG_L2_RL_USE_PROFILE
 	bool inductance_normal;     /* 启动时冻结分支，避免会话中途切换辨识方法 */
 	struct
 	{
@@ -46,13 +52,16 @@ static struct
 		/* 最后一次质量指标保留供调试器查看；失败时不提交电机参数。 */
 		volatile float result, ac_current, noise_ratio, block_spread;
 	} inductance;
+#endif
 	float scan_ele_rad;         /* 开环扫描：当前命令电角度累加值(rad，不折返)，相序/极对数共用*/
 	float accum_mech_deg;       /* 开环扫描：连续累加的机械角(deg，跨 360° 不 wrap)，相序/极对数共用*/
 	float prev_mech_deg;        /* 开环扫描：上一 tick 角度读数(deg，用于差分)，相序/极对数共用*/
+#if !CALIB_CFG_L2_RL_USE_PROFILE
 	float test_voltage;         /* 本次 R/Ld/Lq 施加的测试电压 */
 	float r_id_low;             /* R 两点差分法：低电压档稳态 id 均值（高档采样时暂存）*/
 	/* 交流注入法上下文（低阻电机 R/Ld 辨识专用）*/
 	calib_ac_injection_t ac_ctx;
+#endif
 	/* flux 会话：所有跨 poll 的保存值必须放在上下文，不能使用自动局部变量。 */
 	calib_motor_ident_t flux_ident;
 	float flux_dt;
@@ -86,6 +95,62 @@ static struct
 	} flux_diag;
 } s_l2;
 
+#if CALIB_CFG_L2_RL_USE_PROFILE
+/**
+ * @brief 临时 R/L 假标定：撤销激励，成功提交默认值后更新对应运行字段。
+ * @note 不使用旧 motor_info 派生的相对校验范围，避免错误旧值阻止默认值回填。
+ *       持久化层仍执行字段范围校验；提交失败时保留运行值并报告失败。
+ */
+static calib_state_e poll_profile_rl(uint8_t submode)
+{
+	const calib_io_t *io = calib_mgr_get_io();
+	float value;
+	float *target;
+	int (*submit)(float);
+
+	if (io == NULL || io->motor == NULL || io->param == NULL)
+	{
+		calib_mgr_set_fail_reason(CALIB_FAIL_SAMPLE_ABNORMAL);
+		return CALIB_STATE_FAILED;
+	}
+	calib_hw_apply_zero(io->motor);
+	calib_mgr_set_step(0u);
+	switch (submode)
+	{
+		case CALIB_L2_RESISTANCE:
+			value = MOTOR_R;
+			target = &io->param->motor_base.r;
+			submit = motor_info_calib_submit_r;
+			break;
+		case CALIB_L2_INDUCTANCE_D:
+			value = MOTOR_LD;
+			target = &io->param->motor_base.ld;
+			submit = motor_info_calib_submit_ld;
+			break;
+		case CALIB_L2_INDUCTANCE_Q:
+			value = MOTOR_LQ;
+			target = &io->param->motor_base.lq;
+			submit = motor_info_calib_submit_lq;
+			break;
+		default:
+			return CALIB_STATE_FAILED;
+	}
+	if (!isfinite(value) || value <= 0.0f)
+	{
+		calib_mgr_set_fail_reason(CALIB_FAIL_OUT_OF_RANGE);
+		return CALIB_STATE_FAILED;
+	}
+	if (submit(value) != 0)
+	{
+		calib_mgr_set_fail_reason(CALIB_FAIL_FLASH_WRITE);
+		return CALIB_STATE_FAILED;
+	}
+	*target = value;
+	calib_mgr_mark_done(CALIB_LEVEL2_MOTOR, submode);
+	calib_step_reset(&s_l2.step);
+	return CALIB_STATE_DONE;
+}
+#else
 /* ===================== R 辨识 =====================
  * 正常阻值电机(R ≥ 0.5Ω)：两点差分法 R = ΔV/Δid
  *   单点 R=V/id 把命令电压当实际相压，会被死区/MOSFET-Rds/体二极管的恒定压降
@@ -669,6 +734,7 @@ static calib_state_e poll_inductance_q(void)
 
 	return poll_inductance_normal(true);
 }
+#endif /* CALIB_CFG_L2_RL_USE_PROFILE */
 
 /**
  * @brief 磁链：使用已提交的 PWM 电压、稳速窗口和完整 dq 方程。
@@ -1256,8 +1322,10 @@ static bool calib_level2_start(uint8_t submode, motor_param_t *param, float dt)
 	(void)param;
 
 	s_l2.submode = submode;
+#if !CALIB_CFG_L2_RL_USE_PROFILE
 	memset(&s_l2.inductance, 0, sizeof(s_l2.inductance));
 	s_l2.inductance_normal = !calib_is_low_r();
+#endif
 	s_l2.flux_dt = dt;
 	s_l2.flux_elapsed = 0u;
 	s_l2.flux_active = false;
@@ -1290,9 +1358,15 @@ static calib_state_e calib_level2_poll(void)
 	{
 		case CALIB_L2_PHASE_SEQ: return poll_phase_seq();
 		case CALIB_L2_POLE_PAIRS: return poll_pole_pairs();
+#if CALIB_CFG_L2_RL_USE_PROFILE
+		case CALIB_L2_RESISTANCE:
+		case CALIB_L2_INDUCTANCE_D:
+		case CALIB_L2_INDUCTANCE_Q: return poll_profile_rl(s_l2.submode);
+#else
 		case CALIB_L2_RESISTANCE: return poll_resistance();
 		case CALIB_L2_INDUCTANCE_D: return poll_inductance_d();
 		case CALIB_L2_INDUCTANCE_Q: return poll_inductance_q();
+#endif
 		case CALIB_L2_FLUX_LINKAGE: return poll_flux_linkage();
 		default: return CALIB_STATE_FAILED;
 	}
@@ -1308,10 +1382,15 @@ static void calib_level2_abort(void)
 		calib_step_reset(&s_l2.step);
 		return;
 	}
+#if !CALIB_CFG_L2_RL_USE_PROFILE
 	inductance_cleanup();
+#endif
 	const calib_io_t *io = calib_mgr_get_io();
 	if (io != NULL && io->motor != NULL)
+	{
 		calib_hw_exit(&s_l2.session);
+		calib_hw_apply_zero(io->motor);
+	}
 	calib_step_reset(&s_l2.step);
 }
 

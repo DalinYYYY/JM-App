@@ -19,9 +19,10 @@
 #include "foc_core.h"
 #include "motor_loop_config.h"
 #include "motor_speed_limit.h"
-#include "fault_def.h"
+#include "fault_manager.h"
 #include "dev_dwt_counter.h"
 #include "runtime_param.h" /* SYS_TIMER_RECORD_ 打点索引 */
+#include "current_sample_window.h"
 #include <math.h>
 #include <string.h>
 #if MOTOR_LOOP_ENABLE_DEV_DRIVER
@@ -37,7 +38,7 @@ static int cur_float_is_finite(float value)
 }
 
 /** @brief 补偿后总电压按 SVPWM 全电角度线性区等比限幅；未饱和不做开方。 */
-static float cur_loop_voltage_scale(float ud, float uq, float vbus)
+static float cur_loop_bus_voltage_scale(float ud, float uq, float vbus)
 {
 	float limit = vbus * ONE_BY_SQRT3;
 	float norm_sq;
@@ -60,6 +61,34 @@ static float cur_loop_voltage_scale(float ud, float uq, float vbus)
 		float scale = (limit / peak) / sqrtf(d * d + q * q);
 		return scale < 1.0f ? scale : 1.0f;
 	}
+}
+
+/** @brief 两相可测窗口与电压矢量限幅共同参与抗积分饱和。 */
+static float cur_loop_voltage_scale(cur_loop_t *cl, float ud, float uq, float vbus)
+{
+	float scale = cur_loop_bus_voltage_scale(ud, uq, vbus);
+#if MOTOR_LOOP_ENABLE_DEV_DRIVER && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+	if (cl->motor->phase_current.reconstruction_active &&
+	    cur_float_is_finite(ud) && cur_float_is_finite(uq))
+	{
+		foc_t *foc = &cl->motor->foc;
+		float sample_theta = foc->Theta;
+		float sample_sin = foc->foc_sin, sample_cos = foc->foc_cos;
+		float theta = foc->Theta + cl->motor->motor_param.slide_rad_s *
+			(float)cl->param->motor_base.pole_pairs * FOC_ELE_ANGLE_LEAD_CYCLES * cl->dt;
+		/* 临时计算将来电压方向，随后完整恢复采样角缓存，避免最终逆Park二次超前。 */
+		foc->set_udq(foc, ud * scale, uq * scale);
+		foc_inverse_park_at_angle(foc, theta);
+		scale *= current_sample_voltage_scale(foc->u_alphaBeta.alpha, foc->u_alphaBeta.beta,
+			vbus, cl->motor->phase_current.minimum_duty);
+		foc->Theta = sample_theta;
+		foc->foc_sin = sample_sin;
+		foc->foc_cos = sample_cos;
+	}
+#else
+	(void)cl;
+#endif
+	return scale;
 }
 
 /** @brief 总电压饱和时，保持仍向约束外推进的积分，反向退积分正常执行。 */
@@ -113,6 +142,7 @@ void cur_loop_init(cur_loop_t *cl, dev_motor_t *motor, motor_param_t *param, flo
 {
 	cur_loop_clear_diagnostics(cl);
 	cl->protection_fault = 0u;
+	cl->protection_value = 0.0f;
 	cl->current_excess_time = cl->overcurrent_time = cl->overspeed_time = 0.0f;
 	cl->motor = motor;
 	cl->param = param;
@@ -139,6 +169,7 @@ void cur_loop_set_decoupling_config(cur_loop_t *cl)
 void cur_loop_reset(cur_loop_t *cl)
 {
 	cl->protection_fault = 0u;
+	cl->protection_value = 0.0f;
 	cl->current_excess_time = cl->overcurrent_time = cl->overspeed_time = 0.0f;
 	motor_pid_profile_reset_state(&cl->pid_id);
 	motor_pid_profile_reset_state(&cl->pid_iq);
@@ -146,7 +177,7 @@ void cur_loop_reset(cur_loop_t *cl)
 }
 
 /** @brief 电流环失去跟踪或显著超速时锁存撤销输出，避免继续带电失控。 */
-static void cur_loop_check_drive(cur_loop_t *cl, const cascade_out_t *out)
+static uint8_t cur_loop_check_drive(cur_loop_t *cl, const cascade_out_t *out)
 {
 	float id = cl->motor->foc.i_dq.d, iq = cl->motor->foc.i_dq.q;
 	float measured = id < 0.0f ? -id : id;
@@ -154,30 +185,57 @@ static void cur_loop_check_drive(cur_loop_t *cl, const cascade_out_t *out)
 	float requested = out->id_ref < 0.0f ? -out->id_ref : out->id_ref;
 	float q_requested = out->iq_ref < 0.0f ? -out->iq_ref : out->iq_ref;
 	float peak = cl->param->motor_base.peak_current;
+	float over_current = cl->param->protection_param.protect_over_current;
+	float current_sq = id * id + iq * iq;
 	float margin = 0.25f * peak;
 	float limit = cl->param->motor_base.max_speed;
 	float speed = cl->motor->motor_param.slide_rad_s;
 	float fast_speed = cl->motor->motor_param.raw_rad_s;
+	uint8_t algo_enabled = FAULT_DET_EN_ALGO_DIVERGE != 0u &&
+		cl->param->protection_param.protect_enable != 0u &&
+		fault_mgr_is_enabled_idx(FAULT_IDX_ALGO_DIVERGE);
 	if (q_abs > measured) measured = q_abs;
 	if (q_requested > requested) requested = q_requested;
 	if (margin < 1.0f) margin = 1.0f;
 	if (!cur_float_is_finite(id) || !cur_float_is_finite(iq) ||
 	    !cur_float_is_finite(speed) || !cur_float_is_finite(fast_speed))
 	{
-		cl->protection_fault = FAULT_ALGO_DIVERGE;
-		return;
+		/* 非法反馈不能进入 PI；屏蔽故障时只撤销本拍输出，不锁存或上报。 */
+		cl->current_excess_time = cl->overcurrent_time = cl->overspeed_time = 0.0f;
+		/* Park 滤波历史含 NaN 时，即使下一拍采样恢复也会持续传播 NaN。 */
+		cl->motor->foc.calib_prev_id = cl->motor->foc.calib_prev_iq = 0.0f;
+		if (algo_enabled)
+		{
+			cl->protection_fault = FAULT_ALGO_DIVERGE;
+			cl->protection_value = 0.0f;
+		}
+		return 0u;
 	}
 	if ((fast_speed < 0.0f ? -fast_speed : fast_speed) > (speed < 0.0f ? -speed : speed))
 		speed = fast_speed;
-	if (peak > 0.0f)
+	if (algo_enabled && peak > 0.0f)
 	{
-		cl->overcurrent_time = measured > 1.5f * peak ? cl->overcurrent_time + cl->dt : 0.0f;
+		/* PID129 是过流阈值；peak_current 仅用于参考限幅及失控偏差判据。 */
 		cl->current_excess_time = ((id < 0.0f ? -id : id) >
 			(out->id_ref < 0.0f ? -out->id_ref : out->id_ref) + margin ||
 			(measured > 0.25f * peak && measured > 2.0f * requested + margin))
 			? cl->current_excess_time + cl->dt : 0.0f;
-		if (cl->overcurrent_time >= 0.0003f || cl->current_excess_time >= 0.003f)
-			cl->protection_fault = FAULT_I_OVER_PEAK;
+		if (cl->current_excess_time >= 0.003f)
+			cl->protection_fault = FAULT_ALGO_DIVERGE;
+	}
+	else
+	{
+		/* 禁用期间不累计，重新启用后必须重新满足连续 3 ms。 */
+		cl->current_excess_time = 0.0f;
+	}
+	/* 保留 0.3 ms 快速撤销输出，但与常规过流检测使用相同的矢量阈值。 */
+	cl->overcurrent_time = over_current > 0.0f && current_sq > over_current * over_current
+		? cl->overcurrent_time + cl->dt : 0.0f;
+	if (cl->overcurrent_time >= 0.0003f)
+		cl->protection_fault = FAULT_I_OVER_PEAK;
+	if (cl->protection_fault != 0u)
+	{
+		cl->protection_value = sqrtf(current_sq);
 	}
 	/* 极端越界不等待上层 10 ms 超速消抖；一般限速由级联层闭环处理。 */
 	margin = 0.1f * limit;
@@ -185,7 +243,11 @@ static void cur_loop_check_drive(cur_loop_t *cl, const cascade_out_t *out)
 	cl->overspeed_time = limit > 0.0f && (speed > limit + margin || speed < -limit - margin)
 		? cl->overspeed_time + cl->dt : 0.0f;
 	if (cl->overspeed_time >= 0.001f && cl->protection_fault == 0u)
+	{
 		cl->protection_fault = FAULT_MOTOR_OVER_SPEED;
+		cl->protection_value = speed;
+	}
+	return cl->protection_fault == 0u;
 }
 
 /** @brief 电流采样零位校准 */
@@ -203,6 +265,11 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 {
 	dev_motor_t *m = cl->motor;
 	float direct_scale = 1.0f;
+#if MOTOR_LOOP_ENABLE_DEV_DRIVER && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+	/* The state machine may enter RUN after the IRQ's capture. Such a first
+	 * sample has no validated window: reject it instead of bypassing reconstruction. */
+	m->phase_current.reconstruction_active = ref->ctrl_type >= REF_CTRL_CURRENT;
+#endif
 
 	/* 直通模式没有 PI/补偿输出。清零诊断量，避免上位机把上一拍闭环
 	 * 快照误认为当前有效值；模式编码保留在 diag_config 的低字节。 */
@@ -270,6 +337,17 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 	// step1: 三相电流采样
 	dev_dwt_counter_start(SYS_TIMER_RECORD_CUR_SAMPLE); /* 细分: 采样+Clarke+Park */
 	m->phase_current.update(&m->phase_current);
+#if MOTOR_LOOP_ENABLE_DEV_DRIVER && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+	if (m->phase_current.reconstruction_active && !m->phase_current.sample_usable)
+	{
+		/* 无效拍不推进PI，也不清除已建立的积分；等占空零线电压恢复
+		 * 可测窗口，下一有效拍继续。状态机复位/故障停机仍执行完整reset。 */
+		m->half_bridge.set_3pwm(&m->half_bridge, (uint32_t)(0.5f * PWM_PERIOD),
+			(uint32_t)(0.5f * PWM_PERIOD), (uint32_t)(0.5f * PWM_PERIOD));
+		dev_dwt_counter_stop(SYS_TIMER_RECORD_CUR_SAMPLE);
+		return;
+	}
+#endif
 
 	// step2: Clarke 变换（三相 → αβ）
 	m->foc.clarke(&m->foc);
@@ -279,8 +357,7 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 	dev_dwt_counter_stop(SYS_TIMER_RECORD_CUR_SAMPLE);
 	if (ref->ctrl_type >= REF_CTRL_CURRENT)
 	{
-		cur_loop_check_drive(cl, out);
-		if (cl->protection_fault != 0u)
+		if (!cur_loop_check_drive(cl, out))
 		{
 			m->half_bridge.set_3pwm(&m->half_bridge, 0, 0, 0);
 			return;
@@ -347,7 +424,7 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 		};
 		foc_decoupling_out_t dout;
 		foc_decoupling_run(&din, &dout, &cl->decoupling, cl->param);
-		float voltage_scale = cur_loop_voltage_scale(dout.ud, dout.uq, vbus);
+		float voltage_scale = cur_loop_voltage_scale(cl, dout.ud, dout.uq, vbus);
 		if (voltage_scale < 1.0f)
 		{
 			/* 对合成后的矢量做条件积分，不能只判断 PI 自己的单轴限幅。
@@ -363,7 +440,7 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 			din.ud_pi = ud_hold;
 			din.uq_pi = uq_hold;
 			/* 积分保持改变了本拍 PI 输出，必须用新的总矢量重新计算限幅。 */
-			voltage_scale = cur_loop_voltage_scale(dout.ud, dout.uq, vbus);
+			voltage_scale = cur_loop_voltage_scale(cl, dout.ud, dout.uq, vbus);
 			dout.ud *= voltage_scale;
 			dout.uq *= voltage_scale;
 		}

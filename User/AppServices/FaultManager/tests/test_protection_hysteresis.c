@@ -426,8 +426,51 @@ static void test_soft_limit_warning_variant(void)
 }
 #endif
 
+static void test_overcurrent_trigger_vector(void)
+{
+    const float thresholds[] = {30.0f, 40.0f};
+    for (unsigned i = 0; i < 2u; ++i) {
+        reset();
+        param.protection_param.protect_over_current = thresholds[i];
+        sys.motor.fb.id = 24.0f;
+        sys.motor.fb.iq = -24.0f;
+        for (unsigned tick = 0; tick < 100u; ++tick) fault_mgr_poll_fast();
+        assert(active(FAULT_IDX_I_OVER_PEAK) == (i == 0u));
+        if (i == 0u) {
+            assert(fabsf(g_fault_mgr.rec[FAULT_IDX_I_OVER_PEAK].value - sqrtf(1152.0f)) < 0.001f);
+            const fault_hist_t *history = fault_mgr_get_history(0u);
+            assert(history && history->code == FAULT_I_OVER_PEAK);
+            assert(fabsf(history->value - sqrtf(1152.0f)) < 0.001f);
+        }
+    }
+    puts("PASS regular overcurrent stores dq magnitude, not abs(Iq), with PID129=30/40");
+}
+
+static void test_algo_detector_enable(void)
+{
+    for (unsigned enabled = 0; enabled < 2u; ++enabled)
+    for (unsigned total = 0; total < 2u; ++total) {
+        reset();
+        uint64_t mask[3];
+        memcpy(mask, g_fault_mgr.cfg.enable_mask, sizeof(mask));
+        if (!enabled) mask[0] &= ~(1ULL << 42u);
+        fault_mgr_set_enable_mask(mask);
+        param.protection_param.protect_enable = total;
+        sys.motor.fb.id = NAN;
+        fault_detect_diverge(&g_fault_mgr);
+        fault_mgr_poll_fast();
+        assert(active(FAULT_IDX_ALGO_DIVERGE) ==
+               (FAULT_DET_EN_ALGO_DIVERGE && enabled && total));
+        if (!(FAULT_DET_EN_ALGO_DIVERGE && enabled && total))
+            assert(fault_mgr_history_count() == 0u);
+    }
+    puts("PASS regular NaN detector obeys compile switch, per-code mask and master protection enable");
+}
+
 int main(void)
 {
+    test_algo_detector_enable();
+    test_overcurrent_trigger_vector();
     test_thermal_bands();
     test_ibus_timing_and_bands();
     test_fault_stop_and_clear();

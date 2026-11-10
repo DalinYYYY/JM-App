@@ -64,7 +64,7 @@ extern "C"
  * @note    电气类快速检测、慢速母线过流/堵转与温度检测已启用;
  *          其余检测项暂不启动, 需要时置 1 恢复
  *****************************************************************************/
-#define FAULT_DET_EN_ALGO_DIVERGE 0u /* 0x810A 算法发散(NaN/Inf) */
+#define FAULT_DET_EN_ALGO_DIVERGE 0u /* 0x810A: 电流跟踪失控 + NaN/Inf，两处检测共同遵守 */
 #define FAULT_DET_EN_VBUS_SAMPLE  0u /* 0x2105 VBUS 采样异常 */
 #define FAULT_DET_EN_VBUS_MID     0u /* 0x2201/0x2202 过压/欠压中度 */
 #define FAULT_DET_EN_ENC_HEALTH   0u /* 0x5101/0x5102/0x5105 编码器位置丢失/消磁/通讯中断 */

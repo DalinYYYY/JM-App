@@ -1,6 +1,7 @@
 """Real current-loop guards, fault records/history and ISR reporting; no board access."""
 from pathlib import Path
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix="jointmotor-drive-stop-") as directory:
     start = loop.index("\tif (m->current.protection_fault != 0u)", loop.index("void motor_loop_isr"))
     end = loop.index("\n#if (MOTOR_LOOP_ENABLE_DEV_DRIVER)", start)
     (temp / "drive_stop_under_test.inc").write_text(
-        "static void submit_drive_stop(host_loop_t *m, cascade_fb_t fb) {\n" +
+        "static void submit_drive_stop(host_loop_t *m) {\n" +
         loop[start:end] + "\n}\n", encoding="utf-8")
     protocol = (root / "User/Protocol/joint_proto/jm_proto_ops.c").read_text(encoding="utf-8-sig")
     start = protocol.index("static jm_err_e app_enable_calibration_check(void)")
@@ -47,12 +48,19 @@ with tempfile.TemporaryDirectory(prefix="jointmotor-drive-stop-") as directory:
         "User/MotorControl/CascadeControl/current_loop.c",
         "User/MotorControl/PidManager/motor_pid_profile.c", "User/Common/pid_core.c",
         "User/MotorAlgorithms/foc_core.c", "User/MotorAlgorithms/foc_decoupling.c")]
-    exe = temp / "test_drive_stop_reporting.exe"
-    build = subprocess.run(args + ["-o", str(exe)], capture_output=True, text=True,
-                           encoding="utf-8", errors="replace")
-    if build.returncode:
-        raise SystemExit(build.stdout + build.stderr)
-    result = subprocess.run([str(exe)], capture_output=True, text=True,
-                            encoding="utf-8", errors="replace")
-    print(result.stdout + result.stderr, end="")
-    raise SystemExit(result.returncode)
+    header = (root / "User/AppServices/FaultManager/fault_manager.h").read_text(encoding="utf-8-sig")
+    for variant in ("production", "algo_guard_enabled"):
+        if variant != "production":
+            enabled_header, count = re.subn(r"(#define FAULT_DET_EN_ALGO_DIVERGE\s+)0u", r"\g<1>1u", header)
+            assert count == 1
+            (temp / "fault_manager.h").write_text(enabled_header, encoding="utf-8")
+        exe = temp / (variant + ".exe")
+        build = subprocess.run(args + ["-o", str(exe)], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
+        if build.returncode:
+            raise SystemExit(build.stdout + build.stderr)
+        result = subprocess.run([str(exe)], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace")
+        print(f"[{variant}]\n{result.stdout}{result.stderr}", end="", flush=True)
+        if result.returncode:
+            raise SystemExit(result.returncode)

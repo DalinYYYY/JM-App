@@ -359,6 +359,9 @@ void motor_loop_isr(void)
 	// 但须刷新相电流采样, 供 R/Ld/Lq/flux 标定调用 foc.clarke/park 读取实时电流
 	if (m->sys.top_state == TOP_FSM_CALIB)
 	{
+#if MOTOR_LOOP_ENABLE_DEV_DRIVER && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+		m->motor.phase_current.reconstruction_active = 0u;
+#endif
 		m->motor.phase_current.update(&m->motor.phase_current);
 #if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(USE_DEV_POWER_MONITOR)
 		if (synth_ibus)
@@ -379,6 +382,9 @@ void motor_loop_isr(void)
 		m->out.id_ref = 0.0f;
 		m->out.iq_ref = 0.0f;
 
+#if MOTOR_LOOP_ENABLE_DEV_DRIVER && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+		m->motor.phase_current.reconstruction_active = 0u;
+#endif
 		m->motor.phase_current.update(&m->motor.phase_current);
 		m->motor.foc.clarke(&m->motor.foc);
 		m->motor.foc.park(&m->motor.foc);
@@ -450,9 +456,7 @@ void motor_loop_isr(void)
 	if (m->current.protection_fault != 0u)
 	{
 		/* 本拍电流环已撤销 PWM；即使故障掩码关闭，也不能自动恢复失控驱动。 */
-		float value = fabsf(fb.vel_fast) > fabsf(fb.vel) ? fb.vel_fast : fb.vel;
-		if (m->current.protection_fault == FAULT_I_OVER_PEAK)
-			value = fmaxf(fabsf(m->motor.foc.i_dq.d), fabsf(m->motor.foc.i_dq.q));
+		float value = m->current.protection_value;
 		fault_mgr_report_drive_stop(m->current.protection_fault, value);
 		top_fsm_switch(&m->sys, TOP_FSM_FAULT);
 		fault_mgr_sync_compat(&m->sys);

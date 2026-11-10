@@ -45,8 +45,9 @@ typedef struct
 
 	float dt; // 电流环控制周期(s)，由中断频率决定
 	uint16_t protection_fault; // 固件维护的驱动失控锁存；由编排层进入 FAULT
+	float protection_value; // 锁存停机拍的触发量；电流为 dq 矢量幅值(A)
 	float current_excess_time; // 实测电流明显超过给定的持续时间(s)
-	float overcurrent_time; // 超过电机峰值电流 1.5 倍的持续时间(s)
+	float overcurrent_time; // 超过 PID129 过流阈值的持续时间(s)
 	float overspeed_time; // 明显超速的持续时间(s)
 
 	/* 电流环补偿诊断快照: ISR 写入, 通信任务读取。保存 V 域量，

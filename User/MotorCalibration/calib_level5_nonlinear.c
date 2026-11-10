@@ -192,9 +192,11 @@ static calib_state_e poll_deadtime_comp(void)
 			/* V_dt 写入 motor_param，供 foc_decoupling 运行时使用 */
 			(io->param)->current_loop.deadtime_comp_v = V_dt;
 			(io->param)->current_loop.deadtime_comp_enable = 1;
-			/* R 也顺便更新（三点法精度高于两点法）*/
+#if !CALIB_CFG_L2_RL_USE_PROFILE
+			/* 实测辨识模式下回写拟合 R；临时 R/L 假标定时保留已配置的 R。 */
 			(io->param)->motor_base.r = R_fit;
 			(void)motor_info_calib_submit_r(R_fit);
+#endif
 			/* V_dt/enable 回写 motor_info(ID 70/88)，随 0xEA 固化持久化 */
 			(void)motor_info_calib_submit_deadtime_comp(V_dt, 1u);
 			calib_mgr_mark_done(CALIB_LEVEL5_NONLINEAR, CALIB_L5_DEADTIME_COMP);

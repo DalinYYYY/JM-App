@@ -1622,19 +1622,40 @@ jm_err_e jm_app_get_feedback(jm_feedback_t *fb)
 	}
 
 	obs_ok = motor_observer_snapshot_read(&obs);
-	/* 四组控制目标/反馈必须来自同一个控制周期；启动早期回退到 DataHub。 */
-	fb->pos = (obs_ok == 0) ? obs.pos : m->motion.position_rad;
-	fb->vel = (obs_ok == 0) ? obs.vel : m->motion.velocity_rad_s;
-	fb->pos_ref = (obs_ok == 0) ? obs.pos_ref : m->setpoint.pos_rad;
-	fb->vel_ref = (obs_ok == 0) ? obs.vel_ref : m->setpoint.velocity_rad_s;
+	/* 控制目标、dq与三相电流必须同拍，不能在快照读取后混读实时 DataHub。 */
+	if (obs_ok == 0)
+	{
+		fb->pos = obs.pos;
+		fb->vel = obs.vel;
+		fb->pos_ref = obs.pos_ref;
+		fb->vel_ref = obs.vel_ref;
+		fb->id = obs.id;
+		fb->iq = obs.iq;
+		fb->id_ref = obs.id_ref;
+		fb->iq_ref = obs.iq_ref;
+		fb->ia = obs.ia;
+		fb->ib = obs.ib;
+		fb->ic = obs.ic;
+	}
+	else
+	{
+		/* 启动早期或快照重试失败时，也不能被发布中断拆开三相读取。 */
+		uint32_t primask = __get_PRIMASK();
+		__disable_irq();
+		fb->pos = m->motion.position_rad;
+		fb->vel = m->motion.velocity_rad_s;
+		fb->pos_ref = m->setpoint.pos_rad;
+		fb->vel_ref = m->setpoint.velocity_rad_s;
+		fb->id = m->electrical.id_meas;
+		fb->iq = m->electrical.iq_meas;
+		fb->id_ref = m->setpoint.current_id;
+		fb->iq_ref = m->setpoint.current_iq;
+		fb->ia = m->electrical.ia;
+		fb->ib = m->electrical.ib;
+		fb->ic = m->electrical.ic;
+		__set_PRIMASK(primask);
+	}
 	fb->torque = m->power.torque_est; /* 输出端力矩 Nm(估算) */
-	fb->id = (obs_ok == 0) ? obs.id : m->electrical.id_meas;
-	fb->iq = (obs_ok == 0) ? obs.iq : m->electrical.iq_meas;
-	fb->id_ref = (obs_ok == 0) ? obs.id_ref : m->setpoint.current_id;
-	fb->iq_ref = (obs_ok == 0) ? obs.iq_ref : m->setpoint.current_iq;
-	fb->ia = m->electrical.ia;              /* A 相电流 A */
-	fb->ib = m->electrical.ib;              /* B 相电流 A */
-	fb->ic = m->electrical.ic;              /* C 相电流 A */
 	fb->vbus = m->power.v_bus;              /* 母线电压 V */
 	fb->ibus = m->power.i_bus;              /* 母线电流 A */
 #if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(USE_DEV_POWER_MONITOR)

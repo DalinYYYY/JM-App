@@ -41,6 +41,9 @@ typedef struct
 	float id; /**< d 轴电流反馈 A。 */
 	float iq_ref; /**< q 轴电流目标 A。 */
 	float iq; /**< q 轴电流反馈 A。 */
+	float ia; /**< 与 Id/Iq 同拍的 A 相电流 A。 */
+	float ib; /**< 与 Id/Iq 同拍的 B 相电流 A。 */
+	float ic; /**< 与 Id/Iq 同拍的 C 相电流 A。 */
 	float vel_ref; /**< 输出轴速度参考 rad/s。 */
 	float vel; /**< 输出轴速度反馈 rad/s。 */
 	float pos_ref; /**< 输出轴位置参考 rad。 */
@@ -51,6 +54,7 @@ typedef struct
 	float mechanical_angle_deg;
 	float encoder_offset_deg;
 	float foc_diag[8]; /**< DBG8..15: PI ud/uq、cross d、BEMF q、总 ud/uq、机械速度、配置。 */
+	float sample_diag[16]; /**< DBG16..31: 原始电流、窗口标志、谷底前后CCR、计数、积分、最小窗口。 */
 } motor_observer_snapshot_t;
 
 /**

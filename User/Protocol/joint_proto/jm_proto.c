@@ -448,7 +448,7 @@ static jm_err_e handle_read_debug(jm_proto_t *p, uint8_t cmd)
 		return reply_ack(p, cmd, 0);
 	}
 	{
-		float dbg[16]; /* 容量 16; 若 JM_DBG_CH 增大需同步扩容 */
+		float dbg[32]; /* 与 JM_DBG_CH 同步；128B仍在协议载荷上限内。 */
 		uint8_t o[sizeof(dbg)];
 		uint8_t cnt = 0;
 		uint8_t cap = (uint8_t)(sizeof(dbg) / sizeof(float));

@@ -16,6 +16,16 @@
 
 #define CALIB_TICKS_PER_SEC 10000.0f
 
+/* 临时 R/L 假标定：1=回填 motor_profile.h 的 MOTOR_R/LD/LQ，不施加辨识激励；
+ * 0=恢复原有实测辨识。完成状态仅表示默认值回填成功，不代表实测通过。
+ * 同时禁止 L5.3 用压降拟合的斜率覆盖 R；固化仍由原有 0xEA 命令完成。 */
+#ifndef CALIB_CFG_L2_RL_USE_PROFILE
+#define CALIB_CFG_L2_RL_USE_PROFILE 1
+#endif
+#if (CALIB_CFG_L2_RL_USE_PROFILE != 0) && (CALIB_CFG_L2_RL_USE_PROFILE != 1)
+#error "CALIB_CFG_L2_RL_USE_PROFILE must be 0 or 1"
+#endif
+
 /* 电机分档识别阈值（与电机型号无关的通用阈值）*/
 #define CALIB_LOW_R_THRESHOLD 0.5f
 

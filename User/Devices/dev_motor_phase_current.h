@@ -29,6 +29,7 @@
 extern "C"
 {
 #endif
+	struct dev_half_bridge;
 
 	/**
 	 * @brief 注入组相电流通道枚举(顺序须与 dev_config.c 的 phase_current_list 一致)
@@ -118,6 +119,20 @@ extern "C"
 		dev_current_f3axis_t voltage;
 		dev_current_f3axis_t current;
 		dev_current_f3axis_t prev_current;
+		dev_current_f3axis_t raw_current; /* 未重建的三相安培值，诊断保留 */
+		uint8_t reconstruction_active;
+		uint8_t sample_usable;
+		uint8_t valid_mask;          /* bit0/1/2: A/B/C 实测窗口有效 */
+		uint8_t reconstructed_mask;  /* bit0/1/2: 本拍被重建的相 */
+		uint8_t captured_adc_ready;
+		uint8_t pwm_sample_known;
+		float minimum_duty;
+		uint32_t required_ccr[3];
+		uint32_t sampled_ccr[3];
+		uint32_t sampled_ccr_after[3]; /* The valley can load a new PWM during the ADC sequence. */
+		uint32_t sample_count;
+		uint32_t reconstructed_count;
+		uint32_t invalid_count;
 
 		/* public */
 		int (*start)(struct dev_adc_injected *pobj);
@@ -135,6 +150,10 @@ extern "C"
 	 * @note         init只装配接口与参数; 注入组的实际启动在 start 中完成
 	 */
 	void dev_phase_current_init(dev_phase_current_t *pobj, float gain, float shunt_resistor);
+	/* ADC JEOS 入口立即冻结原码和对应 PWM，避免后续编码器/控制计算跨采样。 */
+	void dev_phase_current_capture_pwm_sample(dev_phase_current_t *pobj,
+	                                        const struct dev_half_bridge *bridge,
+	                                        uint8_t reconstruct);
 
 #ifdef __cplusplus
 }

@@ -61,8 +61,8 @@ with tempfile.TemporaryDirectory(prefix="jointmotor-hysteresis-") as directory:
             for source in [*fault_sources, faults / "fault_manager.h", faults / "fault_def.h"]:
                 shutil.copy2(source, out / source.name)
             header = (out / "fault_manager.h").read_text(encoding="utf-8-sig")
-            header, count = re.subn(r"(#define FAULT_DET_EN_(?:VBUS_MID|SOFT_LIMIT)\s+)0u", r"\g<1>1u", header)
-            assert count == 2
+            header, count = re.subn(r"(#define FAULT_DET_EN_(?:ALGO_DIVERGE|VBUS_MID|SOFT_LIMIT)\s+)0u", r"\g<1>1u", header)
+            assert count == 3
             (out / "fault_manager.h").write_text(header, encoding="utf-8")
             fault_sources = [out / source.name for source in fault_sources]
         exe = out / (variant + ".exe")

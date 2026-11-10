@@ -256,6 +256,9 @@ static void jm_host_commun_update_debug(void)
 	 * diag_config: 低4位为 algo/BEMF/deadtime, 高位为 decoupling_gain×1000。 */
 	for (i = 0u; i < 8u; ++i)
 		jm_dbg[8u + i] = obs.foc_diag[i];
+	/* Keep raw readings and validity beside the same-frame FOC voltage data. */
+	for (i = 0u; i < 16u; ++i)
+		jm_dbg[16u + i] = obs.sample_diag[i];
 }
 
 /* ---------------- 对外接口 ---------------- */

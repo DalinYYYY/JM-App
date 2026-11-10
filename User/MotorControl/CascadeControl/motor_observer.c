@@ -221,6 +221,9 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	snap->id = foc->i_dq.d;
 	snap->iq_ref = iq_ref;
 	snap->iq = foc->i_dq.q;
+	snap->ia = foc->current.ia;
+	snap->ib = foc->current.ib;
+	snap->ic = foc->current.ic;
 	snap->vel_ref = vel_ref;
 	snap->vel = st->motion.velocity_rad_s;
 	snap->pos_ref = ref->pos;
@@ -229,6 +232,31 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	snap->electrical_angle_rad = motion->ele_radian;
 	snap->mechanical_angle_deg = motion->mechanical_angle;
 	snap->encoder_offset_deg = param->encoder_param.enc_offset;
+#if MOTOR_LOOP_ENABLE_DEV_DRIVER && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+	{
+		const dev_phase_current_t *pc = &m->motor.phase_current;
+		unsigned i;
+		snap->sample_diag[0] = pc->raw_current.a;
+		snap->sample_diag[1] = pc->raw_current.b;
+		snap->sample_diag[2] = pc->raw_current.c;
+		snap->sample_diag[3] = (float)((uint32_t)pc->valid_mask |
+			((uint32_t)pc->reconstructed_mask << 3u) | ((uint32_t)pc->sample_usable << 6u) |
+			((uint32_t)pc->pwm_sample_known << 7u) | ((uint32_t)pc->reconstruction_active << 8u));
+		for (i = 0u; i < 3u; ++i)
+		{
+			snap->sample_diag[4u + i] = (float)pc->sampled_ccr[i];
+			snap->sample_diag[7u + i] = (float)pc->sampled_ccr_after[i];
+		}
+		snap->sample_diag[10] = (float)pc->sample_count;
+		snap->sample_diag[11] = (float)pc->reconstructed_count;
+		snap->sample_diag[12] = (float)pc->invalid_count;
+		snap->sample_diag[13] = m->current.pid_id.integral;
+		snap->sample_diag[14] = m->current.pid_iq.integral;
+		snap->sample_diag[15] = pc->minimum_duty;
+	}
+#else
+	memset(snap->sample_diag, 0, sizeof(snap->sample_diag));
+#endif
 	if (m->sys.top_state == TOP_FSM_RUN)
 	{
 		snap->foc_diag[0] = m->current.diag_ud_pi;

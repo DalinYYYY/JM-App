@@ -22,9 +22,13 @@ void CURRENT_LOOP_IRQ_TASK(ADC_HandleTypeDef *hadc)
 	{
 		dev_dwt_counter_stop(SYS_TIMER_RECORD_IRQ_CYCLE); /* 测量电流环周期 */
 		dev_dwt_counter_start(SYS_TIMER_RECORD_IRQ_CYCLE);
-
-		dev_dwt_counter_start(SYS_TIMER_RECORD_IRQ_TOTAL); /* 测量 ISR 总耗时 */
-
+		dev_dwt_counter_start(SYS_TIMER_RECORD_IRQ_TOTAL); /* 包含冻结采样与重建窗口检查 */
+#if defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+		motor_loop_t *loop = motor_loop_get();
+		/* 在编码器SPI及状态机计算前冻结三相JDR和该次PWM窗口。 */
+		dev_phase_current_capture_pwm_sample(&loop->motor.phase_current, &loop->motor.half_bridge,
+			loop->sys.top_state == TOP_FSM_RUN && loop->sys.motor.ref.ctrl_type >= REF_CTRL_CURRENT);
+#endif
 		// 三环控制入口（电流10kHz / 速度2kHz / 位置1kHz 分频）
 		motor_loop_isr();
 		/* 控制完成后的唯一观察点：按需高速采样，并按位置环分频发布实时快照。 */

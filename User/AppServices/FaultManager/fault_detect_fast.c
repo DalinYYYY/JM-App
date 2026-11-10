@@ -87,12 +87,15 @@ void fault_detect_diverge(fault_mgr_t *fm)
 	system_state_t *sys = (system_state_t *)fm->sys;
 	const motor_fb_t *fb;
 
-	if (sys == NULL)
+	if (sys == NULL || sys->motor.param == NULL)
 		return;
 	fb = &sys->motor.fb;
 
-	/* ---- 0x810A 算法发散(NaN/Inf): 全量纲无条件检测 ---- */
-	if (!fdet_is_finite(fb->id) || !fdet_is_finite(fb->iq) || !fdet_is_finite(fb->vel) || !fdet_is_finite(fb->bus_voltage))
+	/* 与电流环使用相同的总使能和单码掩码；编译开关包围本检测器。 */
+	if (sys->motor.param->protection_param.protect_enable != 0u &&
+	    fault_mgr_is_enabled_idx(FAULT_IDX_ALGO_DIVERGE) &&
+	    (!fdet_is_finite(fb->id) || !fdet_is_finite(fb->iq) ||
+	     !fdet_is_finite(fb->vel) || !fdet_is_finite(fb->bus_voltage)))
 		fault_mgr_internal_set_idx(FAULT_IDX_ALGO_DIVERGE, 0.0f);
 	else
 		fault_mgr_internal_clear_idx(FAULT_IDX_ALGO_DIVERGE);
@@ -139,7 +142,7 @@ void fault_detect_fast(fault_mgr_t *fm)
 		fm->over_current_cycles = 0u;
 	}
 	if (fm->over_current_cycles >= fm->over_current_confirm_cyc)
-		fault_mgr_internal_set_idx(FAULT_IDX_I_OVER_PEAK, fdet_absf(fb->iq));
+		fault_mgr_internal_set_idx(FAULT_IDX_I_OVER_PEAK, sqrtf(fb->id * fb->id + fb->iq * fb->iq));
 	else
 		fault_mgr_internal_clear_idx(FAULT_IDX_I_OVER_PEAK);
 
