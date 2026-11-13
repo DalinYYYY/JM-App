@@ -196,6 +196,9 @@ typedef enum
 	RUN_STATE_HIGH_SPEED_DAQ,        // 高速数据采集
 	RUN_STATE_SINGLE_STEP,           // 单步调试
 	RUN_STATE_PROFILE_POSITION,     // 轮廓位置模式（PP），末尾追加保持既有枚举值
+	RUN_STATE_CYCLIC_POSITION,     // 周期同步位置（CSP），末尾追加保持既有枚举值
+	RUN_STATE_CYCLIC_VELOCITY,     // 周期同步速度（CSV）
+	RUN_STATE_CYCLIC_TORQUE,       // 周期同步力矩（CST）
 
 	RUN_STATE_MAX
 } run_state_e;

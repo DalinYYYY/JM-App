@@ -4,14 +4,14 @@
  *
  * @author      fault_param_generate.py
  * @version     1.0
- * @date        2026-11-04
+ * @date        2026-11-12
  *
  * @copyright   Copyright (c) 2026 RuidiculousTech.co, Ltd. All rights reserved.
  *
  * @par 修改日志:
  * | 日期       | 版本 | 作者  | 修改内容   |
  * |------------|------|-------|------------|
- * | 2026-11-04 | 1.0  | auto  | 初始生成   |
+ * | 2026-11-12 | 1.0  | auto  | 初始生成   |
  *
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  */
@@ -101,7 +101,7 @@ const fault_meta_t fault_meta_table[FAULT_CODE_COUNT] = {
 	{FAULT_PARAM_RANGE,       0x55u, 0x81u}, /* 参数越界 L1A5D0P0 BIT37 */
 	{FAULT_HOMING_ERR,        0x16u, 0x81u}, /* 回零错误 L1A1D0P0 BIT38 */
 	{FAULT_FW_CRC,            0x87u, 0x81u}, /* 固件校验错误 L1A8D0P0 BIT39 */
-	{FAULT_FOLLOW_ERR,        0x18u, 0x81u}, /* 跟随误差过大 L1A1D0P0 BIT40 */
+	{FAULT_FOLLOW_ERR,        0x18u, 0x91u}, /* 跟随误差过大 L1A1D0P1 BIT40 */
 	{FAULT_NOT_CALIB,         0x59u, 0x91u}, /* 未标定运行 L1A5D0P1 BIT41 */
 	{FAULT_ALGO_DIVERGE,      0x1Au, 0x91u}, /* 算法发散 L1A1D0P1 BIT42 */
 	{FAULT_TRAJ_CLAMP,        0x4Au, 0x42u}, /* 轨迹规划超限 L2A4D0P0 BIT26 */

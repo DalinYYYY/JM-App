@@ -203,7 +203,8 @@ BO_ 2147515137 TEST_VEL_LOOP: 8 Host
  SG_ amp : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
  SG_ freq : 32|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
 
-BO_ 2147516417 SYNC_FRAME: 0 Host
+BO_ 2147516417 SYNC_FRAME: 1 Host
+ SG_ counter : 0|8@1+ (1,0) [0|255] "" Motor
 
 BO_ 2147516673 PRESET_CMD: 0 Host
 
@@ -445,15 +446,15 @@ CM_ BO_ 2147497729 "恒力控制 N或Nm  CAN_ID=0x37<<8|MotorID";
 CM_ BO_ 2147497985 "[Multi] 变阻抗 多帧(12B): kp/kd/rate  CAN_ID=0x38<<8|MotorID";
 CM_ BO_ 2147498241 "自适应重力补偿  CAN_ID=0x39<<8|MotorID";
 CM_ BO_ 2147498497 "落地缓冲  CAN_ID=0x3A<<8|MotorID";
-CM_ BO_ 2147504129 "[Multi] PVT插补 多帧(12B): pos/vel/time_ms  CAN_ID=0x50<<8|MotorID";
+CM_ BO_ 2147504129 "[Multi] PVT Hermite 12B: pos:f32/vel:f32/dt_ms:u16/seq:u8/flags:u8;每点ACK;START=1 END=2;经典分包 FD单帧  CAN_ID=0x50<<8|MotorID";
 CM_ BO_ 2147504385 "[Multi] 三次样条 多帧(18B): seg_idx/coef[4]  CAN_ID=0x51<<8|MotorID";
 CM_ BO_ 2147504641 "[Multi] 梯形轨迹 多帧(12B): target/vmax/acc  CAN_ID=0x52<<8|MotorID";
 CM_ BO_ 2147504897 "[Multi] S型轨迹 多帧(16B): target/vmax/acc/jerk  CAN_ID=0x53<<8|MotorID";
 CM_ BO_ 2147505153 "回零  CAN_ID=0x54<<8|MotorID";
 CM_ BO_ 2147505409 "CANopen同步 SYNC对象  CAN_ID=0x55<<8|MotorID";
-CM_ BO_ 2147505665 "EtherCAT CSP 周期同步位置  CAN_ID=0x56<<8|MotorID";
-CM_ BO_ 2147505921 "EtherCAT CSV  CAN_ID=0x57<<8|MotorID";
-CM_ BO_ 2147506177 "EtherCAT CST  CAN_ID=0x58<<8|MotorID";
+CM_ BO_ 2147505665 "CAN CSP 4B或8B(pos+vel_ff);首帧ACK 后续无ACK;20ms断流停机  CAN_ID=0x56<<8|MotorID";
+CM_ BO_ 2147505921 "CAN CSV 4B或8B(vel+acc);首帧ACK 后续无ACK  CAN_ID=0x57<<8|MotorID";
+CM_ BO_ 2147506177 "CAN CST 4B或8B(torque+slope);首帧ACK 后续无ACK  CAN_ID=0x58<<8|MotorID";
 CM_ BO_ 2147506433 "轮廓位置 单帧8B;速度/加减速/jerk由0x5F配置  CAN_ID=0x59<<8|MotorID";
 CM_ BO_ 2147506689 "轮廓速度  CAN_ID=0x5A<<8|MotorID";
 CM_ BO_ 2147506945 "轮廓力矩  CAN_ID=0x5B<<8|MotorID";
@@ -472,7 +473,7 @@ CM_ BO_ 2147514369 "摩擦测试  CAN_ID=0x78<<8|MotorID";
 CM_ BO_ 2147514625 "惯量测试  CAN_ID=0x79<<8|MotorID";
 CM_ BO_ 2147514881 "电流环测试  CAN_ID=0x7A<<8|MotorID";
 CM_ BO_ 2147515137 "速度环测试  CAN_ID=0x7B<<8|MotorID";
-CM_ BO_ 2147516417 "周期同步帧 预留 回NACK(NOT_SUPPORTED)  CAN_ID=0x80<<8|MotorID";
+CM_ BO_ 2147516417 "周期同步 0或1B计数;广播ID=0;无ACK;缓存模式锁存  CAN_ID=0x80<<8|MotorID";
 CM_ BO_ 2147516673 "预存指令 预留 回NACK(NOT_SUPPORTED)  CAN_ID=0x81<<8|MotorID";
 CM_ BO_ 2147516929 "广播触发 预留 ID=0广播 回NACK(NOT_SUPPORTED)  CAN_ID=0x82<<8|MotorID";
 CM_ BO_ 2147520513 "L1驱动硬件底层校准 submode:1=ADC偏置 2=ADC增益 3=电流传感器 4=温度 5=母线电压 6=死区  CAN_ID=0x90<<8|MotorID";

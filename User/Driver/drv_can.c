@@ -311,7 +311,7 @@ int drv_can_reconfigure_dual_filter(canNumber_e can, drvCanDualFilter_t *dual_fi
 /**
  * @brief       发送一帧CAN报文
  */
-int drv_can_send(canNumber_e can, drvCanMsg_t *msg)
+static int drv_can_send_impl(canNumber_e can, drvCanMsg_t *msg, uint8_t may_wait)
 {
 	void *h = get_can_handle(can);
 	if (h == NULL || msg == NULL)
@@ -330,7 +330,7 @@ int drv_can_send(canNumber_e can, drvCanMsg_t *msg)
 		uint32_t wait = 0u;
 		while (HAL_CAN_GetTxMailboxesFreeLevel(handle) == 0u)
 		{
-			if (++wait > 100u) /* 100 * 10us = 1ms 超时 */
+			if (!may_wait || ++wait > 100u) /* try_send never waits, even after a race */
 			{
 				diag_inc(can, DIAG_OFF(tx_fail_count));
 				return DRV_ERROR;
@@ -380,7 +380,7 @@ int drv_can_send(canNumber_e can, drvCanMsg_t *msg)
 		uint32_t wait = 0u;
 		while (HAL_FDCAN_GetTxFifoFreeLevel(handle) == 0u)
 		{
-			if (++wait > 100u) /* 100 * 10us = 1ms 超时 */
+			if (!may_wait || ++wait > 100u)
 			{
 				diag_inc(can, DIAG_OFF(tx_fail_count));
 				return DRV_ERROR;
@@ -409,6 +409,16 @@ int drv_can_send(canNumber_e can, drvCanMsg_t *msg)
 #endif
 
 	return DRV_EOK;
+}
+
+int drv_can_send(canNumber_e can, drvCanMsg_t *msg)
+{
+	return drv_can_send_impl(can, msg, 1u);
+}
+
+int drv_can_try_send(canNumber_e can, drvCanMsg_t *msg)
+{
+	return drv_can_send_impl(can, msg, 0u);
 }
 
 int drv_can_wait_tx_idle(canNumber_e can, uint32_t timeout_ms)

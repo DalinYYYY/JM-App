@@ -308,11 +308,29 @@ void fault_detect_fast(fault_mgr_t *fm)
 #endif /* FAULT_DET_EN_ENC_JUMP */
 
 	/* ---- 0x8108 跟随误差(仅 RUN 态位置类模式) ---- */
+#if (FAULT_DET_EN_FOLLOW_ERR || FAULT_DET_EN_CYCLIC_FOLLOW_ERR)
+	{
+	uint8_t cyclic_position = sys->motor.run_state == RUN_STATE_CYCLIC_POSITION ||
+	                          sys->motor.run_state == RUN_STATE_PVT ||
+	                          (sys->trans_mgr.trans.state == TRANSITION_IN_PROGRESS &&
+	                           (sys->trans_mgr.target_run_state == RUN_STATE_CYCLIC_POSITION ||
+	                            sys->trans_mgr.target_run_state == RUN_STATE_PVT));
+	float threshold = 0.0f;
 #if FAULT_DET_EN_FOLLOW_ERR
-	if (sys->top_state == TOP_FSM_RUN && fb->position_valid && sys->motor.ref.ctrl_type == REF_CTRL_POSITION)
+	threshold = cfg->follow_err_rad;
+#endif
+	if (cyclic_position && pp->protect_pos_error > 0 && sys->motor.param->encoder_param.enc_lines > 0u)
+	{
+		float gear = sys->motor.param->gearbox_param.gear_ratio;
+		if (!(gear >= 1.0f)) gear = 1.0f;
+		threshold = (float)pp->protect_pos_error * 6.28318530718f /
+		            (float)sys->motor.param->encoder_param.enc_lines / gear;
+	}
+	if (enable && (FAULT_DET_EN_FOLLOW_ERR || cyclic_position) && threshold > 0.0f &&
+	    sys->top_state == TOP_FSM_RUN && fb->position_valid && sys->motor.ref.ctrl_type == REF_CTRL_POSITION)
 	{
 		float err = fdet_absf(sys->motor.ref.pos - fb->pos);
-		if (err > cfg->follow_err_rad)
+		if (err > threshold)
 			fault_mgr_internal_set_idx(FAULT_IDX_FOLLOW_ERR, err);
 		else
 			fault_mgr_internal_clear_idx(FAULT_IDX_FOLLOW_ERR);
@@ -320,6 +338,7 @@ void fault_detect_fast(fault_mgr_t *fm)
 	else
 	{
 		fault_mgr_internal_clear_idx(FAULT_IDX_FOLLOW_ERR);
+	}
 	}
 #endif /* FAULT_DET_EN_FOLLOW_ERR */
 

@@ -286,7 +286,7 @@ static void can_dispatch_and_reply(jm_proto_can_t *c, uint8_t cmd,
 /** @brief 广播只接受当前命令白名单；CAN-DI 另按 UID 匹配目标设备。 */
 uint8_t jm_proto_can_broadcast_allowed(uint8_t cmd)
 {
-	return (cmd == JM_CMD_BROADCAST_SYNC || cmd == JM_CMD_ESTOP ||
+	return (cmd == JM_CMD_SYNC || cmd == JM_CMD_BROADCAST_SYNC || cmd == JM_CMD_ESTOP ||
 	        cmd == JM_CMD_CAN_DI_DISCOVER || cmd == JM_CMD_CAN_DI_SET_ID ||
 	        cmd == JM_CMD_CAN_DI_IDENTIFY) ? 1u : 0u;
 }

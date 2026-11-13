@@ -7,6 +7,8 @@
 
 #include "motor_control.h"
 
+void motor_mode_pvt_run(motor_ctrl_t *ctrl);
+
 /**
  * @brief 模式处理函数统一签名
  * @details 每个运动模式导出一个此签名函数，由 motor_ctrl_dispatch 查表调用。
@@ -129,6 +131,21 @@ void motor_mode_profile_velocity_run(motor_ctrl_t *ctrl); /* PV */
  * @param ctrl : 控制上下文，调用方保证非空；读取 cmd/fb，写入本拍 ref。
  */
 void motor_mode_profile_torque_run(motor_ctrl_t *ctrl);   /* PT */
+/**
+ * @brief 生成 CSP 周期同步位置参考与速度前馈。
+ * @param ctrl : 控制上下文，调用方保证非空；读取 fb/cyclic，写入本拍 ref。
+ */
+void motor_mode_cyclic_position_run(motor_ctrl_t *ctrl);  /* CSP */
+/**
+ * @brief 生成 CSV 周期同步速度参考，目标由周期模块限斜率。
+ * @param ctrl : 控制上下文，调用方保证非空；读取 cyclic，写入本拍 ref。
+ */
+void motor_mode_cyclic_velocity_run(motor_ctrl_t *ctrl);  /* CSV */
+/**
+ * @brief 生成 CST 周期同步力矩参考，目标由周期模块限斜率。
+ * @param ctrl : 控制上下文，调用方保证非空；读取 cyclic，写入本拍 ref。
+ */
+void motor_mode_cyclic_torque_run(motor_ctrl_t *ctrl);    /* CST */
 /**
  * @brief 推进逐点正弦扫频并标记稳定、测量和结束阶段。
  * @param ctrl : 控制上下文，调用方保证非空；读取 cmd/fb，写入本拍 ref。

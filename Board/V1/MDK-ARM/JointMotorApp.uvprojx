@@ -549,6 +549,11 @@
               <FilePath>..\..\..\User\MotorControl\ControlProcess\motor_control.c</FilePath>
             </File>
             <File>
+              <FileName>motor_cyclic.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\User\MotorControl\ControlProcess\motor_cyclic.c</FilePath>
+            </File>
+            <File>
               <FileName>motor_mode_idle.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\..\User\MotorControl\Modes\motor_mode_idle.c</FilePath>
@@ -607,6 +612,11 @@
               <FileName>motor_mode_profile_torque.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\..\User\MotorControl\Modes\motor_mode_profile_torque.c</FilePath>
+            </File>
+            <File>
+              <FileName>motor_mode_cyclic.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\User\MotorControl\Modes\motor_mode_cyclic.c</FilePath>
             </File>
             <File>
               <FileName>motor_mode_test_sweep.c</FileName>

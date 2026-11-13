@@ -248,6 +248,25 @@ static motor_cmd_t *app_motor_cmd(void)
 	return &motor_loop_get()->sys.motor.cmd;
 }
 
+/** @brief CAN RX ISR 周期同步快路径；只写邮箱，首帧交给 app_set_mode 握手。 */
+static uint8_t app_cyclic_setpoint(uint8_t cmd, const uint8_t *payload,
+                                   uint16_t len, uint32_t tick_ms)
+{
+	return motor_cyclic_publish(&motor_loop_get()->cyclic_link, cmd, payload, len, tick_ms);
+}
+
+static void app_cyclic_cancel(void)
+{
+	motor_loop_t *loop = motor_loop_get();
+	if (loop->cyclic_link.need_handshake)
+		motor_cyclic_abort(&loop->cyclic_link, NULL);
+}
+
+static void app_cyclic_sync(const uint8_t *payload, uint16_t len, uint32_t tick_ms)
+{
+	motor_cyclic_sync(&motor_loop_get()->cyclic_link, payload, len, tick_ms ? tick_ms : HAL_GetTick());
+}
+
 /** @brief 判断协议中的浮点值是否为有限数，拒绝 NaN 和无穷大。 */
 static int app_float_is_finite(float value)
 {
@@ -277,6 +296,10 @@ static int app_mode_is_supported(uint8_t cmd)
 		case JM_CMD_POSITION_VELOCITY:
 		case JM_CMD_POSITION_TORQUE:
 		case JM_CMD_VELOCITY_TORQUE:
+		case JM_CMD_ETHERCAT_CSP:
+		case JM_CMD_ETHERCAT_CSV:
+		case JM_CMD_ETHERCAT_CST:
+		case JM_CMD_PVT:
 		case JM_CMD_DUTY_CYCLE:
 		case JM_CMD_PP:
 		case JM_CMD_PV:
@@ -665,18 +688,40 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 
 	if (!app_mode_is_supported(cmd))
 		return JM_ERR_NOT_SUPPORTED;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	/* 周期会话激活后，其他运动模式必须先 STOP 退出，避免双目标并行。 */
+	if (motor_cyclic_is_active(&motor_loop_get()->cyclic_link) &&
+	    cmd >= JM_CMD_OPEN_LOOP && cmd <= JM_CMD_TEST_VELOCITY_LOOP &&
+	    cmd != motor_loop_get()->cyclic_link.mode)
+	{
+		ret = JM_ERR_BUSY;
+		goto done;
+	}
 	if (cmd == JM_CMD_HOMING)
 	{
 		if (pl == NULL || len != 1u)
-			return JM_ERR_LENGTH;
+		{
+			ret = JM_ERR_LENGTH;
+			goto done;
+		}
 		if (pl[0] != 0u)
-			return JM_ERR_NOT_SUPPORTED;
+		{
+			ret = JM_ERR_NOT_SUPPORTED;
+			goto done;
+		}
 	}
 	if (motor_loop_get()->position_config_busy && cmd != JM_CMD_IDLE &&
 		cmd != JM_CMD_ESTOP && cmd != JM_CMD_DISABLE && cmd != JM_CMD_STOP)
-		return JM_ERR_BUSY;
+	{
+		ret = JM_ERR_BUSY;
+		goto done;
+	}
 	if (motor_loop_position_required((ctrl_mode_e)cmd) && !motor_loop_get()->position.valid)
-		return JM_ERR_STATE_DENY;
+	{
+		ret = JM_ERR_STATE_DENY;
+		goto done;
+	}
 #if (JM_ENABLE_BODE_SWEEP == 1)
 	if (cmd != JM_CMD_TEST_SWEEP_FREQ && motor_sweep_is_active(&motor_loop_get()->sys.motor))
 		motor_sweep_abort(&motor_loop_get()->sys.motor);
@@ -685,9 +730,6 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 	/* 双通道临界区: 保护 motor_cmd 字段写入 + 状态机切换的原子性,
 	 * 防止 UART(通信线程) 和 CAN(ISR) 并发调用 app_set_mode 导致状态混乱。
 	 * 用 __get_PRIMASK/__set_PRIMASK 保持中断原有使能状态。*/
-	primask = __get_PRIMASK();
-	__disable_irq();
-
 	/* ---- 运动模式命令(0x10~0x7B)需在 READY/RUN 态 ----
 	 * 前置校验: 状态机在 IDLE/FAULT/CALIB 等状态会静默忽略运动命令,
 	 * 若在载荷解析后才校验, 解析写入的副作用(load_sim 直写等)已发生,
@@ -724,6 +766,19 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 		case JM_CMD_STOP:
 			if (s_pid_debug.active)
 				app_pid_debug_abort();
+			/* STOP 需要保留周期运行态完成渐停；其余立即清空会话。 */
+			if (cmd != JM_CMD_STOP)
+			{
+				motor_cyclic_abort(&motor_loop_get()->cyclic_link, &motor_loop_get()->sys);
+				transition_mgr_cancel_stop(&motor_loop_get()->sys.trans_mgr);
+			}
+			else
+			{
+				if (motor_loop_get()->sys.top_state != TOP_FSM_RUN)
+					motor_cyclic_abort(&motor_loop_get()->cyclic_link, &motor_loop_get()->sys);
+				else
+					motor_cyclic_stop(&motor_loop_get()->cyclic_link, &motor_loop_get()->sys);
+			}
 			break;
 
 		/* ---- 上使能 0x04: FAULT/SAFETY/CALIB/CONFIG/BOOTLOADER 态被状态机
@@ -746,6 +801,7 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 		 * HOLD/BRAKE 只改变运动状态，也不退出调试来源。 */
 		case JM_CMD_HOLD:
 		case JM_CMD_BRAKE:
+			motor_cyclic_abort(&motor_loop_get()->cyclic_link, &motor_loop_get()->sys);
 			break;
 
 		/* ---- 开环电压 {ud,uq}: 下游用 cmd.torque 作开环电压目标 ---- */
@@ -851,6 +907,99 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 			next.vel = jm_rd_f32(&pl[0]);
 			next.torque = jm_rd_f32(&pl[4]);
 			break;
+
+		/* ---- CSP/CSV/CST 周期同步：首帧走状态机，后续 CAN 帧由 ISR 快路径消费 ---- */
+		case JM_CMD_ETHERCAT_CSP:
+		case JM_CMD_ETHERCAT_CSV:
+		case JM_CMD_ETHERCAT_CST:
+		{
+			motor_loop_t *loop = motor_loop_get();
+			float value;
+			if (pl == NULL || (len != 4u && len != 8u))
+			{
+				ret = JM_ERR_LENGTH;
+				goto done;
+			}
+			value = jm_rd_f32(&pl[0]);
+			if (!motor_cyclic_payload_valid(cmd, pl, len))
+			{
+				ret = JM_ERR_OUT_OF_RANGE;
+				goto done;
+			}
+			if (cmd == JM_CMD_ETHERCAT_CSP &&
+			    (loop->cyclic_link.need_handshake || !motor_cyclic_is_active(&loop->cyclic_link)) &&
+			    fabsf(value - loop->sys.motor.fb.pos) > MOTOR_CSP_START_TOL_RAD)
+			{
+				ret = JM_ERR_OUT_OF_RANGE; /* 首帧必须从当前位置附近开始 */
+				goto done;
+			}
+			if (cmd == JM_CMD_ETHERCAT_CSP)
+				next.pos = value;
+			else if (cmd == JM_CMD_ETHERCAT_CSV)
+				next.vel = value;
+			else
+				next.torque = value;
+			if (loop->cyclic_link.state == MOTOR_CYCLIC_STOPPING || loop->sys.trans_mgr.stop_pending)
+			{
+				ret = JM_ERR_BUSY;
+				goto done;
+			}
+			/* Do not overwrite newer CAN data with the queued first frame. */
+			if (!loop->cyclic_link.need_handshake)
+				(void)motor_cyclic_publish(&loop->cyclic_link, cmd, pl, len, HAL_GetTick());
+			if (loop->cyclic_link.need_handshake)
+				motor_cyclic_begin(&loop->cyclic_link, &loop->sys, cmd, HAL_GetTick());
+			break;
+		}
+
+		case JM_CMD_PVT:
+		{
+			motor_loop_t *loop = motor_loop_get();
+			motor_cyclic_link_t *link = &loop->cyclic_link;
+			motor_pvt_point_t point;
+			uint8_t first = !motor_cyclic_is_active(link);
+			uint8_t error;
+			if (pl == NULL || len != 12u) { ret = JM_ERR_LENGTH; goto done; }
+			point.pos = jm_rd_f32(pl);
+			point.vel = jm_rd_f32(pl + 4);
+			point.dt_ms = jm_rd_u16(pl + 8);
+			point.seq = pl[10];
+			point.flags = pl[11];
+			if (!app_float_is_finite(point.pos) || !app_float_is_finite(point.vel) ||
+			    (point.flags & ~(MOTOR_PVT_START | MOTOR_PVT_END)) ||
+			    fabsf(point.vel) > motor_mode_output_max_speed(loop->sys.motor.param) ||
+			    ((point.flags & MOTOR_PVT_END) && point.vel != 0.0f) ||
+			    (first ? (point.flags != MOTOR_PVT_START || point.seq != 0u || point.dt_ms != 0u ||
+			              fabsf(loop->sys.motor.fb.vel) > MOTOR_PVT_START_MAX_SPEED ||
+			              fabsf(point.pos - loop->sys.motor.fb.pos) > MOTOR_CSP_START_TOL_RAD) :
+			             (point.dt_ms == 0u)))
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			if (!first && ((point.flags & MOTOR_PVT_START) || link->state == MOTOR_CYCLIC_STOPPING))
+			{ ret = JM_ERR_BUSY; goto done; }
+			if (!motor_cyclic_pvt_segment_valid(link, &point, motor_mode_output_max_speed(loop->sys.motor.param)))
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			if (first)
+			{
+				/* The requested anchor checks freshness/coordinates. Start at
+				 * measured position so quantization or a late feedback sample
+				 * cannot introduce a position step before the first segment. */
+				point.pos = loop->sys.motor.fb.pos;
+				motor_cyclic_begin(link, &loop->sys, cmd, HAL_GetTick());
+			}
+			error = motor_cyclic_pvt_push(link, &point);
+			if (error)
+			{
+				motor_cyclic_stop(link, &loop->sys);
+				if (!transition_mgr_on_stop(&loop->sys.trans_mgr, &loop->sys))
+					top_fsm_switch(&loop->sys, TOP_FSM_READY);
+				ret = error == 2u ? JM_ERR_BUSY : JM_ERR_OUT_OF_RANGE;
+				goto done;
+			}
+			link->last_rx_ms = HAL_GetTick();
+			if (!first) goto done; /* append only; never restart mode transition */
+			next.pos = point.pos;
+			break;
+		}
 
 		/* 回零 {method:u8}: method=0 返回已有输出轴坐标 0，不改变 device_zero。
 		 * 复用 PP 轨迹；速度取 motor_info PID169，加减速取已提交 PP 配置，
@@ -1125,6 +1274,13 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 	}
 	*mc = next;
 	motor_loop_set_cmd((ctrl_mode_e)cmd);
+	if ((cmd == JM_CMD_PVT || cmd == JM_CMD_ETHERCAT_CSP || cmd == JM_CMD_ETHERCAT_CSV || cmd == JM_CMD_ETHERCAT_CST) &&
+	    (motor_loop_get()->sys.top_state != TOP_FSM_RUN || motor_loop_get()->sys.ctrl_mode != (ctrl_mode_e)cmd))
+	{
+		motor_cyclic_abort(&motor_loop_get()->cyclic_link, &motor_loop_get()->sys);
+		ret = JM_ERR_STATE_DENY;
+		goto done;
+	}
 	if (cmd == JM_CMD_HOMING)
 		s_pp_last_seq_valid = 0u; /* 回零占用 PP 规划器后，旧 PP 重发不能吞掉模式接管 */
 	if (cmd == JM_CMD_PP)
@@ -1148,6 +1304,9 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 	ret = JM_ERR_OK;
 
 done:
+	if (ret != JM_ERR_OK && motor_loop_get()->cyclic_link.need_handshake &&
+	    motor_loop_get()->cyclic_link.mode == cmd)
+		motor_cyclic_abort(&motor_loop_get()->cyclic_link, &motor_loop_get()->sys);
 	__set_PRIMASK(primask);
 	return ret;
 }
@@ -2151,7 +2310,7 @@ static uint16_t s_tlm_period_ms = 0u; /* 0 表示沿用绑定层默认周期 */
 /** @brief 更新遥测使能、订阅位掩码及发送周期。 */
 static jm_err_e app_set_telemetry(uint8_t enable, uint16_t mask, uint16_t period_ms)
 {
-	const uint16_t supported_mask = (uint16_t)(JM_TLM_POS_VEL | JM_TLM_DQ | JM_TLM_PHASE | JM_TLM_BUS | JM_TLM_TEMP | JM_TLM_MULTITURN | JM_TLM_TORQUE | JM_TLM_FAULT | JM_TLM_STATE | JM_TLM_DEBUG | JM_TLM_CURRENT_TARGET | JM_TLM_MOTION_TARGET);
+	const uint16_t supported_mask = (uint16_t)(JM_TLM_POS_VEL | JM_TLM_DQ | JM_TLM_PHASE | JM_TLM_BUS | JM_TLM_TEMP | JM_TLM_MULTITURN | JM_TLM_TORQUE | JM_TLM_FAULT | JM_TLM_STATE | JM_TLM_DEBUG | JM_TLM_CURRENT_TARGET | JM_TLM_MOTION_TARGET | JM_TLM_CYCLIC);
 	if ((mask & (uint16_t)~supported_mask) != 0u)
 	{
 		return JM_ERR_OUT_OF_RANGE;
@@ -3163,6 +3322,9 @@ static jm_err_e app_cogging_result(const uint8_t *pl, uint16_t len,
 
 static const jm_proto_ops_t s_app_ops = {
 	.set_mode = app_set_mode,
+	.cyclic_setpoint = app_cyclic_setpoint,
+	.cyclic_cancel = app_cyclic_cancel,
+	.cyclic_sync = app_cyclic_sync,
 	.profile_config = app_profile_config,
 #if defined(USE_DEV_FLASH)
 	.position_config = app_position_config,

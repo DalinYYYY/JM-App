@@ -87,6 +87,16 @@ extern "C"
 		/* 设置控制模式并下发目标(CMD 0x00~0xB8)。payload/len 为该命令的原始载荷,
 		 * 协议层已用小端助手解析的责任留给应用; 也可在此直接按 cmd 解析。*/
 		jm_err_e (*set_mode)(uint8_t cmd, const uint8_t *payload, uint16_t len);
+		/* 周期同步设定值快路径(CMD 0x56/0x57/0x58)。
+		 * 在 CAN RX ISR 中调用，必须非阻塞、无 Flash/打印/动态内存。
+		 * 返回 1=周期帧已消费（不入普通队列、不应答）；
+		 * 返回 0=首帧或需走 set_mode 完成状态机握手。 */
+		uint8_t (*cyclic_setpoint)(uint8_t cmd, const uint8_t *payload,
+		                           uint16_t len, uint32_t tick_ms);
+		/* Cancel an unqueued first-frame reservation; never performs motion. */
+		void (*cyclic_cancel)(void);
+		/* ISR-safe SYNC latch, shared by 0x80 and 0xF2. No response. */
+		void (*cyclic_sync)(const uint8_t *payload, uint16_t len, uint32_t tick_ms);
 		/* 0x5F 独立轮廓配置事务；应答最多 8B，可在经典 CAN 单帧返回。 */
 		jm_err_e (*profile_config)(const uint8_t *payload, uint16_t len,
 		                           uint8_t out[8], uint16_t *out_len);

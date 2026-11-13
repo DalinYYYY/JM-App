@@ -88,7 +88,8 @@ static void jm_can_tx(const jm_can_frame_t *frame)
 	msg.is_fd = use_fd; /* drv_can 按 is_fd 决定 FDFormat/BRS */
 	memcpy(msg.data, frame->data, frame->len);
 
-	if (drv_can_send(s_active->can, &msg) == DRV_EOK)
+	if ((s_active->tx_nonblocking ? drv_can_try_send(s_active->can, &msg)
+	                              : drv_can_send(s_active->can, &msg)) == DRV_EOK)
 	{
 		s_active->tx_count++;
 	}
@@ -208,6 +209,7 @@ static void dev_commun_can_on_rx_msg(struct dev_commun_can *pobj, canNumber_e ca
 	assert_report(pobj != NULL);
 	(void)can; /* 单实例时 can 与 pobj->can 一致, 多实例时由 s_active 路由 */
 	pobj->rx_irq_count++;
+	if (msg->rtr) return; /* Protocol commands require a data frame. */
 
 	/* 长度守卫: 经典模式≤8B, FD模式≤64B; 超长帧丢弃 */
 	use_fd = pobj->use_fd_runtime;
@@ -240,6 +242,29 @@ static void dev_commun_can_on_rx_msg(struct dev_commun_can *pobj, canNumber_e ca
 		return;
 	}
 
+	/* 周期同步快路径：首帧返回 0 继续入队完成状态机握手；
+	 * 会话激活后的设定值帧只写邮箱，不占队列、不产生 ACK。 */
+	now_tick = HAL_GetTick();
+	/* Do not mistake classic-CAN fragments (including their control byte)
+	 * for a raw setpoint. SYNC latches at receipt, not at thread dispatch. */
+	if (!msg->rtr && !JM_CAN_IS_MULTI_ID(msg->id) &&
+	    (cmd == JM_CMD_SYNC || cmd == JM_CMD_BROADCAST_SYNC))
+	{
+		if (pobj->ops != NULL && pobj->ops->cyclic_sync != NULL)
+			pobj->ops->cyclic_sync(msg->data, msg->len, now_tick);
+		return;
+	}
+	if (!msg->rtr && !JM_CAN_IS_MULTI_ID(msg->id) &&
+	    pobj->ops != NULL && pobj->ops->cyclic_setpoint != NULL &&
+	    (cmd == JM_CMD_ETHERCAT_CSP || cmd == JM_CMD_ETHERCAT_CSV || cmd == JM_CMD_ETHERCAT_CST))
+	{
+		if (pobj->ops->cyclic_setpoint(cmd, msg->data, msg->len, now_tick))
+		{
+			pobj->last_rx_tick = now_tick;
+			return;
+		}
+	}
+
 	/* 将校验通过的帧拷入固定大小的 ISR→线程 队列 */
 	frame.id = msg->id;
 	frame.len = msg->len;
@@ -251,7 +276,6 @@ static void dev_commun_can_on_rx_msg(struct dev_commun_can *pobj, canNumber_e ca
 	}
 
 	/* 刷新最近接收 tick (ISR 上下文, HAL_GetTick 是原子读); 同时作为多帧重组超时基准 */
-	now_tick = HAL_GetTick();
 	pobj->last_rx_tick = now_tick;
 
 	/* 锁定当前实例, 保证协议层应答 tx 回调指向正确 CAN */
@@ -263,6 +287,8 @@ static void dev_commun_can_on_rx_msg(struct dev_commun_can *pobj, canNumber_e ca
 	{
 		pobj->rx_queue_overflow_count++;
 		pobj->last_error = -7;
+		if (pobj->ops != NULL && pobj->ops->cyclic_cancel != NULL)
+			pobj->ops->cyclic_cancel();
 		return;
 	}
 	pobj->rx_queue[head].frame = frame;
@@ -418,6 +444,18 @@ static void dev_commun_can_poll(struct dev_commun_can *pobj)
 			next = 0u;
 		__DMB();
 		pobj->rx_queue_tail = next;
+		/* A delayed handshake must not turn an expired setpoint into a fresh
+		 * motion command. Match motor_cyclic's 20 ms watchdog. */
+		{
+			uint8_t cmd = JM_CAN_GET_CMD(item.frame.id);
+			if ((cmd == JM_CMD_ETHERCAT_CSP || cmd == JM_CMD_ETHERCAT_CSV || cmd == JM_CMD_ETHERCAT_CST) &&
+			    (uint32_t)(HAL_GetTick() - item.tick) > 20u)
+			{
+				if (pobj->ops != NULL && pobj->ops->cyclic_cancel != NULL)
+					pobj->ops->cyclic_cancel();
+				continue;
+			}
+		}
 		if (!dev_commun_can_handle_commissioning(pobj, &item.frame, item.tick))
 			jm_proto_can_feed(&pobj->jm, &item.frame, item.tick);
 	}

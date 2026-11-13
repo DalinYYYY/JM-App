@@ -145,6 +145,15 @@ int drv_can_init_dual_filter(canNumber_e can, drvCanDualFilter_t *dual_filter);
 int drv_can_send(canNumber_e can, drvCanMsg_t *msg);
 
 /**
+ * @brief       非阻塞发送一帧CAN报文；发送邮箱/FIFO满时立即失败，不忙等。
+ * @param        can               : CAN编号
+ * @param        msg               : 待发送报文
+ * @return       : DRV_EOK成功，DRV_ERROR失败(TxFIFO满/总线错误)
+ * @note         用于周期反馈等允许丢弃旧帧的场景，普通命令应答仍用 drv_can_send。
+ */
+int drv_can_try_send(canNumber_e can, drvCanMsg_t *msg);
+
+/**
  * @brief       等待所有已排队报文完成发送
  * @note        仅在线程/主循环调用，禁止在ISR中调用
  * @return      DRV_EOK=发送队列已空，DRV_ERROR=超时或句柄无效

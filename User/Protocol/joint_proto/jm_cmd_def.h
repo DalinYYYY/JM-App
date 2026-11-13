@@ -40,7 +40,7 @@ extern "C"
 	/* 主版本: 不兼容变更(命令码重排/载荷语义改); 次版本: 兼容追加(新命令/新字段);
 	 * 补丁: bug 修复。0xD0 READ_DEV_INFO 应答(FD 模式)携带此版本号。 */
 #define JM_PROTO_VERSION_MAJOR 1
-#define JM_PROTO_VERSION_MINOR 15 /* 1.15: 0x99 齿槽补偿表读回及候选结果确认/放弃 */
+#define JM_PROTO_VERSION_MINOR 16 /* 1.16: CSP/CSV/CST 周期同步模式首帧握手与周期无应答 */
 #define JM_PROTO_VERSION_PATCH 0
 #define JM_PROTO_VERSION       ((uint16_t)(((JM_PROTO_VERSION_MAJOR) << 8) | (JM_PROTO_VERSION_MINOR)))
 
@@ -48,7 +48,7 @@ extern "C"
 	 * 0xD0 READ_DEV_INFO 应答(28B 扩展格式)携带的特性位图(u16), 上位机据此自适应。
 	 * bit0=CAN_FD 支持 | bit1=AUTH 鉴权启用 | bit2=AUTOTUNE 自整定 | bit3=BODE_SWEEP 扫频
 	 * bit4=DUAL_CHANNEL_ARB 双通道仲裁 | bit5=CAN_LOSS_TIMER 通信中断降级 | bit6=LOAD_SIM 负载模拟
-	 bit7=FAULT_MGR 故障管理器(0xAA/0xAB 诊断+三级使能掩码) */
+	 * bit7=FAULT_MGR 故障管理器(0xAA/0xAB 诊断+三级使能掩码) | bit8=CYCLIC_SYNC 周期同步模式 */
 #define JM_FEAT_CAN_FD         (1u << 0)
 #define JM_FEAT_AUTH           (1u << 1)
 #define JM_FEAT_AUTOTUNE       (1u << 2)
@@ -57,6 +57,7 @@ extern "C"
 #define JM_FEAT_CAN_LOSS_TIMER (1u << 5)
 #define JM_FEAT_LOAD_SIM       (1u << 6)
 #define JM_FEAT_FAULT_MGR      (1u << 7)
+#define JM_FEAT_CYCLIC_SYNC    (1u << 8)
 
 /* 扫频(0x76)编译裁剪开关: 默认按板级裁剪(SFOC_V2 Flash 紧张, 其余板开启)。
  * JM_BOARD_* 来自编译命令行, 全编译单元可见, 不受 include 顺序影响;
@@ -74,15 +75,15 @@ extern "C"
 
 #if defined(USE_CAN_FD_MODE) && (USE_CAN_FD_MODE == 1)
 #if (JM_ENABLE_BODE_SWEEP == 1)
-#define JM_FEATURE_FLAGS_LO (JM_FEAT_CAN_FD | JM_FEAT_AUTOTUNE | JM_FEAT_BODE_SWEEP | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR)
+#define JM_FEATURE_FLAGS_LO (JM_FEAT_CAN_FD | JM_FEAT_AUTOTUNE | JM_FEAT_BODE_SWEEP | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR | JM_FEAT_CYCLIC_SYNC)
 #else
-#define JM_FEATURE_FLAGS_LO (JM_FEAT_CAN_FD | JM_FEAT_AUTOTUNE | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR)
+#define JM_FEATURE_FLAGS_LO (JM_FEAT_CAN_FD | JM_FEAT_AUTOTUNE | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR | JM_FEAT_CYCLIC_SYNC)
 #endif
 #else
 #if (JM_ENABLE_BODE_SWEEP == 1)
-#define JM_FEATURE_FLAGS_LO (JM_FEAT_AUTOTUNE | JM_FEAT_BODE_SWEEP | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR)
+#define JM_FEATURE_FLAGS_LO (JM_FEAT_AUTOTUNE | JM_FEAT_BODE_SWEEP | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR | JM_FEAT_CYCLIC_SYNC)
 #else
-#define JM_FEATURE_FLAGS_LO (JM_FEAT_AUTOTUNE | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR)
+#define JM_FEATURE_FLAGS_LO (JM_FEAT_AUTOTUNE | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR | JM_FEAT_CYCLIC_SYNC)
 #endif
 #endif
 
@@ -365,6 +366,7 @@ extern "C"
 		JM_TLM_DEBUG = (1u << 9),           /* jm_dbg[JM_DBG_CH](f32), 变长组始终最后 */
 		JM_TLM_CURRENT_TARGET = (1u << 10), /* idRef,iqRef(f32)        8B */
 		JM_TLM_MOTION_TARGET = (1u << 11),  /* velRef,posRef(f32)      8B */
+		JM_TLM_CYCLIC = (1u << 12),        /* state/mode + rx/drop/timeout/underrun/age/sync(u16), 14B */
 	} jm_telemetry_bit_e;
 
 	/* ===================== 0xEA MOTOR_INFO_SAVE 载荷 flags 位定义 =====================

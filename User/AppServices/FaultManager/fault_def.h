@@ -4,21 +4,21 @@
  *
  * @author      fault_param_generate.py
  * @version     1.0
- * @date        2026-11-04
+ * @date        2026-11-12
  *
  * @copyright   Copyright (c) 2026 RuidiculousTech.co, Ltd. All rights reserved.
  *
  * @par 修改日志:
  * | 日期       | 版本 | 作者  | 修改内容   |
  * |------------|------|-------|------------|
- * | 2026-11-04 | 1.0  | auto  | 初始生成   |
+ * | 2026-11-12 | 1.0  | auto  | 初始生成   |
  *
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  *
  * @details 故障码编码 0xSLNN: S=故障来源(高4位, 数值越小优先级越高),
  *          L=故障级别(中4位), NN=编号(低8位)。
  *          优先级 = 码值数值比较(先来源后级别), 码值越小优先级越高。
- *          共 110 项: 一期 18 + 二期 0 + 预留 92(硬件缺失/未实现, 永不触发)。
+ *          共 110 项: 一期 19 + 二期 0 + 预留 91(硬件缺失/未实现, 永不触发)。
  *          阈值参数经 motor_info FaultParam 块配置, 字段名见 CSV 参数Key列。
  */
 
@@ -177,7 +177,7 @@ extern "C"
 		FAULT_PARAM_RANGE = 0x8105,       /* 参数越界 */
 		FAULT_HOMING_ERR = 0x8106,        /* 回零错误 */
 		FAULT_FW_CRC = 0x8107,            /* 固件校验错误 */
-		FAULT_FOLLOW_ERR = 0x8108,        /* 跟随误差过大 */
+		FAULT_FOLLOW_ERR = 0x8108,        /* 跟随误差过大 P1 */
 		FAULT_NOT_CALIB = 0x8109,         /* 未标定运行 P1 */
 		FAULT_ALGO_DIVERGE = 0x810A,      /* 算法发散 P1 */
 		FAULT_TRAJ_CLAMP = 0x8201,        /* 轨迹规划超限 */

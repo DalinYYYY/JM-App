@@ -75,6 +75,22 @@ static void apply_stop_cmd(system_state_t *sys)
 		case RUN_STATE_PROFILE_TORQUE:
 			sys->motor.cmd.torque = 0.0f;
 			break;
+		case RUN_STATE_CYCLIC_POSITION:
+			/* CSP 停在最新周期参考位置，不再跟随新的位置设定。 */
+			if (!sys->motor.cyclic.stale)
+				sys->motor.cyclic.pos = sys->motor.ref.pos;
+			sys->motor.cyclic.stale = 1u;
+			sys->motor.cyclic.vel = 0.0f;
+			break;
+		case RUN_STATE_PVT:
+			/* PVT's own generator integrates its bounded deceleration. */
+			sys->motor.cyclic.stale = 1u;
+			break;
+		case RUN_STATE_CYCLIC_VELOCITY:
+		case RUN_STATE_CYCLIC_TORQUE:
+			/* CSV/CST 由周期模块按既有斜率限制渐停到零。 */
+			sys->motor.cyclic.stale = 1u;
+			break;
 		case RUN_STATE_CURRENT:
 			sys->motor.cmd.id = 0.0f;
 			sys->motor.cmd.iq = 0.0f;
@@ -112,7 +128,11 @@ bool transition_mgr_on_stop(transition_mgr_t *mgr, system_state_t *sys)
 		case RUN_STATE_JOG:
 		case RUN_STATE_TORQUE:
 		case RUN_STATE_PROFILE_TORQUE:
+		case RUN_STATE_CYCLIC_POSITION:
+		case RUN_STATE_CYCLIC_VELOCITY:
+		case RUN_STATE_CYCLIC_TORQUE:
 		case RUN_STATE_CURRENT:
+		case RUN_STATE_PVT:
 		case RUN_STATE_PASSIVE_TORQUE: /* REF_CTRL_TORQUE 输出, 支持转矩渐减 */
 			break;
 		default:
@@ -259,6 +279,9 @@ static bool transition_target_is_dynamic(run_state_e mode)
 	return mode == RUN_STATE_PROFILE_POSITION || mode == RUN_STATE_HOMING ||
 	       mode == RUN_STATE_JOG ||
 	       mode == RUN_STATE_PROFILE_VELOCITY || mode == RUN_STATE_PROFILE_TORQUE ||
+	       mode == RUN_STATE_CYCLIC_POSITION || mode == RUN_STATE_CYCLIC_VELOCITY ||
+	       mode == RUN_STATE_CYCLIC_TORQUE ||
+	       mode == RUN_STATE_PVT ||
 	       mode == RUN_STATE_MIT || mode == RUN_STATE_PASSIVE_TORQUE;
 }
 
@@ -369,7 +392,11 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 		 * 混合速度前馈不一致，令位置环先刹停再追赶。保留过渡计时和
 		 * 模式提交逻辑，仅由轨迹自身的 acc/dec/jerk 约束生成参考。 */
 		if (mgr->target_run_state == RUN_STATE_PROFILE_POSITION ||
-		    mgr->target_run_state == RUN_STATE_HOMING)
+		    mgr->target_run_state == RUN_STATE_HOMING ||
+		    mgr->target_run_state == RUN_STATE_PVT ||
+		    mgr->target_run_state == RUN_STATE_CYCLIC_POSITION ||
+		    mgr->target_run_state == RUN_STATE_CYCLIC_VELOCITY ||
+		    mgr->target_run_state == RUN_STATE_CYCLIC_TORQUE)
 			mixed_ref = new_ref;
 		sys->motor.ref = mixed_ref;
 
@@ -430,17 +457,23 @@ void transition_mgr_step(transition_mgr_t *mgr, system_state_t *sys)
 		{
 			bool done = (mgr->trans.state == TRANSITION_COMPLETED ||
 			             mgr->trans.state == TRANSITION_IDLE);
-			if (sys->motor.run_state == RUN_STATE_JOG)
-				done = done && mgr->profile.vel <= 0.5f &&
-				       mgr->profile.vel >= -0.5f;
-			else if (sys->motor.run_state == RUN_STATE_PROFILE_VELOCITY)
-				done = done && mgr->profile.vel <= 0.5f &&
-				       mgr->profile.vel >= -0.5f;
+			if (sys->motor.run_state == RUN_STATE_JOG ||
+			    sys->motor.run_state == RUN_STATE_PROFILE_VELOCITY)
+				/* profile.vel 是规划参考，不是有噪声的实测速度。
+				 * approach 会精确钳到零；0.5 rad/s 容差会截断低速减速段，
+				 * 使 STOP 提前撤掉闭环制动，低速起停甚至一拍就退出。 */
+				done = done && mgr->profile.vel == 0.0f;
 			else if (sys->motor.run_state == RUN_STATE_PROFILE_TORQUE)
 				done = done && mgr->profile.torque <= 0.01f &&
 				       mgr->profile.torque >= -0.01f;
 			else if (sys->motor.run_state == RUN_STATE_PASSIVE_TORQUE)
 				done = done && sys->motor.load_sim.torque_out == 0.0f;
+			else if (sys->motor.run_state == RUN_STATE_CYCLIC_VELOCITY)
+				done = done && sys->motor.cyclic.vel_out == 0.0f;
+			else if (sys->motor.run_state == RUN_STATE_CYCLIC_TORQUE)
+				done = done && sys->motor.cyclic.torque_out == 0.0f;
+			else if (sys->motor.run_state == RUN_STATE_PVT)
+				done = done && sys->motor.cyclic.vel == 0.0f;
 			else if (sys->motor.run_state == RUN_STATE_PROFILE_POSITION ||
 			         sys->motor.run_state == RUN_STATE_HOMING)
 				done = done && sys->motor.pp.vel <= 0.5f &&

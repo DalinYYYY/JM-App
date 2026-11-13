@@ -31,6 +31,7 @@
 #include "motor_loop_config.h"
 #include "state_define.h"
 #include "motor_position.h"
+#include "motor_cyclic.h"
 
 /**
  * @brief 电机三环控制运行上下文
@@ -46,6 +47,7 @@ typedef struct motor_loop_s
 	volatile bool position_config_busy; /* NVM transaction: keep PWM disabled. */
 
 	uint32_t sched_cnt; /* 超周期错峰调度计数器(0..POS_DIV-1): 速度拍0/VEL_DIV, 故障拍2, 位置拍4, 遥测拍7, 见 motor_loop_config.h */
+	motor_cyclic_link_t cyclic_link; /* 周期同步通信邮箱与会话 */
 } motor_loop_t;
 
 /**

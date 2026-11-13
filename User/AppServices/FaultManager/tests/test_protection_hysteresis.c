@@ -467,8 +467,35 @@ static void test_algo_detector_enable(void)
     puts("PASS regular NaN detector obeys compile switch, per-code mask and master protection enable");
 }
 
+static void test_cyclic_following_error(void)
+{
+    reset();
+    param.encoder_param.enc_lines = 16384u;
+    param.gearbox_param.gear_ratio = 10.0f;
+    param.protection_param.protect_pos_error = 1000;
+    run_mode(RUN_STATE_CYCLIC_POSITION, REF_CTRL_POSITION, 0.0f);
+    sys.motor.ref.pos = 0.02f; /* 1000*2*pi/16384/10 = 0.03835 rad */
+    fault_mgr_poll_fast();
+    assert(!active(FAULT_IDX_FOLLOW_ERR));
+    sys.motor.ref.pos = 0.04f;
+    fault_mgr_poll_fast();
+    assert(active(FAULT_IDX_FOLLOW_ERR));
+    assert(sys.top_state == TOP_FSM_FAULT);
+    reset();
+    param.encoder_param.enc_lines = 16384u;
+    param.gearbox_param.gear_ratio = 10.0f;
+    param.protection_param.protect_pos_error = 1000;
+    run_mode(RUN_STATE_PVT, REF_CTRL_POSITION, 0);
+    param.protection_param.protect_enable = 0u;
+    sys.motor.ref.pos = 1.0f;
+    fault_mgr_poll_fast();
+    assert(!active(FAULT_IDX_FOLLOW_ERR));
+    puts("PASS CSP/PVT following error converts encoder counts/gear to output rad and obeys master enable");
+}
+
 int main(void)
 {
+    test_cyclic_following_error();
     test_algo_detector_enable();
     test_overcurrent_trigger_vector();
     test_thermal_bands();

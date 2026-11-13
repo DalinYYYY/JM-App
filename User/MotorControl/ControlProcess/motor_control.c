@@ -30,13 +30,16 @@ static const motor_mode_fn s_mode_table[RUN_STATE_MAX] = {
 	[RUN_STATE_VELOCITY_TORQUE] = motor_mode_velocity_run,
 	[RUN_STATE_PROFILE_VELOCITY] = motor_mode_profile_velocity_run, /* PV */
 	[RUN_STATE_PROFILE_TORQUE] = motor_mode_profile_torque_run,     /* PT */
+	[RUN_STATE_CYCLIC_POSITION] = motor_mode_cyclic_position_run,   /* CSP */
+	[RUN_STATE_CYCLIC_VELOCITY] = motor_mode_cyclic_velocity_run,   /* CSV */
+	[RUN_STATE_CYCLIC_TORQUE] = motor_mode_cyclic_torque_run,       /* CST */
 	[RUN_STATE_DUTY_CYCLE] = motor_mode_duty_run,
 	[RUN_STATE_VOLTAGE_VECTOR] = motor_mode_open_loop_run,
 	[RUN_STATE_FIELD_WEAKENING] = motor_mode_current_run,
 	[RUN_STATE_SENSORLESS] = motor_mode_current_run,
 
 	/* ===== 轨迹模式（未拆分，走 legacy）===== */
-	[RUN_STATE_PVT] = motor_mode_legacy_run, /* 后续拆为 motor_mode_pvt_run */
+	[RUN_STATE_PVT] = motor_mode_pvt_run,
 	[RUN_STATE_CUBIC_SPLINE] = motor_mode_legacy_run,
 	[RUN_STATE_TRAPEZOIDAL_TRAJ] = motor_mode_legacy_run,
 	[RUN_STATE_S_CURVE_TRAJ] = motor_mode_legacy_run,

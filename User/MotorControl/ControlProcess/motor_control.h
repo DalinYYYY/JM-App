@@ -10,6 +10,7 @@
 #include "motor_param.h"
 #include "motor_pid_profile.h"
 #include "state_define.h"
+#include "motor_cyclic.h"
 #include "utils.h"
 
 /**
@@ -246,6 +247,7 @@ typedef struct
 	/* 负载模拟 (0x60~0x67): 指令参数 + 运行时状态内聚, 见 motor_load_sim_t */
 	motor_load_sim_t load_sim;
 	motor_pp_state_t pp;
+	motor_cyclic_rt_t cyclic; /* CSP/CSV/CST 周期同步运行态 */
 	uint32_t jog_keepalive_ticks; /* JOG 控制周期倒计数，失联自动减速停下 */
 
 } motor_ctrl_t;

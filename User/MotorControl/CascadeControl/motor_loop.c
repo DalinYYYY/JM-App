@@ -25,6 +25,7 @@
 #include "fault_manager.h"      /* 仲裁结果同步到 usr.motor_state.fault */
 #include "motor_mode.h"
 #include "motor_observer.h"
+#include "main.h" /* HAL_GetTick：周期同步超时与反馈节拍 */
 #include <math.h>
 /* 错峰调度假定: 故障检测分频周期==位置环超周期(消抖阈值换算依赖, 见 fault_manager.h);
  * FAULT_DET_FAST_DIV=1(每拍全量, 原始行为)除外 */
@@ -120,6 +121,7 @@ void motor_loop_init(float current_freq_hz)
 	float dt_position = dt_current * MOTOR_LOOP_POS_DIV;
 
 	m->sched_cnt = 0;
+	motor_cyclic_link_init(&m->cyclic_link);
 	m->position_config_busy = false;
 
 	// PID 参数管理器（位置/速度/电流环共用同一套 profile 体系）
@@ -344,6 +346,8 @@ void motor_loop_isr(void)
 	// 故障检测错峰: NaN 发散每拍, 电气类全量检测仅 fault_tick 拍(1kHz)
 	// 遥测同步降频: sync_state 仅 sync_tick 拍(1kHz), 指令路径仍即时同步
 	dev_dwt_counter_start(SYS_TIMER_RECORD_FSM_RUN); /* step2: 状态机 */
+	// 周期同步邮箱取最新值与超时处理，再进入状态机参考生成
+	motor_cyclic_step(&m->cyclic_link, &m->sys, HAL_GetTick());
 	motor_control_loop(&m->sys, fault_tick);
 	if (sync_tick)
 		motor_loop_sync_state(m);

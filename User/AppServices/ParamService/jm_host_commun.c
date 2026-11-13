@@ -24,12 +24,12 @@
 #include "jm_proto_ops.h"  /* 共享协议操作与命令定义 */
 #include "motor_observer.h"
 #include "motor_loop.h"    /* motor_loop_get: 调试通道观测 sys.motor 内部量 */
+#include "main.h" /* HAL_GetTick: cyclic telemetry age on either transport */
 #if defined(USE_DEV_COMMUN_UART)
 #include "dev_commun_uart.h"
 #endif
 #if defined(USE_DEV_COMMUN_CAN)
 #include "dev_commun_can.h"
-#include "main.h" /* HAL_GetTick */
 #endif
 #if defined(USE_DEV_COMMUN_UART) || defined(USE_DEV_COMMUN_CAN)
 #define COMMUN_TELEMETRY_TICK 5u /* 默认上报节拍: 每 5 个通信 tick 发一帧 */
@@ -185,6 +185,19 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 		n += 4;
 		jm_wr_f32(&o[n], fb->pos_ref);
 		n += 4;
+	}
+	if (mask & JM_TLM_CYCLIC) /* fixed 14B; DEBUG always follows all fixed groups */
+	{
+		const motor_cyclic_link_t *link = &motor_loop_get()->cyclic_link;
+		uint32_t age = motor_cyclic_is_active(link) ? (uint32_t)(HAL_GetTick() - link->last_rx_ms) : 0u;
+		o[n++] = link->state;
+		o[n++] = link->mode;
+		jm_wr_u16(&o[n], (uint16_t)link->rx_count); n += 2u;
+		jm_wr_u16(&o[n], (uint16_t)link->drop_count); n += 2u;
+		jm_wr_u16(&o[n], (uint16_t)link->timeout_count); n += 2u;
+		jm_wr_u16(&o[n], (uint16_t)link->underrun_count); n += 2u;
+		jm_wr_u16(&o[n], (uint16_t)(age > 65535u ? 65535u : age)); n += 2u;
+		jm_wr_u16(&o[n], (uint16_t)link->sync_count); n += 2u;
 	}
 	if (mask & JM_TLM_DEBUG) /* jm_dbg[JM_DBG_CH](f32)  N*4B */
 	{
@@ -362,6 +375,7 @@ void jm_host_commun_can_init(void)
 void jm_host_commun_can_process(void)
 {
 	static uint8_t telemetry_tick = 0; /* 遥测上报分频计数 */
+	static uint32_t cyclic_fb_tick = 0; /* 周期同步反馈节拍 */
 	jm_app_pid_debug_poll();
 	jm_app_soft_reset_poll();
 	/* CAN 路径也必须刷新通用调试通道；否则 0xC9/0xCA 读到的是
@@ -374,6 +388,23 @@ void jm_host_commun_can_process(void)
 	/* CAN 通信超时检测：结果当前仅作预留，未触发降级动作 */
 	if (dev_commun_can.check_loss(&dev_commun_can, HAL_GetTick()))
 	{
+	}
+
+	/* 周期同步会话期间自动推送压缩反馈；FIFO满只丢弃本拍，不阻塞通信线程。 */
+	if (!dev_commun_can.id_switch_pending &&
+	    (int32_t)(HAL_GetTick() - dev_commun_can.commissioning_quiet_until) >= 0 &&
+	    motor_loop_get()->sys.top_state == TOP_FSM_RUN &&
+	    motor_cyclic_is_active(&motor_loop_get()->cyclic_link) &&
+	    (uint32_t)(HAL_GetTick() - cyclic_fb_tick) >= MOTOR_CYCLIC_FB_PERIOD_MS)
+	{
+		cyclic_fb_tick = HAL_GetTick();
+		dev_commun_can.tx_nonblocking = 1u;
+		dev_commun_can.report(&dev_commun_can, JM_CMD_READ_FEEDBACK, NULL, 0);
+		dev_commun_can.tx_nonblocking = 0u;
+	}
+	else if (!motor_cyclic_is_active(&motor_loop_get()->cyclic_link))
+	{
+		cyclic_fb_tick = HAL_GetTick();
 	}
 
 	/* CAN-DI扫描窗口暂停所有主动数据，避免TRACE/LIVE干扰发现时隙。 */

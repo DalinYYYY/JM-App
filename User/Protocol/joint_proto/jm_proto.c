@@ -655,13 +655,12 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 	{
 		return handle_param(proto, cmd, payload, len);
 	}
-	/* 广播同步 0xF2: 不应答 */
-	if (cmd == JM_CMD_BROADCAST_SYNC)
+	/* SYNC and its legacy alias: no ACK, including addressed requests. */
+	if (cmd == JM_CMD_SYNC || cmd == JM_CMD_BROADCAST_SYNC)
 	{
-		if (proto->ops && proto->ops->set_mode)
-		{
-			proto->ops->set_mode(cmd, payload, len);
-		}
+		if (len > 1u) return JM_ERR_LENGTH;
+		if (proto->ops && proto->ops->cyclic_sync)
+			proto->ops->cyclic_sync(payload, len, 0u);
 		return JM_ERR_OK;
 	}
 	/* 设置 CAN_ID 0xF0: {new_id:u8} -> ACK{new_id:u8,restart_required:u8}。
@@ -1026,7 +1025,7 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 	 * 这些命令码已定义但当前固件未实现 handler, 统一回 NACK(NOT_SUPPORTED, seq=0)。
 	 * 区别于 UNSUPPORTED(0x01, 命令码区间不识别): NOT_SUPPORTED 表示命令码已知但未实现,
 	 * 上位机据此区分"老固件不识别新命令"与"新固件预留未实现"。*/
-	if (cmd == JM_CMD_SYNC || cmd == JM_CMD_PRESET_AND_TRIGGER || cmd == JM_CMD_TRIGGER ||
+	if (cmd == JM_CMD_PRESET_AND_TRIGGER || cmd == JM_CMD_TRIGGER ||
 	    cmd == JM_CMD_OTA_START || cmd == JM_CMD_OTA_DATA ||
 	    cmd == JM_CMD_OTA_END || cmd == JM_CMD_OTA_RESUME)
 	{

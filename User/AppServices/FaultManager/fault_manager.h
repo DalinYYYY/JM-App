@@ -70,6 +70,7 @@ extern "C"
 #define FAULT_DET_EN_ENC_HEALTH   0u /* 0x5101/0x5102/0x5105 编码器位置丢失/消磁/通讯中断 */
 #define FAULT_DET_EN_ENC_JUMP     0u /* 0x5104 位置跳变 */
 #define FAULT_DET_EN_FOLLOW_ERR   0u /* 0x8108 跟随误差 */
+#define FAULT_DET_EN_CYCLIC_FOLLOW_ERR 1u /* CSP/PVT use PID133 counts, converted to output rad */
 #define FAULT_DET_EN_SOFT_LIMIT   0u /* 0x1201/0x1301 软限位触发/接近警告 */
 #define FAULT_DET_EN_THERMAL      1u /* 0x3205/0x4205 NTC采样 + 0x32xx/0x41xx/0x43xx 温度分级(慢速) */
 
