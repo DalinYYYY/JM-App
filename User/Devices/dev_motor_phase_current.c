@@ -117,7 +117,12 @@ void dev_phase_current_capture_pwm_sample(dev_phase_current_t *pobj,
 	unsigned i;
 	pobj->reconstruction_active = reconstruct;
 	pobj->reconstructed_mask = 0u;
+	pobj->phase_sum_rejected = 0u;
+	pobj->next_pwm_phase_mask = 0u;
 	pobj->pwm_sample_known = 0u;
+	#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+	pobj->capture_adc_read_tick = 0u;
+	#endif
 	pobj->valid_mask = 7u;
 	/* 先读完整三相，随后取完成时间作为采样孔径终点的保守上界。 */
 	dev_phase_current_get_value(pobj);
@@ -146,6 +151,9 @@ void dev_phase_current_capture_pwm_sample(dev_phase_current_t *pobj,
 	 * DIR 下数的 CC4 触发在谷底前 CCR4 ticks；不支持的时基拒绝用于闭环。 */
 	elapsed = dir ? (TIM1->CCR4 + 2u * arr - cnt) : (TIM1->CCR4 + cnt);
 	if (elapsed >= 2u * arr) elapsed -= 2u * arr;
+	#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+	pobj->capture_adc_read_tick = (uint16_t)elapsed;
+	#endif
 	/* A normal 60us controller submits after the peak, so its preload loads at
 	 * this valley. Preserve BOTH vectors instead of rejecting every late beat. */
 	if (elapsed < 300u || elapsed >= arr ||
@@ -173,7 +181,16 @@ void dev_phase_current_capture_pwm_sample(dev_phase_current_t *pobj,
 		(int32_t)((SystemCoreClock / 1000000u) * PHASE_CURRENT_EDGE_MARGIN_NS / 1000u),
 		pobj->required_ccr);
 	for (i = 0u; i < 3u; ++i)
-		if (pobj->required_ccr[i] > required_max) required_max = pobj->required_ccr[i];
+	{
+		uint32_t required = pobj->required_ccr[i];
+		if (required > required_max) required_max = required;
+#if defined(PHASE_CURRENT_COMMON_WINDOW_EN) && PHASE_CURRENT_COMMON_WINDOW_EN
+		/* 下一次谷底前可能沿用当前向量，也可能已装载上次提交的向量。
+		 * 用两侧需求的较大值筛出两种向量都满足的相，覆盖不同提交时刻。 */
+		if (pobj->sampled_ccr_after[i] >= required && bridge->ccr[i] >= required)
+			pobj->next_pwm_phase_mask |= (uint8_t)(1u << i);
+#endif
+	}
 	/* 加2个比较计数，覆盖float->CCR向下取整；下一拍至少留两相有效窗口。 */
 	pobj->minimum_duty = (float)(required_max + 2u) / (float)arr;
 #else
@@ -248,6 +265,7 @@ static dev_current_f3axis_t dev_phase_current_get_current(struct dev_adc_injecte
 static void dev_phase_current_update(struct dev_adc_injected *pobj)
 {
 	assert_report(pobj != NULL);
+	pobj->phase_sum_rejected = 0u;
 
 	if (!pobj->captured_adc_ready)
 	{
@@ -275,7 +293,16 @@ static void dev_phase_current_update(struct dev_adc_injected *pobj)
 		if (pobj->adc.b <= 0 || pobj->adc.b >= 4095) valid &= (uint8_t)~2u;
 		if (pobj->adc.c <= 0 || pobj->adc.c >= 4095) valid &= (uint8_t)~4u;
 		pobj->valid_mask = valid;
-		pobj->sample_usable = current_sample_reconstruct(value, valid, &pobj->reconstructed_mask);
+#if defined(PHASE_CURRENT_SUM_LIMIT_A)
+		/* 只有三相均有效时才检查电流和。和超限时无法确定是哪一相出错。 */
+		if (valid == 7u)
+		{
+			float sum = current.a + current.b + current.c;
+			pobj->phase_sum_rejected = sum < -PHASE_CURRENT_SUM_LIMIT_A || sum > PHASE_CURRENT_SUM_LIMIT_A;
+		}
+#endif
+		pobj->sample_usable = !pobj->phase_sum_rejected &&
+			current_sample_reconstruct(value, valid, &pobj->reconstructed_mask);
 		if (!pobj->sample_usable)
 		{
 			if (pobj->invalid_count != UINT32_MAX) pobj->invalid_count++;

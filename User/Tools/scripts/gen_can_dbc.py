@@ -70,7 +70,7 @@ CMDS = [
     (0x3A, "LANDING_BUFFER",  "Host", 8, [F("stiffness",0), F("damp",32)], "落地缓冲", False),
 
     # ---- 轨迹同步 0x50~0x5D ----
-    (0x50, "PVT",             "Host", 8, [], "PVT Hermite 12B: pos:f32/vel:f32/dt_ms:u16/seq:u8/flags:u8;每点ACK;START=1 END=2;经典分包 FD单帧", True),
+    (0x50, "PVT",             "Host", 8, [], "PVT Hermite 12B: pos:f32/vel:f32/dt_ms:u16/seq:u8/flags:u8;每点ACK;START=1 END=2 PRELOAD=4仅首点;协议1.17收齐END后执行预装载;经典分包 FD单帧", True),
     (0x51, "CUBIC_SPLINE",    "Host", 8, [], "三次样条 多帧(18B): seg_idx/coef[4]", True),
     (0x52, "TRAPEZOIDAL",     "Host", 8, [], "梯形轨迹 多帧(12B): target/vmax/acc", True),
     (0x53, "S_CURVE",         "Host", 8, [], "S型轨迹 多帧(16B): target/vmax/acc/jerk", True),

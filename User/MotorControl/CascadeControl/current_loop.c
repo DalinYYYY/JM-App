@@ -79,8 +79,14 @@ static float cur_loop_voltage_scale(cur_loop_t *cl, float ud, float uq, float vb
 		/* 临时计算将来电压方向，随后完整恢复采样角缓存，避免最终逆Park二次超前。 */
 		foc->set_udq(foc, ud * scale, uq * scale);
 		foc_inverse_park_at_angle(foc, theta);
+#if defined(PHASE_CURRENT_COMMON_WINDOW_EN) && PHASE_CURRENT_COMMON_WINDOW_EN
+		const dev_phase_current_t *pc = &cl->motor->phase_current;
+		scale *= current_sample_voltage_scale_for_phases(foc->u_alphaBeta.alpha, foc->u_alphaBeta.beta,
+			vbus, pc->minimum_duty, pc->next_pwm_phase_mask);
+#else
 		scale *= current_sample_voltage_scale(foc->u_alphaBeta.alpha, foc->u_alphaBeta.beta,
 			vbus, cl->motor->phase_current.minimum_duty);
+#endif
 		foc->Theta = sample_theta;
 		foc->foc_sin = sample_sin;
 		foc->foc_cos = sample_cos;

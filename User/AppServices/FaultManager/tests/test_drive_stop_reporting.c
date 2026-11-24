@@ -148,6 +148,10 @@ static void run_case(const char *label, float speed, float d, uint16_t code, int
     assert(loop.current.protection_fault == 0u);
     assert(fault_mgr_get_top_fault() == code);
     assert(fault_mgr_get_history(0u)->value == saved_value);
+    usr.sys.info.uptime_ms = 1235u;
+    fault_mgr_report_drive_stop(code, 88.0f);
+    assert(active->first_value == saved_value && active->value == 88.0f);
+    assert(history->first_value == saved_value && history->value == 88.0f);
     /* Even an all-off detector mask and a LOG policy cannot erase an actual stop. */
     const uint64_t off[3] = {0u, 0u, 0u};
     g_fault_mgr.cfg.action_policy[0] = FAULT_ACTION_LOG;
@@ -165,6 +169,8 @@ static void run_case(const char *label, float speed, float d, uint16_t code, int
     assert(fault_mgr_active_count() == 0u); /* Normal reports still honor masks. */
     fault_mgr_report_drive_stop(code, 42.0f);
     assert(fault_mgr_active_count() == 1u && fault_mgr_get_top_fault() == code);
+    assert(active->first_value == 42.0f);
+    assert(fault_mgr_get_history(0u)->first_value == saved_value);
     assert(fault_mgr_get_history(0u)->value == 42.0f);
     fault_mgr_clear(FAULT_CLEAR_HISTORY);
     assert(fault_mgr_history_count() == 0u && fault_mgr_active_count() == 1u);

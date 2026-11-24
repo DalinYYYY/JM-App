@@ -251,8 +251,9 @@ static void can_dispatch_and_reply(jm_proto_can_t *c, uint8_t cmd,
                                    uint8_t reply_enabled)
 {
 	uint8_t norm[20]; /* MIT归一化缓冲: 5*f32 */
-	/* Also filter after reassembly: curve replies can span classic CAN frames. */
-	if (cmd == JM_CMD_COGGING_RESULT && plen > 0u && (payload[0] & 0x80u))
+	/* 标记过的应答可能通过多帧发送，重组后也要过滤。 */
+	if ((cmd == JM_CMD_COGGING_RESULT || cmd == JM_CMD_PHASE_CURRENT_CAPTURE) &&
+	    plen > 0u && (payload[0] & 0x80u))
 		return;
 
 	/* MIT/阻抗: CAN是8字节压缩, 解压成与串口一致的5*f32再分发,
@@ -295,7 +296,7 @@ uint8_t jm_proto_can_broadcast_allowed(uint8_t cmd)
 uint8_t jm_proto_can_is_peer_response(uint32_t id, const uint8_t *data, uint8_t len)
 {
 	uint8_t cmd = JM_CAN_GET_CMD(id);
-	if (cmd == JM_CMD_COGGING_RESULT && !JM_CAN_IS_MULTI_ID(id))
+	if ((cmd == JM_CMD_COGGING_RESULT || cmd == JM_CMD_PHASE_CURRENT_CAPTURE) && !JM_CAN_IS_MULTI_ID(id))
 		return (data != NULL && len > 0u && (data[0] & 0x80u)) ? 1u : 0u;
 	/* Coordinate-management requests are 1/5B; its 8B reply must not be re-executed. */
 	if (cmd == JM_CMD_POSITION_CONFIG && !JM_CAN_IS_MULTI_ID(id))

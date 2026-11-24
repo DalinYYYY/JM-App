@@ -42,7 +42,7 @@
 #include "motor_mode.h"         /* motor_sweep_configure/abort */
 #include "motor_info.h"         /* motor_info_t / motor_info_init / motor_info_dispatch_read/write */
 #include "motor_info_storage.h" /* motor_info_storage_get: 获取全局 motor_info 句柄 */
-#if defined(JM_BOARD_V1) || defined(JM_BOARD_SFOC_V2)
+#if defined(JM_BOARD_V1) || defined(JM_BOARD_V2) || defined(JM_BOARD_SFOC_V2)
 #define JM_PROTO_HAS_FAULT_MANAGER 1
 #include "fault_manager.h"      /* fault_mgr_report: 未标定(0x8109)等事件上报 */
 #endif
@@ -248,11 +248,18 @@ static motor_cmd_t *app_motor_cmd(void)
 	return &motor_loop_get()->sys.motor.cmd;
 }
 
-/** @brief CAN RX ISR 周期同步快路径；只写邮箱，首帧交给 app_set_mode 握手。 */
+/** @brief 串口/CAN 周期同步快路径；只写邮箱，首帧交给 app_set_mode 握手。 */
 static uint8_t app_cyclic_setpoint(uint8_t cmd, const uint8_t *payload,
                                    uint16_t len, uint32_t tick_ms)
 {
-	return motor_cyclic_publish(&motor_loop_get()->cyclic_link, cmd, payload, len, tick_ms);
+	motor_cyclic_link_t *link = &motor_loop_get()->cyclic_link;
+	uint32_t primask = __get_PRIMASK();
+	uint8_t consumed;
+	/* 串口通信线程和 CAN 接收中断共用邮箱，写入时保持单生产者。 */
+	__disable_irq();
+	consumed = motor_cyclic_publish(link, cmd, payload, len, tick_ms ? tick_ms : HAL_GetTick());
+	__set_PRIMASK(primask);
+	return consumed;
 }
 
 static void app_cyclic_cancel(void)
@@ -264,7 +271,10 @@ static void app_cyclic_cancel(void)
 
 static void app_cyclic_sync(const uint8_t *payload, uint16_t len, uint32_t tick_ms)
 {
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
 	motor_cyclic_sync(&motor_loop_get()->cyclic_link, payload, len, tick_ms ? tick_ms : HAL_GetTick());
+	__set_PRIMASK(primask);
 }
 
 /** @brief 判断协议中的浮点值是否为有限数，拒绝 NaN 和无穷大。 */
@@ -908,7 +918,7 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 			next.torque = jm_rd_f32(&pl[4]);
 			break;
 
-		/* ---- CSP/CSV/CST 周期同步：首帧走状态机，后续 CAN 帧由 ISR 快路径消费 ---- */
+		/* ---- CSP/CSV/CST 周期同步：首帧走状态机，后续串口/CAN 帧由快路径消费 ---- */
 		case JM_CMD_ETHERCAT_CSP:
 		case JM_CMD_ETHERCAT_CSV:
 		case JM_CMD_ETHERCAT_CST:
@@ -939,14 +949,17 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 				next.vel = value;
 			else
 				next.torque = value;
-			if (loop->cyclic_link.state == MOTOR_CYCLIC_STOPPING || loop->sys.trans_mgr.stop_pending)
+			if (loop->cyclic_link.state == MOTOR_CYCLIC_STOPPING ||
+			    loop->cyclic_link.state == MOTOR_CYCLIC_STALE || loop->sys.trans_mgr.stop_pending)
 			{
 				ret = JM_ERR_BUSY;
 				goto done;
 			}
-			/* Do not overwrite newer CAN data with the queued first frame. */
+			/* 保留快路径已写入的最新目标，避免用排队首帧覆盖。 */
 			if (!loop->cyclic_link.need_handshake)
 				(void)motor_cyclic_publish(&loop->cyclic_link, cmd, pl, len, HAL_GetTick());
+			if (loop->cyclic_link.state == MOTOR_CYCLIC_STALE)
+			{ ret = JM_ERR_BUSY; goto done; }
 			if (loop->cyclic_link.need_handshake)
 				motor_cyclic_begin(&loop->cyclic_link, &loop->sys, cmd, HAL_GetTick());
 			break;
@@ -966,13 +979,13 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 			point.seq = pl[10];
 			point.flags = pl[11];
 			if (!app_float_is_finite(point.pos) || !app_float_is_finite(point.vel) ||
-			    (point.flags & ~(MOTOR_PVT_START | MOTOR_PVT_END)) ||
+			    (point.flags & ~(MOTOR_PVT_START | MOTOR_PVT_END | MOTOR_PVT_PRELOAD)) ||
 			    fabsf(point.vel) > motor_mode_output_max_speed(loop->sys.motor.param) ||
 			    ((point.flags & MOTOR_PVT_END) && point.vel != 0.0f) ||
-			    (first ? (point.flags != MOTOR_PVT_START || point.seq != 0u || point.dt_ms != 0u ||
+			    (first ? ((point.flags != MOTOR_PVT_START && point.flags != (MOTOR_PVT_START | MOTOR_PVT_PRELOAD)) || point.seq != 0u || point.dt_ms != 0u ||
 			              fabsf(loop->sys.motor.fb.vel) > MOTOR_PVT_START_MAX_SPEED ||
 			              fabsf(point.pos - loop->sys.motor.fb.pos) > MOTOR_CSP_START_TOL_RAD) :
-			             (point.dt_ms == 0u)))
+			             (point.dt_ms == 0u || (point.flags & MOTOR_PVT_PRELOAD))))
 			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
 			if (!first && ((point.flags & MOTOR_PVT_START) || link->state == MOTOR_CYCLIC_STOPPING))
 			{ ret = JM_ERR_BUSY; goto done; }
@@ -986,7 +999,7 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 				point.pos = loop->sys.motor.fb.pos;
 				motor_cyclic_begin(link, &loop->sys, cmd, HAL_GetTick());
 			}
-			error = motor_cyclic_pvt_push(link, &point);
+			error = motor_cyclic_pvt_push(link, &point, HAL_GetTick());
 			if (error)
 			{
 				motor_cyclic_stop(link, &loop->sys);
@@ -995,7 +1008,6 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 				ret = error == 2u ? JM_ERR_BUSY : JM_ERR_OUT_OF_RANGE;
 				goto done;
 			}
-			link->last_rx_ms = HAL_GetTick();
 			if (!first) goto done; /* append only; never restart mode transition */
 			next.pos = point.pos;
 			break;
@@ -2412,6 +2424,88 @@ jm_err_e jm_app_trace_pop(uint8_t *out, uint16_t *out_len)
 	return (motor_observer_trace_pop(out, out_len) == 0) ? JM_ERR_OK : JM_ERR_STATE_DENY;
 }
 
+#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+/* 0xBB v1: 10B 状态头，READ 后附一拍 84B，字段按声明顺序小端编码。 */
+static void app_pack_phase_capture_row(uint8_t *out, const motor_phase_capture_row_t *row)
+{
+	unsigned i;
+	jm_wr_u32(out, row->control_tick);
+	jm_wr_u16(out + 4, row->sample_flags);
+	jm_wr_u16(out + 6, row->adc_read_tick);
+	for (i = 0u; i < 3u; ++i)
+	{
+		unsigned shift = 2u * i;
+		jm_wr_u16(out + 8 + shift, row->adc[i]);
+		jm_wr_u16(out + 14 + shift, row->offset[i]);
+		jm_wr_u16(out + 20 + shift, row->ccr_before[i]);
+		jm_wr_u16(out + 26 + shift, row->ccr_after[i]);
+		jm_wr_u16(out + 32 + shift, row->ccr_required[i]);
+		jm_wr_u16(out + 38 + shift, row->ccr_submitted[i]);
+	}
+	jm_wr_f32(out + 44, row->id_ref);
+	jm_wr_f32(out + 48, row->id);
+	jm_wr_f32(out + 52, row->iq_ref);
+	jm_wr_f32(out + 56, row->iq);
+	jm_wr_f32(out + 60, row->electrical_angle_rad);
+	jm_wr_f32(out + 64, row->vel_ref);
+	jm_wr_f32(out + 68, row->vel);
+	jm_wr_f32(out + 72, row->ud);
+	jm_wr_f32(out + 76, row->uq);
+	jm_wr_f32(out + 80, row->vbus);
+}
+
+static jm_err_e app_phase_current_capture(const uint8_t *payload, uint16_t len,
+		uint8_t *out, uint16_t *out_len)
+{
+	static const uint8_t request_lengths[] = {1u, 3u, 3u, 4u};
+	motor_phase_capture_status_t status;
+	motor_phase_capture_row_t row;
+	uint16_t token = 0u, period_us = 0u;
+	uint8_t op, index = UINT8_MAX;
+	int result;
+	if (len == 0u)
+		return JM_ERR_LENGTH;
+	op = payload[0];
+	if (op > MOTOR_PHASE_CAPTURE_READ)
+		return JM_ERR_OUT_OF_RANGE;
+	if (len != request_lengths[op])
+		return JM_ERR_LENGTH;
+	if (op != MOTOR_PHASE_CAPTURE_STATUS)
+		token = jm_rd_u16(payload + 1);
+	if (op == MOTOR_PHASE_CAPTURE_READ)
+		index = payload[3];
+	if (op == MOTOR_PHASE_CAPTURE_ARM)
+	{
+		float dt = motor_loop_get()->current.dt;
+		if (dt <= 0.0f)
+			return JM_ERR_STATE_DENY;
+		period_us = (uint16_t)(dt * 1000000.0f + 0.5f);
+	}
+	result = motor_observer_phase_capture(op, token, index, period_us, &status, &row);
+	if (result == MOTOR_PHASE_CAPTURE_BUSY)
+		return JM_ERR_BUSY;
+	if (result == MOTOR_PHASE_CAPTURE_STATE)
+		return JM_ERR_STATE_DENY;
+	if (result == MOTOR_PHASE_CAPTURE_RANGE)
+		return JM_ERR_OUT_OF_RANGE;
+	*out_len = 10u;
+	out[0] = (uint8_t)(op | 0x80u);
+	out[1] = 1u;
+	out[2] = status.state;
+	out[3] = status.count;
+	out[4] = status.trigger_index;
+	out[5] = index;
+	jm_wr_u16(out + 6, status.token);
+	jm_wr_u16(out + 8, status.period_us);
+	if (op == MOTOR_PHASE_CAPTURE_READ)
+	{
+		app_pack_phase_capture_row(out + 10, &row);
+		*out_len += 84u;
+	}
+	return JM_ERR_OK;
+}
+#endif
+
 /* ============================================================================
  *  7) CAN 管理: CMD 0xF0/0xF1  ->  set_can_id / set_baudrate
  *     CAN ID 原子写入 motor_info Flash, 由 CAN 绑定层在下次启动时加载。
@@ -2677,7 +2771,7 @@ static bool app_motor_info_fault_pid(uint16_t pid)
 /** @brief 已有保护阈值写入、批量写入和恢复默认后立即同步，回差使用程序宏。 */
 static void app_motor_info_sync_fault_cfg(void)
 {
-#if defined(JM_BOARD_V1) || defined(JM_BOARD_SFOC_V2)
+#if defined(JM_BOARD_V1) || defined(JM_BOARD_V2) || defined(JM_BOARD_SFOC_V2)
 	uint32_t primask = __get_PRIMASK();
 	__disable_irq();
 	motor_profile_sync_fault_cfg_reload(motor_info_storage_get());
@@ -3343,6 +3437,9 @@ static const jm_proto_ops_t s_app_ops = {
 	.get_debug = app_get_debug,
 	.trace_config = app_trace_config,
 	.trace_pop = jm_app_trace_pop,
+#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+	.phase_current_capture = app_phase_current_capture,
+#endif
 	.param_read_bulk = app_param_read_bulk,
 	.param_write_bulk = app_param_write_bulk,
 	.set_can_id = app_set_can_id,

@@ -40,7 +40,7 @@ extern "C"
 	/* 主版本: 不兼容变更(命令码重排/载荷语义改); 次版本: 兼容追加(新命令/新字段);
 	 * 补丁: bug 修复。0xD0 READ_DEV_INFO 应答(FD 模式)携带此版本号。 */
 #define JM_PROTO_VERSION_MAJOR 1
-#define JM_PROTO_VERSION_MINOR 16 /* 1.16: CSP/CSV/CST 周期同步模式首帧握手与周期无应答 */
+#define JM_PROTO_VERSION_MINOR 18 /* 1.18: 0xAB 故障详情追加首次触发值 */
 #define JM_PROTO_VERSION_PATCH 0
 #define JM_PROTO_VERSION       ((uint16_t)(((JM_PROTO_VERSION_MAJOR) << 8) | (JM_PROTO_VERSION_MINOR)))
 
@@ -253,7 +253,7 @@ extern "C"
 
 		/* 故障诊断 0xAA~0xAF (fault_mgr 分级故障管理) */
 		JM_CMD_FAULT_SUMMARY = 0xAA, /* 故障摘要: 无载荷; 回18B 掩码/级别活动/最高优先级/降功率档 */
-		JM_CMD_FAULT_DETAIL = 0xAB,  /* 故障详情: type(0=活动优先级序/1=历史时间倒序)+idx; 回20B 记录 */
+		JM_CMD_FAULT_DETAIL = 0xAB,  /* 故障详情: type(0=活动优先级序/1=历史时间倒序)+idx; 回24B，前20B兼容 */
 		JM_CMD_FAULT_EVENT = 0xAC,   /* 故障事件主动上报(M->H 无应答, 二期实现): 8B code+count+ts */
 		JM_CMD_FAULT_DEBUG_SET = 0xAD, /* 保留: 逐故障调试屏蔽已废弃，统一使用 PID191~193 */
 		JM_CMD_FAULT_DEBUG_GET = 0xAE, /* 保留: 逐故障调试屏蔽已废弃，统一使用 PID191~193 */
@@ -271,6 +271,7 @@ extern "C"
 		JM_CMD_SINGLE_STEP = 0xB8,
 		JM_CMD_TRACE_CONFIG = 0xB9, /* Host->Motor: TRACE配置/停止 */
 		JM_CMD_TRACE_DATA = 0xBA,   /* Motor->Host: TRACE批量数据, 无应答 */
+		JM_CMD_PHASE_CURRENT_CAPTURE = 0xBB, /* 相电流异常录波控制及冻结数据读回 */
 
 		/* 反馈查询 0xC0~0xCB (已用), 0xCC~0xCF OTA 预留 (仅定义不实现) */
 		JM_CMD_READ_FEEDBACK = 0xC0, /* 主实时反馈 */

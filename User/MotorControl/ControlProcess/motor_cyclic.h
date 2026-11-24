@@ -21,6 +21,8 @@
 #define MOTOR_PVT_START_MAX_SPEED     0.1f /* first anchor is stationary */
 #define MOTOR_PVT_START               1u
 #define MOTOR_PVT_END                 2u
+#define MOTOR_PVT_PRELOAD             4u /* START only: execute after END arrives */
+#define MOTOR_PVT_PRELOAD_TIMEOUT_MS  500u
 
 typedef enum
 {
@@ -62,7 +64,7 @@ typedef struct
 	motor_pvt_point_t points[MOTOR_PVT_QUEUE_SIZE];
 	volatile uint32_t pvt_head, pvt_tail;
 	motor_pvt_point_t pvt_last;
-	uint8_t pvt_last_valid, pvt_closed;
+	uint8_t pvt_last_valid, pvt_closed, pvt_preload;
 } motor_cyclic_link_t;
 
 typedef struct
@@ -75,7 +77,7 @@ typedef struct
 	uint8_t valid, stale, extended;
 	motor_pvt_point_t pvt_from, pvt_to;
 	uint32_t pvt_ticks, pvt_duration_ticks;
-	uint8_t pvt_segment, pvt_done;
+	uint8_t pvt_segment, pvt_done, pvt_waiting;
 } motor_cyclic_rt_t;
 
 struct system_state_s;
@@ -90,8 +92,8 @@ void motor_cyclic_begin(motor_cyclic_link_t *link, struct system_state_s *sys, u
 void motor_cyclic_abort(motor_cyclic_link_t *link, struct system_state_s *sys);
 void motor_cyclic_stop(motor_cyclic_link_t *link, struct system_state_s *sys);
 void motor_cyclic_sync(motor_cyclic_link_t *link, const uint8_t *payload, uint16_t len, uint32_t tick_ms);
-/* 0=OK, 1=sequence/closed-trajectory error, 2=overflow. */
-uint8_t motor_cyclic_pvt_push(motor_cyclic_link_t *link, const motor_pvt_point_t *point);
+/* With IRQs masked: 0=OK, 1=sequence/closed-trajectory error, 2=full or expired. */
+uint8_t motor_cyclic_pvt_push(motor_cyclic_link_t *link, const motor_pvt_point_t *point, uint32_t tick_ms);
 uint8_t motor_cyclic_pvt_segment_valid(const motor_cyclic_link_t *link, const motor_pvt_point_t *point, float max_speed);
 void motor_cyclic_step(motor_cyclic_link_t *link, struct system_state_s *sys, uint32_t now_ms);
 #endif

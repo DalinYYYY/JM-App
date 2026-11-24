@@ -32,7 +32,7 @@
 30,变阻抗,0x38,Host->Motor,高级力控,{kp:f32;kd:f32;rate:f32},ACK,12,小端float,Nm·rad⁻¹/阻尼/s⁻¹,0x3800|ID,CAN需分包,CONTROL_MODE_VARIABLE_IMPEDANCE
 31,自适应重力补偿,0x39,Host->Motor,高级力控,{gain:f32},ACK,4,小端float,系数,0x3900|ID,gain[0:4],CONTROL_MODE_ADAPTIVE_GRAVITY_COMP
 32,落地缓冲,0x3A,Host->Motor,高级力控,{stiffness:f32;damp:f32},ACK,8,小端float,Nm·rad⁻¹/阻尼,0x3A00|ID,kp[0:4]kd[4:8],CONTROL_MODE_LANDING_BUFFER
-33,PVT插补,0x50,Host->Motor,轨迹同步,{pos:f32;vel:f32;dt_ms:u16;seq:u8;flags:u8},ACK{status:u8}（每点）,12,小端混合,rad/rad·s⁻¹/ms,0x5000|ID,经典CAN多帧≤250Hz/FD单帧,协议1.16;8点队列;首点dt_ms=0/seq=0/flags=1/vel=0;后续dt_ms=1..65535/序号递增;终点flags=2且vel=0;乱序或溢出停车
+33,PVT插补,0x50,Host->Motor,轨迹同步,{pos:f32;vel:f32;dt_ms:u16;seq:u8;flags:u8},ACK{status:u8}（每点）,12,小端混合,rad/rad·s⁻¹/ms,0x5000|ID,经典CAN多帧≤250Hz/FD单帧,协议1.17;8点队列;首点dt_ms=0/seq=0/vel=0;flags=1兼容流式/flags=5预装载;预装载收齐flags=2终点后执行且等待有效点超时500ms;后续dt_ms=1..65535/序号递增;终点vel=0;乱序或溢出停车
 34,三次样条,0x51,Host->Motor,轨迹同步,{seg_idx:u16;coef[4]:f32},ACK,18,小端混合,样条系数,0x5100|ID,CAN需分包,CONTROL_MODE_CUBIC_SPLINE
 35,梯形轨迹,0x52,Host->Motor,轨迹同步,{target:f32;vmax:f32;acc:f32},ACK,12,小端float,rad/rad·s⁻¹/rad·s⁻²,0x5200|ID,CAN需分包,CONTROL_MODE_TRAPEZOIDAL_TRAJ
 36,S型轨迹,0x53,Host->Motor,轨迹同步,{target:f32;vmax:f32;acc:f32;jerk:f32},ACK,16,小端float,rad/v/a/jerk,0x5300|ID,CAN需分包,CONTROL_MODE_S_CURVE_TRAJ
@@ -94,6 +94,7 @@
 91,单步调试,0xB8,Host->Motor,系统诊断,无,ACK,0,-,-,-,0xB800|ID,无,CONTROL_MODE_SINGLE_STEP [占位:仅切状态不解析载荷]
 92,TRACE配置,0xB9,Host->Motor,系统诊断,{enable:u8;session_id:u16;channel_mask:u32;sample_rate_hz:u32;packet_samples:u8;flags:u8},ACK{session_id:u16;actual_rate_hz:u32;packet_samples:u8;buffer_capacity:u16},13,小端混合,channel_mask bit0..7=id_ref/id/iq_ref/iq/vel_ref/vel/pos_ref/pos;packet_samples 1..8;enable=0时停止且空ACK,0xB900|ID,CAN需分包,TRACE持续采样配置；设备主动发送0xBA，LIVE遥测配置不受影响
 93,TRACE数据,0xBA,Motor->Host,系统诊断,无,{session_id:u16;sequence:u32;first_sample_index:u32;actual_rate_hz:u32;channel_mask:u32;sample_count:u8;channels:u8;flags:u8;overflow_count:u32;samples:f32[]},无,变长,小端混合,固定头25B；samples按通道位序逐点排列；无逐包ACK,0xBA00|ID,Motor->Host主动帧,CAN应答方向自动分包；flags:OVERFLOW=1,DISCONTINUITY=2,LAST=4；上位机按session/sequence/sample_index丢弃旧包并恢复时间轴
+133,相电流异常录波,0xBB,Host->Motor,系统诊断,{op:u8;token:u16?;index:u8?},{op|0x80:u8;version:u8;state:u8;count:u8;trigger:u8;index:u8;token:u16;period_us:u16;row:84B?},1/3/4,小端混合,最多128个连续控制拍,0xBB00|ID,请求单帧;应答按链路容量分包,V2诊断;op0状态 op1布防 op2取消 op3逐拍读回;冻结缓存可重读
 94,读实时反馈,0xC0,Host->Motor,反馈查询,无,{pos:f32;vel:f32;torque:f32;temp:f32;volt:f32;err:u16},0,-,-,0xC000|ID,CAN压缩pos16+vel16+tq16+tmp8+err8,主反馈帧 上位机轮询
 95,读电机状态,0xC1,Host->Motor,反馈查询,无,{top_fsm:u8;run_state:u8;ctrl_mode:u8;enable:u8},0,-,-,0xC100|ID,fsm[0]run[1]mode[2]en[3],对应top_fsm_e/run_state_e
 96,读相电流,0xC2,Host->Motor,反馈查询,无,{ia:f32;ib:f32;ic:f32},0,-,-,0xC200|ID,CAN需分包(12B)或i16压缩(6B)由编译宏决定,三相电流

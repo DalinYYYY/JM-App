@@ -12,7 +12,7 @@
 #include "motor_param.h"
 #include "motor_info.h"
 #include "cogging_comp.h"
-#if defined(JM_BOARD_V1) || defined(JM_BOARD_SFOC_V2)
+#if defined(JM_BOARD_V1) || defined(JM_BOARD_V2) || defined(JM_BOARD_SFOC_V2)
 #include "fault_manager.h" /* fault_mgr_get_cfg: ProtectComm 故障段加载 */
 #endif
 #include <stddef.h>        /* NULL */
@@ -48,7 +48,7 @@ void motor_profile_sync_cogging_diagnostics(motor_param_t *p)
 #endif
 }
 
-#if defined(JM_BOARD_V1) || defined(JM_BOARD_SFOC_V2)
+#if defined(JM_BOARD_V1) || defined(JM_BOARD_V2) || defined(JM_BOARD_SFOC_V2)
 static void motor_profile_sync_fault_cfg(const ProtectCommParam_t *f);
 #endif
 
@@ -244,7 +244,7 @@ void motor_profile_sync_to_param(motor_param_t *param, const motor_info_t *info)
 	param->protection_param.protect_pos_error = pc->position_following_error_p;
 	param->protection_param.protect_enable = pc->protect_enable;
 
-#if defined(JM_BOARD_V1) || defined(JM_BOARD_SFOC_V2)
+#if defined(JM_BOARD_V1) || defined(JM_BOARD_V2) || defined(JM_BOARD_SFOC_V2)
 	/* 故障管理参数块(0x0380): 逐字段加载到 fault_mgr 运行配置。
 	 * 旧参数区该块为 0xFF/随机值, 经范围校验失败的回落 fault_mgr 编译期默认值,
 	 * 与缓启动 softstart_valid 同思路但粒度到字段(阈值类参数逐项独立生效)。 */
@@ -275,7 +275,7 @@ void motor_profile_sync_control_to_param(motor_param_t *param, const motor_info_
 	param->position_loop.cogging_comp_gain = info->blocks.advanced.cogging_comp_gain;
 }
 
-#if defined(JM_BOARD_V1) || defined(JM_BOARD_SFOC_V2)
+#if defined(JM_BOARD_V1) || defined(JM_BOARD_V2) || defined(JM_BOARD_SFOC_V2)
 /* ProtectCommParam 故障段 -> fault_mgr 运行配置(逐字段校验, 失败保持默认) */
 static void motor_profile_sync_fault_cfg(const ProtectCommParam_t *f)
 {
@@ -335,4 +335,4 @@ void motor_profile_sync_fault_cfg_reload(const motor_info_t *info)
 
 	motor_profile_sync_fault_cfg(&info->blocks.protect_comm);
 }
-#endif /* JM_BOARD_V1 || JM_BOARD_SFOC_V2 */
+#endif /* JM_BOARD_V1 || JM_BOARD_V2 || JM_BOARD_SFOC_V2 */

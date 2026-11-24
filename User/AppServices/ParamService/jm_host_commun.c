@@ -31,13 +31,7 @@
 #if defined(USE_DEV_COMMUN_CAN)
 #include "dev_commun_can.h"
 #endif
-#if defined(USE_DEV_COMMUN_UART) || defined(USE_DEV_COMMUN_CAN)
-#define COMMUN_TELEMETRY_TICK 5u /* 默认上报节拍: 每 5 个通信 tick 发一帧 */
-#endif
-
-/* ---------------- 公共遥测打包函数(UART/CAN 共用) ----------------
- * pack_telemetry: 传输无关, 仅把 mask+feedback 打包成字节流
- * telemetry_tick:  把 period_ms 换算成通信 tick 数 */
+/* ---------------- 公共遥测打包函数(UART/CAN 共用) ---------------- */
 #if defined(USE_DEV_COMMUN_UART) || defined(USE_DEV_COMMUN_CAN)
 /**
  * @brief 取出一包完整 TRACE 数据，成功时写回载荷长度。
@@ -76,21 +70,14 @@ static void jm_host_commun_trace_service(void)
 #endif
 }
 
-/**
- * @brief 将遥测订阅周期换算为通信线程拍数，至少返回一拍。
- * @return : 通信线程拍数，最小为 1；周期为 0 时使用默认分频。
- */
-static uint16_t jm_host_commun_telemetry_tick(void)
+/** @brief 按系统毫秒计时，UART 接收事件唤醒和线程延迟都不会累加为额外采样拍。 */
+static uint8_t jm_host_commun_telemetry_due(uint32_t *last_ms, uint32_t now_ms, uint16_t period_ms)
 {
-	uint16_t period_ms = jm_app_telemetry_period_ms();
-	uint16_t tick;
-	if (period_ms == 0u)
-	{
-		return COMMUN_TELEMETRY_TICK;
-	}
-	/* 通信线程周期为 THREAD_DELAY_COMMUN ms, 换算成 tick 数, 至少 1 */
-	tick = (uint16_t)(period_ms / THREAD_DELAY_COMMUN);
-	return (tick == 0u) ? 1u : tick;
+	const uint32_t interval_ms = period_ms != 0u ? period_ms : 5u * THREAD_DELAY_COMMUN;
+	if ((uint32_t)(now_ms - *last_ms) < interval_ms)
+		return 0u;
+	*last_ms = now_ms;
+	return 1u;
 }
 
 /**
@@ -324,7 +311,8 @@ void jm_host_commun_wait(uint32_t timeout_ms)
 /** @brief 通信周期处理(在通信线程主循环每拍调用) */
 void jm_host_commun_process(void)
 {
-	static uint8_t telemetry_tick = 0; /* 遥测上报分频计数 */
+	static uint32_t telemetry_last_ms;
+	uint32_t now_ms;
 	jm_app_pid_debug_poll();
 	jm_app_soft_reset_poll();
 
@@ -335,13 +323,13 @@ void jm_host_commun_process(void)
 	dev_commun_uart.poll(&dev_commun_uart);
 
 	/* LIVE 优先于 TRACE；每个通信周期最多发送一帧各自数据。 */
+	now_ms = HAL_GetTick();
 	if (!jm_app_telemetry_enabled())
 	{
-		telemetry_tick = 0;
+		telemetry_last_ms = now_ms;
 	}
-	else if (++telemetry_tick >= jm_host_commun_telemetry_tick())
+	else if (jm_host_commun_telemetry_due(&telemetry_last_ms, now_ms, jm_app_telemetry_period_ms()))
 	{
-		telemetry_tick = 0;
 		commun_uart_push_telemetry(&dev_commun_uart);
 	}
 	/* TRACE 排空: UART 使能即主走 UART(见 trace_service 注释) */
@@ -374,8 +362,9 @@ void jm_host_commun_can_init(void)
 /** @brief CAN 通信周期处理(在通信线程主循环每拍调用) */
 void jm_host_commun_can_process(void)
 {
-	static uint8_t telemetry_tick = 0; /* 遥测上报分频计数 */
+	static uint32_t telemetry_last_ms;
 	static uint32_t cyclic_fb_tick = 0; /* 周期同步反馈节拍 */
+	uint32_t now_ms;
 	jm_app_pid_debug_poll();
 	jm_app_soft_reset_poll();
 	/* CAN 路径也必须刷新通用调试通道；否则 0xC9/0xCA 读到的是
@@ -408,18 +397,19 @@ void jm_host_commun_can_process(void)
 	}
 
 	/* CAN-DI扫描窗口暂停所有主动数据，避免TRACE/LIVE干扰发现时隙。 */
-	if (dev_commun_can.id_switch_pending || (int32_t)(HAL_GetTick() - dev_commun_can.commissioning_quiet_until) < 0)
+	now_ms = HAL_GetTick();
+	if (dev_commun_can.id_switch_pending || (int32_t)(now_ms - dev_commun_can.commissioning_quiet_until) < 0)
 	{
-		telemetry_tick = 0;
+		telemetry_last_ms = now_ms;
 		return;
 	}
 
 	/* LIVE 优先于 TRACE；TRACE 只使用剩余的低优先级通信预算。 */
 	if (!jm_app_telemetry_enabled())
 	{
-		telemetry_tick = 0;
+		telemetry_last_ms = now_ms;
 	}
-	else if (++telemetry_tick >= jm_host_commun_telemetry_tick())
+	else if (jm_host_commun_telemetry_due(&telemetry_last_ms, now_ms, jm_app_telemetry_period_ms()))
 	{
 		jm_feedback_t fb;
 		uint8_t o[2 + 96 + JM_DBG_CH * 4]; /* mask(2) + 固定遥测组 + 调试通道 */
@@ -429,7 +419,6 @@ void jm_host_commun_can_process(void)
 			uint16_t n = jm_host_commun_pack_telemetry(mask, &fb, o);
 			dev_commun_can.report(&dev_commun_can, JM_CMD_TELEMETRY, o, n);
 		}
-		telemetry_tick = 0;
 	}
 #if !defined(USE_DEV_COMMUN_UART)
 	/* UART 在位时 TRACE 已由 UART 路径排空, 此处仅 CAN-only 板兜底 */

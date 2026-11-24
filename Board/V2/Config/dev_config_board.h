@@ -81,6 +81,12 @@
 #define PHASE_CURRENT_RECONSTRUCT_EN 1u
 #define PHASE_CURRENT_SETTLE_NS 10000u
 #define PHASE_CURRENT_EDGE_MARGIN_NS 500u
+/* 谷底装载新 PWM 时，保留上一向量可测的相对。 */
+#define PHASE_CURRENT_COMMON_WINDOW_EN 1u
+/* 三相均实测时的电流和上限，给顺序采样与增益误差留余量。 */
+#define PHASE_CURRENT_SUM_LIMIT_A (8.0f)
+/* 上位机布防后，按电流环节拍冻结一次异常前后的原始采样。 */
+#define JM_ENABLE_PHASE_CURRENT_CAPTURE 1u
 
 /* ===== 4. 相电流采样链路 (外置 INA240A2 运放, GAIN=50V/V, 采样电阻 0.5mΩ) =====
  * V2 用外置 INA240A2 运放 (U26/U27/U28),采样电阻 R33/R34/R35 = 0.5mΩ (0.0005Ω) */

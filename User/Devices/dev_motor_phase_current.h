@@ -122,10 +122,15 @@ extern "C"
 		dev_current_f3axis_t raw_current; /* 未重建的三相安培值，诊断保留 */
 		uint8_t reconstruction_active;
 		uint8_t sample_usable;
-		uint8_t valid_mask;          /* bit0/1/2: A/B/C 实测窗口有效 */
+		uint8_t valid_mask;          /* bit0/1/2: A/B/C 通过窗口和 ADC 码值检查 */
 		uint8_t reconstructed_mask;  /* bit0/1/2: 本拍被重建的相 */
 		uint8_t captured_adc_ready;
 		uint8_t pwm_sample_known;
+		uint8_t phase_sum_rejected;  /* 三相均实测，但电流和误差过大 */
+		uint8_t next_pwm_phase_mask; /* 当前有效及待装载 PWM 都有窗口余量的相 */
+#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+		uint16_t capture_adc_read_tick; /* CC4 触发到读 JDR 后检查 TIM1 的估计间隔。 */
+#endif
 		float minimum_duty;
 		uint32_t required_ccr[3];
 		uint32_t sampled_ccr[3];

@@ -13,6 +13,10 @@
 #include "motor_loop_config.h"
 #include "runtime_param.h"
 #include "calib_mgr.h"
+#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+#include "dev_power_monitor.h"
+#include <math.h>
+#endif
 
 #define MOTOR_OBSERVER_DEG_TO_RAD (0.01745329252f)
 #define MOTOR_OBSERVER_CHANNELS_MAX 8u
@@ -127,6 +131,165 @@ static float observer_velocity_ref(const motor_loop_t *m)
 		m->cascade.vel_setpoint * m->position.inv_ratio : m->sys.motor.ref.vel;
 }
 
+#if MOTOR_LOOP_ENABLE_DEV_DRIVER && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+static uint16_t observer_current_sample_flags(const dev_phase_current_t *pc)
+{
+	return (uint16_t)((uint32_t)pc->valid_mask |
+		((uint32_t)pc->reconstructed_mask << 3u) | ((uint32_t)pc->sample_usable << 6u) |
+		((uint32_t)pc->pwm_sample_known << 7u) | ((uint32_t)pc->reconstruction_active << 8u) |
+		((uint32_t)pc->phase_sum_rejected << 9u));
+}
+#endif
+
+#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+#define PHASE_CAPTURE_POINTS 128u
+#define PHASE_CAPTURE_PRE_POINTS 64u
+#define PHASE_CAPTURE_POST_POINTS (PHASE_CAPTURE_POINTS - PHASE_CAPTURE_PRE_POINTS - 1u)
+#define PHASE_CAPTURE_IQ_REF_MIN_A (28.5f)
+#define PHASE_CAPTURE_IQ_ERROR_A (15.0f)
+#define PHASE_CAPTURE_VELOCITY_ERROR_RAD_S (5.0f)
+
+/* ISR 独占写入；通讯任务在短临界区内修改布防状态或读取冻结的一拍。 */
+static motor_phase_capture_row_t s_phase_rows[PHASE_CAPTURE_POINTS];
+static volatile uint8_t s_phase_state;
+static uint8_t s_phase_next, s_phase_pre, s_phase_post, s_phase_first;
+static uint16_t s_phase_token, s_phase_period_us;
+
+static void observer_phase_capture_freeze(void)
+{
+	__DMB();
+	s_phase_state = MOTOR_PHASE_CAPTURE_READY;
+}
+
+static void observer_phase_capture_write(const motor_loop_t *m)
+{
+	const dev_phase_current_t *pc = &m->motor.phase_current;
+	const foc_t *foc = &m->motor.foc;
+	motor_phase_capture_row_t *row;
+	uint8_t state = s_phase_state;
+	unsigned i;
+
+	if (state != MOTOR_PHASE_CAPTURE_ARMED && state != MOTOR_PHASE_CAPTURE_POST)
+		return;
+	if (m->sys.top_state != TOP_FSM_RUN || m->sys.motor.ref.ctrl_type != REF_CTRL_VELOCITY ||
+	    !pc->reconstruction_active || pc->captured_adc_ready)
+	{
+		/* 退出该工况时只冻结已连续记录的拍，避免使用未更新的闭环量。 */
+		if (state == MOTOR_PHASE_CAPTURE_POST)
+			observer_phase_capture_freeze();
+		else
+			s_phase_pre = 0u;
+		return;
+	}
+
+	row = &s_phase_rows[s_phase_next];
+	row->control_tick = s_control_tick;
+	row->sample_flags = observer_current_sample_flags(pc);
+	row->adc_read_tick = pc->capture_adc_read_tick;
+	row->adc[0] = (uint16_t)pc->adc.a;
+	row->adc[1] = (uint16_t)pc->adc.b;
+	row->adc[2] = (uint16_t)pc->adc.c;
+	row->offset[0] = (uint16_t)pc->offset.a;
+	row->offset[1] = (uint16_t)pc->offset.b;
+	row->offset[2] = (uint16_t)pc->offset.c;
+	for (i = 0u; i < 3u; ++i)
+	{
+		row->ccr_before[i] = pc->pwm_sample_known ? (uint16_t)pc->sampled_ccr[i] : 0u;
+		row->ccr_after[i] = pc->pwm_sample_known ? (uint16_t)pc->sampled_ccr_after[i] : 0u;
+		row->ccr_required[i] = pc->pwm_sample_known ? (uint16_t)pc->required_ccr[i] : 0u;
+		row->ccr_submitted[i] = (uint16_t)m->motor.half_bridge.ccr[i];
+	}
+	row->id_ref = m->out.id_ref;
+	row->id = foc->i_dq.d;
+	row->iq_ref = m->out.iq_ref;
+	row->iq = foc->i_dq.q;
+	row->electrical_angle_rad = m->motor.motor_param.ele_radian;
+	row->vel_ref = observer_velocity_ref(m);
+	row->vel = m->motor.motor_param.rad_s * m->position.inv_ratio;
+	row->ud = m->current.diag_ud;
+	row->uq = m->current.diag_uq;
+	row->vbus = dev_power_monitor.vbus;
+	s_phase_next = (uint8_t)((s_phase_next + 1u) % PHASE_CAPTURE_POINTS);
+
+	if (state == MOTOR_PHASE_CAPTURE_POST)
+	{
+		if (++s_phase_post == PHASE_CAPTURE_POST_POINTS)
+			observer_phase_capture_freeze();
+		return;
+	}
+	if (s_phase_pre < PHASE_CAPTURE_PRE_POINTS)
+	{
+		++s_phase_pre;
+		return;
+	}
+	if (pc->sample_usable && pc->valid_mask == 7u &&
+	    fabsf(row->vel - row->vel_ref) <= PHASE_CAPTURE_VELOCITY_ERROR_RAD_S &&
+	    fabsf(row->iq_ref) >= PHASE_CAPTURE_IQ_REF_MIN_A &&
+	    fabsf(row->iq - row->iq_ref) > PHASE_CAPTURE_IQ_ERROR_A)
+	{
+		s_phase_first = (uint8_t)((s_phase_next + PHASE_CAPTURE_POINTS -
+			PHASE_CAPTURE_PRE_POINTS - 1u) % PHASE_CAPTURE_POINTS);
+		s_phase_post = 0u;
+		s_phase_state = MOTOR_PHASE_CAPTURE_POST;
+	}
+}
+
+int motor_observer_phase_capture(uint8_t op, uint16_t token, uint8_t index, uint16_t period_us,
+		motor_phase_capture_status_t *status, motor_phase_capture_row_t *row)
+{
+	int result = MOTOR_PHASE_CAPTURE_OK;
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	if (op == MOTOR_PHASE_CAPTURE_ARM)
+	{
+		if (token == 0u || period_us == 0u)
+			result = MOTOR_PHASE_CAPTURE_RANGE;
+		else if (s_phase_state == MOTOR_PHASE_CAPTURE_IDLE || token != s_phase_token)
+		{
+			if (s_phase_state == MOTOR_PHASE_CAPTURE_ARMED || s_phase_state == MOTOR_PHASE_CAPTURE_POST)
+				result = MOTOR_PHASE_CAPTURE_BUSY;
+			else
+			{
+				s_phase_token = token;
+				s_phase_period_us = period_us;
+				s_phase_next = s_phase_pre = s_phase_post = 0u;
+				s_phase_state = MOTOR_PHASE_CAPTURE_ARMED;
+			}
+		}
+	}
+	else if (op == MOTOR_PHASE_CAPTURE_CANCEL)
+	{
+		if (token != s_phase_token || token == 0u)
+			result = MOTOR_PHASE_CAPTURE_STATE;
+		else if (s_phase_state == MOTOR_PHASE_CAPTURE_ARMED)
+			s_phase_state = MOTOR_PHASE_CAPTURE_IDLE;
+		else if (s_phase_state == MOTOR_PHASE_CAPTURE_POST)
+			observer_phase_capture_freeze();
+	}
+	status->state = s_phase_state;
+	status->token = s_phase_token;
+	status->period_us = s_phase_period_us;
+	status->count = 0u;
+	status->trigger_index = UINT8_MAX;
+	if (s_phase_state == MOTOR_PHASE_CAPTURE_READY)
+	{
+		status->count = (uint8_t)(PHASE_CAPTURE_PRE_POINTS + 1u + s_phase_post);
+		status->trigger_index = PHASE_CAPTURE_PRE_POINTS;
+	}
+	if (op == MOTOR_PHASE_CAPTURE_READ)
+	{
+		if (s_phase_state != MOTOR_PHASE_CAPTURE_READY || token != s_phase_token)
+			result = MOTOR_PHASE_CAPTURE_STATE;
+		else if (index >= status->count)
+			result = MOTOR_PHASE_CAPTURE_RANGE;
+		else
+			*row = s_phase_rows[(s_phase_first + index) % PHASE_CAPTURE_POINTS];
+	}
+	__set_PRIMASK(primask);
+	return result;
+}
+#endif
+
 /** @brief 将 16 位整数按小端写入波形载荷。 */
 static void observer_wr_u16(uint8_t *p, uint16_t value)
 {
@@ -239,9 +402,7 @@ static void observer_publish_runtime(const motor_loop_t *m)
 		snap->sample_diag[0] = pc->raw_current.a;
 		snap->sample_diag[1] = pc->raw_current.b;
 		snap->sample_diag[2] = pc->raw_current.c;
-		snap->sample_diag[3] = (float)((uint32_t)pc->valid_mask |
-			((uint32_t)pc->reconstructed_mask << 3u) | ((uint32_t)pc->sample_usable << 6u) |
-			((uint32_t)pc->pwm_sample_known << 7u) | ((uint32_t)pc->reconstruction_active << 8u));
+		snap->sample_diag[3] = (float)observer_current_sample_flags(pc);
 		for (i = 0u; i < 3u; ++i)
 		{
 			snap->sample_diag[4u + i] = (float)pc->sampled_ccr[i];
@@ -378,6 +539,9 @@ void motor_observer_on_control_isr(const struct motor_loop_s *loop)
 	if (m == NULL)
 		return;
 	s_control_tick++;
+#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+	observer_phase_capture_write(m);
+#endif
 	observer_trace_write(m);
 #if (JM_ENABLE_BODE_SWEEP == 1)
 	if (m->sys.motor.sweep_finish_pending != 0u)

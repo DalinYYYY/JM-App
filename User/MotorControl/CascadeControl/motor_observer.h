@@ -54,7 +54,7 @@ typedef struct
 	float mechanical_angle_deg;
 	float encoder_offset_deg;
 	float foc_diag[8]; /**< DBG8..15: PI ud/uq、cross d、BEMF q、总 ud/uq、机械速度、配置。 */
-	float sample_diag[16]; /**< DBG16..31: 原始电流、窗口标志、谷底前后CCR、计数、积分、最小窗口。 */
+	float sample_diag[16]; /**< DBG16..31: 原始电流、采样标志、谷底前后CCR、计数、积分、最小窗口。DBG19 bit9 为电流和超限。 */
 } motor_observer_snapshot_t;
 
 /**
@@ -76,6 +76,60 @@ int motor_observer_snapshot_read(motor_observer_snapshot_t *out);
  * @note 调用方须持有短中断临界区；位置/速度使用输出轴 rad、rad/s。
  */
 void motor_observer_position_resync(const struct motor_loop_s *loop);
+
+/* 一次性相电流录波，按控制拍记录并在触发后冻结。 */
+enum
+{
+	MOTOR_PHASE_CAPTURE_STATUS = 0,
+	MOTOR_PHASE_CAPTURE_ARM,
+	MOTOR_PHASE_CAPTURE_CANCEL,
+	MOTOR_PHASE_CAPTURE_READ
+};
+
+enum
+{
+	MOTOR_PHASE_CAPTURE_IDLE = 0,
+	MOTOR_PHASE_CAPTURE_ARMED,
+	MOTOR_PHASE_CAPTURE_POST,
+	MOTOR_PHASE_CAPTURE_READY
+};
+
+enum
+{
+	MOTOR_PHASE_CAPTURE_OK = 0,
+	MOTOR_PHASE_CAPTURE_BUSY,
+	MOTOR_PHASE_CAPTURE_STATE,
+	MOTOR_PHASE_CAPTURE_RANGE
+};
+
+typedef struct
+{
+	uint16_t token;
+	uint16_t period_us;
+	uint8_t state;
+	uint8_t count;         /* 已冻结点数，未冻结时为 0。 */
+	uint8_t trigger_index; /* 未冻结时为 UINT8_MAX。 */
+} motor_phase_capture_status_t;
+
+typedef struct
+{
+	uint32_t control_tick;
+	uint16_t sample_flags; /* 与 DBG19 相同。 */
+	uint16_t adc_read_tick;
+	uint16_t adc[3];
+	uint16_t offset[3];
+	uint16_t ccr_before[3];
+	uint16_t ccr_after[3];
+	uint16_t ccr_required[3];
+	uint16_t ccr_submitted[3];
+	float id_ref, id, iq_ref, iq;
+	float electrical_angle_rad, vel_ref, vel;
+	float ud, uq, vbus;
+} motor_phase_capture_row_t;
+
+/* ARM 使用非零会话号及标称周期；READ/CANCEL 校验会话号。READ 返回一整拍。 */
+int motor_observer_phase_capture(uint8_t op, uint16_t token, uint8_t index, uint16_t period_us,
+		motor_phase_capture_status_t *status, motor_phase_capture_row_t *row);
 
 /* 连续波形(TRACE)后端；行数据按通道位顺序紧凑排列。 */
 #ifndef MOTOR_OBSERVER_TRACE_BUFFER_SAMPLES

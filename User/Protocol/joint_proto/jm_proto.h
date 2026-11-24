@@ -88,7 +88,8 @@ extern "C"
 		 * 协议层已用小端助手解析的责任留给应用; 也可在此直接按 cmd 解析。*/
 		jm_err_e (*set_mode)(uint8_t cmd, const uint8_t *payload, uint16_t len);
 		/* 周期同步设定值快路径(CMD 0x56/0x57/0x58)。
-		 * 在 CAN RX ISR 中调用，必须非阻塞、无 Flash/打印/动态内存。
+		 * CAN RX ISR 传入接收时刻，UART 传 0 由应用读取当前时刻。
+		 * 必须非阻塞、无 Flash/打印/动态内存。
 		 * 返回 1=周期帧已消费（不入普通队列、不应答）；
 		 * 返回 0=首帧或需走 set_mode 完成状态机握手。 */
 		uint8_t (*cyclic_setpoint)(uint8_t cmd, const uint8_t *payload,
@@ -146,6 +147,8 @@ extern "C"
 		                         uint8_t *out, uint16_t *out_len);
 		/* 通信任务取一批已采样数据; 不在控制ISR内调用。 */
 		jm_err_e (*trace_pop)(uint8_t *out, uint16_t *out_len);
+		jm_err_e (*phase_current_capture)(const uint8_t *payload, uint16_t len,
+		                                  uint8_t *out, uint16_t *out_len);
 
 		/* 批量读参数(CMD 0xE2): 从 start_id 起连续读 count 个, 应答体由实现层组织为
 		 * [start_id:u16][count:u8][[type:u8][value]...] 并写入 out, 写回 *out_len。

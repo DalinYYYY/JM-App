@@ -40,6 +40,14 @@ static void on_frame(uint8_t *data, uint16_t flen)
 	payload = (flen > 1) ? &data[1] : NULL;
 	plen = (uint16_t)(flen - 1);
 
+	/* 首帧仍由 dispatch 完成状态机握手，后续周期目标和 CAN 一样不应答。 */
+	if ((cmd == JM_CMD_ETHERCAT_CSP || cmd == JM_CMD_ETHERCAT_CSV || cmd == JM_CMD_ETHERCAT_CST) &&
+	    u->proto.ops != NULL && u->proto.ops->cyclic_setpoint != NULL &&
+	    u->proto.ops->cyclic_setpoint(cmd, payload, plen, 0u))
+	{
+		u->proto.reply_len = 0u;
+		return;
+	}
 	jm_proto_dispatch(&u->proto, cmd, payload, plen);
 
 	/* 有应答则封帧发回(reply[0]=CMD, 其后为载荷) */

@@ -53,10 +53,18 @@ build_log.txt
 User/Data/plans/
 User/Tools/SimpleGUI
 User/Tools/TwinMotor
+User/Tools/MultiMotor/
 UserRead/
 
 User/MotorControl/tests/
 User/MotorCalibration/tests/
 
 Test/
+
+# Python 临时产物（不入库）
+__pycache__/
+*.pyc
+
+# 本地临时调试脚本（不入库）
+_rd*.py
 

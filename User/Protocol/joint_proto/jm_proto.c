@@ -17,6 +17,7 @@
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  */
 #include <string.h>
+#include "main.h" /* 故障详情读取的中断保护 */
 #include "jm_proto.h"
 #include "calib_mgr.h"
 #include "fault_manager.h" /* 0xAA/0xAB 故障诊断 + 0xB0 历史清除 */
@@ -639,6 +640,19 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 		reply_set(proto, cmd, out, out_len);
 		return JM_ERR_OK;
 	}
+	if (cmd == JM_CMD_PHASE_CURRENT_CAPTURE)
+	{
+		uint8_t out[JM_PAYLOAD_MAX];
+		uint16_t out_len = 0u;
+		jm_err_e e;
+		if (proto->ops == NULL || proto->ops->phase_current_capture == NULL)
+			return reply_nack(proto, cmd, JM_ERR_NOT_SUPPORTED);
+		e = proto->ops->phase_current_capture(payload, len, out, &out_len);
+		if (e != JM_ERR_OK)
+			return reply_nack(proto, cmd, e);
+		reply_set(proto, cmd, out, out_len);
+		return JM_ERR_OK;
+	}
 	/* B5~B7 旧版采集命令不再支持, B8 单步调试仍由 set_mode 处理。 */
 	if (cmd == JM_CMD_START_LOG || cmd == JM_CMD_STOP_LOG ||
 		cmd == JM_CMD_HIGH_SPEED_DAQ)
@@ -911,13 +925,13 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 		return JM_ERR_OK;
 	}
 
-	/* 故障详情 0xAB: type(1)+idx(1); 应答 20B
+	/* 故障详情 0xAB: type(1)+idx(1); 应答 24B，前 20B 保持原格式
 	 * code(u16) + status(u8) + rsv(u8) + count(u32)
-	 * + first_ms(u32) + last_ms(u32) + value(f32)
+	 * + first_ms(u32) + last_ms(u32) + value(f32) + first_value(f32)
 	 * type: 0=活动记录(优先级序) 1=历史记录(时间倒序); 越界回 NACK(NOT_FOUND) */
 	if (cmd == JM_CMD_FAULT_DETAIL)
 	{
-		uint8_t out[20];
+		uint8_t out[24];
 		if (len != 2u)
 		{
 			return reply_nack(proto, cmd, JM_ERR_LENGTH);
@@ -930,34 +944,51 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 			{
 				return reply_nack(proto, cmd, JM_ERR_NOT_FOUND);
 			}
+			/* 查询顺序在临界区外遍历，短临界区内读取同一事件的字段。 */
+			uint32_t primask = __get_PRIMASK();
+			__disable_irq();
+			fault_rec_t snapshot = *rec;
+			__set_PRIMASK(primask);
+			if (snapshot.status != FAULT_STATUS_ACTIVE)
+			{
+				return reply_nack(proto, cmd, JM_ERR_NOT_FOUND);
+			}
 			jm_wr_u16(&out[0], code);
-			out[2] = rec->status;
+			out[2] = snapshot.status;
 			out[3] = 0u;
-			jm_wr_u32(&out[4], rec->count);
-			jm_wr_u32(&out[8], rec->first_ms);
-			jm_wr_u32(&out[12], rec->last_ms);
-			memcpy(&out[16], &rec->value, 4);
+			jm_wr_u32(&out[4], snapshot.count);
+			jm_wr_u32(&out[8], snapshot.first_ms);
+			jm_wr_u32(&out[12], snapshot.last_ms);
+			jm_wr_f32(&out[16], snapshot.value);
+			jm_wr_f32(&out[20], snapshot.first_value);
 		}
 		else if (payload[0] == 1u)
 		{
+			fault_hist_t snapshot;
+			uint32_t primask = __get_PRIMASK();
+			__disable_irq();
 			const fault_hist_t *h = fault_mgr_get_history(payload[1]);
+			if (h != NULL)
+				snapshot = *h;
+			__set_PRIMASK(primask);
 			if (h == NULL)
 			{
 				return reply_nack(proto, cmd, JM_ERR_NOT_FOUND);
 			}
-			jm_wr_u16(&out[0], h->code);
+			jm_wr_u16(&out[0], snapshot.code);
 			out[2] = FAULT_STATUS_CLEARED; /* 历史记录无活动语义 */
 			out[3] = 0u;
-			jm_wr_u32(&out[4], h->count);
-			jm_wr_u32(&out[8], h->first_ms);
-			jm_wr_u32(&out[12], h->last_ms);
-			memcpy(&out[16], &h->value, 4);
+			jm_wr_u32(&out[4], snapshot.count);
+			jm_wr_u32(&out[8], snapshot.first_ms);
+			jm_wr_u32(&out[12], snapshot.last_ms);
+			jm_wr_f32(&out[16], snapshot.value);
+			jm_wr_f32(&out[20], snapshot.first_value);
 		}
 		else
 		{
 			return reply_nack(proto, cmd, JM_ERR_OUT_OF_RANGE);
 		}
-		reply_set(proto, cmd, out, 20);
+		reply_set(proto, cmd, out, sizeof(out));
 		return JM_ERR_OK;
 	}
 

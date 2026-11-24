@@ -138,6 +138,7 @@ extern "C"
 		uint32_t count;    /* 累计发生次数 */
 		float value;       /* 触发时刻物理量(最新) */
 		uint8_t status;    /* fault_status_e */
+		float first_value; /* 首次触发时的物理量 */
 	} fault_rec_t;
 
 	/*****************************************************************************
@@ -150,7 +151,8 @@ extern "C"
 		uint32_t first_ms; /* 首次发生时间戳 ms */
 		uint32_t last_ms;  /* 最近发生时间戳 ms */
 		uint32_t count;    /* 发生次数 */
-		float value;       /* 触发值 */
+		float value;       /* 最近触发值 */
+		float first_value; /* first_ms 对应的触发值 */
 	} fault_hist_t;
 
 	/*****************************************************************************

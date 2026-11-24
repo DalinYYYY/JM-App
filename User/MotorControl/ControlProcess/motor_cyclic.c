@@ -34,6 +34,13 @@ static uint8_t cyclic_supported(uint8_t cmd)
 	return cmd == MOTOR_CYCLIC_CMD_CSP || cmd == MOTOR_CYCLIC_CMD_CSV || cmd == MOTOR_CYCLIC_CMD_CST;
 }
 
+static void cyclic_latch_timeout(motor_cyclic_link_t *link)
+{
+	link->state = MOTOR_CYCLIC_STALE;
+	link->halt_latched = 1u;
+	link->timeout_count++;
+}
+
 uint8_t motor_cyclic_payload_valid(uint8_t cmd, const uint8_t *payload, uint16_t len)
 {
 	float extra;
@@ -96,6 +103,15 @@ uint8_t motor_cyclic_publish(motor_cyclic_link_t *link, uint8_t cmd, const uint8
 		link->drop_count++;
 		return 1u; /* STOP is latched; arriving frames cannot resume motion. */
 	}
+	/* Latch a receive gap before replacing its timestamp. A late frame must
+	 * not hide the expired watchdog from the next control interrupt. */
+	if (!first && !link->need_handshake &&
+	    (uint32_t)(tick_ms - link->last_rx_ms) > MOTOR_CYCLIC_TIMEOUT_MS)
+	{
+		cyclic_latch_timeout(link);
+		link->drop_count++;
+		return 1u;
+	}
 	if (first)
 	{
 		link->mode = cmd;
@@ -126,6 +142,7 @@ void motor_cyclic_begin(motor_cyclic_link_t *link, struct system_state_s *sys, u
 	link->start_ms = tick_ms;
 	link->last_sync_ms = tick_ms;
 	link->sync_valid = 0u;
+	link->pvt_preload = 0u;
 	link->need_handshake = 0u;
 	link->state = MOTOR_CYCLIC_STARTING;
 }
@@ -145,7 +162,7 @@ void motor_cyclic_abort(motor_cyclic_link_t *link, struct system_state_s *sys)
 		link->staged.mode = 0u;
 #endif
 		link->pvt_head = link->pvt_tail = 0u;
-		link->pvt_last_valid = link->pvt_closed = 0u;
+		link->pvt_last_valid = link->pvt_closed = link->pvt_preload = 0u;
 	}
 	if (sys != NULL)
 		memset(&sys->motor.cyclic, 0, sizeof(sys->motor.cyclic));
@@ -171,6 +188,15 @@ void motor_cyclic_sync(motor_cyclic_link_t *link, const uint8_t *payload, uint16
 {
 	if (link == NULL || len > 1u || (len == 1u && payload == NULL))
 		return;
+#if MOTOR_CYCLIC_SYNC_MODE
+	if (cyclic_supported(link->mode) && !link->need_handshake &&
+	    (link->state == MOTOR_CYCLIC_STARTING || link->state == MOTOR_CYCLIC_ACTIVE) &&
+	    (uint32_t)(tick_ms - link->last_sync_ms) > MOTOR_CYCLIC_TIMEOUT_MS)
+	{
+		cyclic_latch_timeout(link);
+		return;
+	}
+#endif
 	if (len == 1u)
 	{
 		uint8_t delta = (uint8_t)(payload[0] - link->sync_counter);
@@ -184,7 +210,8 @@ void motor_cyclic_sync(motor_cyclic_link_t *link, const uint8_t *payload, uint16
 	link->sync_count++;
 	link->last_sync_ms = tick_ms;
 #if MOTOR_CYCLIC_SYNC_MODE
-	if (link->staged.mode == link->mode && link->state != MOTOR_CYCLIC_STOPPING && link->state != MOTOR_CYCLIC_IDLE)
+	if (link->staged.mode == link->mode &&
+	    (link->state == MOTOR_CYCLIC_STARTING || link->state == MOTOR_CYCLIC_ACTIVE))
 	{
 		cyclic_write(&link->mb, link->staged.mode, link->staged.value, link->staged.extra, link->staged.extended, link->staged.tick_ms);
 		link->staged.mode = 0u;
@@ -192,8 +219,16 @@ void motor_cyclic_sync(motor_cyclic_link_t *link, const uint8_t *payload, uint16
 #endif
 }
 
-uint8_t motor_cyclic_pvt_push(motor_cyclic_link_t *link, const motor_pvt_point_t *point)
+uint8_t motor_cyclic_pvt_push(motor_cyclic_link_t *link, const motor_pvt_point_t *point, uint32_t tick_ms)
 {
+	/* Reject late points before they can refresh the deadline or commit END. */
+	if (link->pvt_preload && !link->pvt_closed &&
+	    (uint32_t)(tick_ms - link->last_rx_ms) > MOTOR_PVT_PRELOAD_TIMEOUT_MS)
+	{
+		cyclic_latch_timeout(link);
+		link->drop_count++;
+		return 2u;
+	}
 	if (link->pvt_closed || (link->pvt_last_valid && point->seq != (uint8_t)(link->pvt_last.seq + 1u)))
 	{
 		link->drop_count++;
@@ -210,6 +245,9 @@ uint8_t motor_cyclic_pvt_push(motor_cyclic_link_t *link, const motor_pvt_point_t
 	link->pvt_last = *point;
 	link->pvt_last_valid = 1u;
 	link->pvt_closed = (point->flags & MOTOR_PVT_END) != 0u;
+	if (point->flags & MOTOR_PVT_PRELOAD)
+		link->pvt_preload = 1u;
+	link->last_rx_ms = tick_ms;
 	link->rx_count++;
 	return 0u;
 }
@@ -341,6 +379,8 @@ void motor_cyclic_step(motor_cyclic_link_t *link, struct system_state_s *sys, ui
 	}
 	if (sys->trans_mgr.stop_pending)
 		motor_cyclic_stop(link, sys);
+	if (link->state == MOTOR_CYCLIC_STALE)
+		cyclic_request_stop(link, sys);
 	if (link->state == MOTOR_CYCLIC_STARTING)
 		link->state = MOTOR_CYCLIC_ACTIVE;
 	dt = sys->motor.dt;
@@ -348,6 +388,18 @@ void motor_cyclic_step(motor_cyclic_link_t *link, struct system_state_s *sys, ui
 		return;
 	if (link->mode == MOTOR_CYCLIC_CMD_PVT)
 	{
+		rt->pvt_waiting = link->pvt_preload && !link->pvt_closed && !rt->stale;
+		if (rt->pvt_waiting)
+		{
+			/* The anchor in rt->pos was set by begin(). Keep all queue slots
+			 * until commit, so bounded GUI preloads cannot underrun on ACK lag. */
+			if ((uint32_t)(now_ms - link->last_rx_ms) > MOTOR_PVT_PRELOAD_TIMEOUT_MS)
+			{
+				link->timeout_count++;
+				cyclic_request_stop(link, sys);
+			}
+			return;
+		}
 		if (link->state == MOTOR_CYCLIC_STOPPING)
 		{
 			float old_vel = rt->vel;
@@ -360,7 +412,9 @@ void motor_cyclic_step(motor_cyclic_link_t *link, struct system_state_s *sys, ui
 		else
 		{
 			cyclic_pvt_step(link, sys);
-			if (!rt->pvt_segment && !rt->pvt_done && !rt->stale && (uint32_t)(now_ms - link->start_ms) > MOTOR_CYCLIC_TIMEOUT_MS)
+			if (!rt->pvt_segment && !rt->pvt_done && !rt->stale &&
+			    link->pvt_head == link->pvt_tail &&
+			    (uint32_t)(now_ms - link->last_rx_ms) > MOTOR_CYCLIC_TIMEOUT_MS)
 			{
 				link->timeout_count++;
 				cyclic_request_stop(link, sys);

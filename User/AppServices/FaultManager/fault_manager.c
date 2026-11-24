@@ -110,6 +110,7 @@ static void fm_hist_update(fault_mgr_t *fm, uint16_t code, const fault_rec_t *re
 		h = &fm->hist[fm->hist_head];
 		h->code = code;
 		h->first_ms = rec->first_ms;
+		h->first_value = rec->first_value;
 		fm->hist_head = (uint16_t)((fm->hist_head + 1u) % FAULT_HISTORY_DEPTH);
 		if (fm->hist_count < FAULT_HISTORY_DEPTH)
 			fm->hist_count++;
@@ -132,6 +133,7 @@ static void fm_set_active_core(fault_mgr_t *fm, uint8_t idx, float value)
 		/* 首次触发: 记录激活 + 统计 */
 		rec->status = FAULT_STATUS_ACTIVE;
 		rec->first_ms = fm->uptime_ms;
+		rec->first_value = value;
 		rec->count = 1u;
 		if (fm->fault_count != 0xFFFFu)
 			fm->fault_count++;
