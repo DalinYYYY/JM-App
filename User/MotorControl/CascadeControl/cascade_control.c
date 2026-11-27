@@ -16,8 +16,11 @@
 #include "motor_loop_config.h" /* MOTOR_LOOP_POS_DEADBAND_EN: 位置误差死区开关 */
 #include "friction_comp.h"     /* friction_comp_current: 摩擦前馈（模块内可裁剪） */
 #include "cogging_comp.h"      /* cogging_comp_current: 齿槽前馈（模块内可裁剪） */
-#include "fault_manager.h"     /* fault_mgr_get_derate/clamp_pos: 降功率与软限位钳制 */
+#include "fault_manager.h"     /* fault_mgr_get_derate: 故障降功率系数 */
+#include <math.h>
 #include <string.h>
+
+#define DERATE_MAX_CURRENT_A 20.0f
 
 /** @brief 将标量限制在给定上下界内。 */
 static float clamp(float value, float min, float max)
@@ -323,8 +326,11 @@ void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascad
 		cascade_control_reset(c);
 		return;
 	}
-	/* 峰值电流限幅 × 降功率系数(异常级故障降功率运行, 正常时 1.0) */
-	float peak_i = (p)->motor_base.peak_current * fault_mgr_get_derate();
+	/* 降功率时保留原有较低的限幅，电流参考最高 20 A。 */
+	float derate = fault_mgr_get_derate();
+	float peak_i = p->motor_base.peak_current * derate;
+	if (derate < 1.0f && peak_i > DERATE_MAX_CURRENT_A)
+		peak_i = DERATE_MAX_CURRENT_A;
 	if ((ref->ctrl_type == REF_CTRL_VELOCITY || ref->ctrl_type == REF_CTRL_TORQUE) &&
 	    ref->current_lim > 0.0f &&
 	    ref->current_lim < peak_i)
@@ -384,11 +390,24 @@ void cascade_control_run(cascade_ctrl_t *c, const motor_ref_t *ref, const cascad
 
 		// 电流模式：直接使用 dq 电流参考，跳过全部外环
 		case REF_CTRL_CURRENT:
+		{
 			out->id_ref = clamp(ref->id, -peak_i, peak_i);
 			out->iq_ref = clamp(ref->iq, -peak_i, peak_i);
 			out->iq_ref = motor_speed_limit_govern(out->iq_ref, fb->vel, fb->vel_fast, max_speed,
 				cascade_speed_limit_gain(c, ref, max_speed, peak_i), peak_i);
+			/* 两轴同时有给定时，合成电流也必须符合降功率限幅。 */
+			if (derate < 1.0f)
+			{
+				float current_sq = out->id_ref * out->id_ref + out->iq_ref * out->iq_ref;
+				if (current_sq > peak_i * peak_i)
+				{
+					float scale = peak_i / sqrtf(current_sq);
+					out->id_ref *= scale;
+					out->iq_ref *= scale;
+				}
+			}
 			break;
+		}
 
 		// 开环电压 / 占空比：电流参考置零，由电流环以电压直通模式处理
 		case REF_CTRL_VOLTAGE:
