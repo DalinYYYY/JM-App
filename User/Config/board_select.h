@@ -21,9 +21,15 @@
 #define JM_BOARD_DEV_CONFIG_INC "../../Board/V1/Config/dev_config_board.inc"
 #elif defined(JM_BOARD_V2)
 #define JM_BOARD_NAME "V2"
+#if defined(JM_BOARD_CONFIG_V2_GCC)
+#include "../../Board/V2_GCC/Config/dev_config_board.h"
+#include "../../Board/V2_GCC/Config/motor_config_board.h"
+#define JM_BOARD_DEV_CONFIG_INC "../../Board/V2_GCC/Config/dev_config_board.inc"
+#else
 #include "../../Board/V2/Config/dev_config_board.h"
 #include "../../Board/V2/Config/motor_config_board.h"
 #define JM_BOARD_DEV_CONFIG_INC "../../Board/V2/Config/dev_config_board.inc"
+#endif
 #elif defined(JM_BOARD_SFOC_V2)
 #define JM_BOARD_NAME "SFOC_V2"
 #include "../../Board/SFOC_V2/Config/dev_config_board.h"

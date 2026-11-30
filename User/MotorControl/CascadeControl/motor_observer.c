@@ -28,8 +28,12 @@
 #if MOTOR_OBSERVER_USE_CCM_RAM
 #if defined(__ARMCC_VERSION) && (__ARMCC_VERSION >= 6010050u)
 #define MOTOR_OBS_CCM_BSS __attribute__((section(".bss.ccm_observer")))
-#else
+#elif defined(__ARMCC_VERSION)
 #define MOTOR_OBS_CCM_BSS __attribute__((section(".ccm_observer"), zero_init))
+#elif defined(__GNUC__)
+#define MOTOR_OBS_CCM_BSS __attribute__((section(".ccm_observer")))
+#else
+#define MOTOR_OBS_CCM_BSS
 #endif
 #else
 #define MOTOR_OBS_CCM_BSS
