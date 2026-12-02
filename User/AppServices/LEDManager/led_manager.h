@@ -17,11 +17,11 @@
  * @note        分层: led_manager(业务层) → dev_led(设备对象) → drv_gpio
  *              读取 motor_loop_get()->sys.top_state 决定灯效, 按板级 LED 硬件分两路:
  *              单色板 USE_DEV_LED (V1: LED1红=故障, LED2绿=运行状态):
- *                LED1: FAULT 常亮 / SAFETY+BOOTLOADER 快闪 / 异常级降功率 慢闪 / 其他常灭
+ *                LED1: FAULT 常亮 / SAFETY+BOOTLOADER 快闪 / 异常级活动 慢闪 / 其他常灭
  *                LED2: RUN 常亮 / INIT+IDLE+READY+CONFIG 慢闪 / CALIB+BOOTLOADER 快闪 / 其他常灭
  *              RGB板 USE_DEV_RGB_LED (SFOC_V2: 单颗 RGB 合并故障+状态语义):
  *                FAULT 红常亮 / SAFETY+BOOTLOADER 红快闪 / RUN 绿常亮 / CALIB 蓝快闪
- *                / INIT+IDLE+READY+CONFIG 绿慢闪 / 异常级降功率 黄慢闪
+ *                / INIT+IDLE+READY+CONFIG 绿慢闪 / 异常级活动 黄慢闪
  *              两宏同时定义时按单色板处理
  */
 #ifndef __LED_MANAGER_H__

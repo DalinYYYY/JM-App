@@ -95,14 +95,14 @@ static void test_thermal_bands(void)
     slow(140.0f, 25.0f, 0.0f, 1u);
     assert(fault_mgr_get_derate() == 1.0f);
     slow(140.1f, 25.0f, 0.0f, 1u);
-    assert(active(FAULT_IDX_WINDING_HOT) && fault_mgr_get_derate() == 0.5f);
+    assert(active(FAULT_IDX_WINDING_HOT) && fault_mgr_get_derate() == 1.0f);
     for (unsigned i = 0; i < 100u; ++i) {
         slow(i % 2 ? 139.9f : 140.1f, 25.0f, 0.0f, 1u);
-        assert(fault_mgr_get_derate() == 0.5f);
+        assert(active(FAULT_IDX_WINDING_HOT));
     }
     slow(120.0f, 25.0f, 0.0f, 1u);
     fault_mgr_clear(FAULT_CLEAR_LATCHED | FAULT_CLEAR_HISTORY);
-    assert(active(FAULT_IDX_WINDING_HOT) && fault_mgr_get_derate() == 0.5f);
+    assert(active(FAULT_IDX_WINDING_HOT) && fault_mgr_get_derate() == 1.0f);
     slow(119.9f, 25.0f, 0.0f, 1u);
     assert(!active(FAULT_IDX_WINDING_HOT) && fault_mgr_get_derate() == 1.0f);
     slow(130.1f, 25.0f, 0.0f, 1u);
@@ -113,11 +113,11 @@ static void test_thermal_bands(void)
     assert(!active(FAULT_IDX_MOTOR_TEMP_WARN));
 
     slow(25.0f, 85.1f, 0.0f, 1u);
-    assert(active(FAULT_IDX_FET_OVER_TEMP) && fault_mgr_get_derate() == 0.5f);
+    assert(active(FAULT_IDX_FET_OVER_TEMP) && fault_mgr_get_derate() == 1.0f);
     slow(25.0f, 65.0f, 0.0f, 1u);
     assert(active(FAULT_IDX_FET_OVER_TEMP));
     slow(25.0f, 64.9f, 0.0f, 1u);
-    assert(fault_mgr_get_derate() == 1.0f);
+    assert(!active(FAULT_IDX_FET_OVER_TEMP) && fault_mgr_get_derate() == 1.0f);
     slow(25.0f, 75.1f, 0.0f, 1u);
     assert(active(FAULT_IDX_FET_TEMP_WARN));
     slow(25.0f, 70.0f, 0.0f, 1u);
@@ -140,6 +140,7 @@ static void test_ibus_timing_and_bands(void)
 {
     for (int sign = -1; sign <= 1; sign += 2) {
         reset();
+        run_mode(RUN_STATE_CURRENT, REF_CTRL_CURRENT, 4.0f);
         unsigned confirm = (unsigned)(g_fault_mgr.cfg.ibus_cont_time_s /
                                       ((float)THREAD_DELAY_PERIOD * 0.001f));
         slow(25.0f, 25.0f, sign * 16.0f, confirm - 1u);
@@ -147,11 +148,11 @@ static void test_ibus_timing_and_bands(void)
         slow(25.0f, 25.0f, sign * 15.0f, 1u);
         assert(g_fault_mgr.ibus_cont_cycles == 0u);
         slow(25.0f, 25.0f, sign * 16.0f, confirm - 1u);
-        assert(fault_mgr_get_derate() == 1.0f);
+        assert(!active(FAULT_IDX_IBUS_CONT));
         slow(25.0f, 25.0f, sign * 16.0f, 1u);
-        assert(active(FAULT_IDX_IBUS_CONT) && fault_mgr_get_derate() == 0.5f);
+        assert(active(FAULT_IDX_IBUS_CONT) && fault_mgr_get_derate() == 1.0f);
         slow(25.0f, 25.0f, sign * 14.9f, confirm * 2u);
-        assert(g_fault_mgr.ibus_cont_cycles == 0u && fault_mgr_get_derate() == 0.5f);
+        assert(g_fault_mgr.ibus_cont_cycles == 0u && active(FAULT_IDX_IBUS_CONT));
         slow(25.0f, 25.0f, sign * 12.0f, 1u);
         fault_mgr_clear(FAULT_CLEAR_LATCHED);
         assert(active(FAULT_IDX_IBUS_CONT));
@@ -159,14 +160,22 @@ static void test_ibus_timing_and_bands(void)
         assert(!active(FAULT_IDX_IBUS_CONT) && fault_mgr_get_derate() == 1.0f);
         slow(25.0f, 25.0f, sign * 16.0f, confirm - 1u);
         assert(!active(FAULT_IDX_IBUS_CONT));
-        slow(140.1f, 25.0f, sign * 16.0f, 1u);
+        slow(140.1f, 85.1f, sign * 16.0f, 1u);
         assert(active(FAULT_IDX_IBUS_CONT) && active(FAULT_IDX_WINDING_HOT));
-        slow(119.9f, 25.0f, sign * 14.0f, 1u);
-        assert(!active(FAULT_IDX_WINDING_HOT) && fault_mgr_get_derate() == 0.5f);
-        slow(119.9f, 25.0f, sign * 11.9f, 1u);
-        assert(fault_mgr_get_derate() == 1.0f);
+        assert(active(FAULT_IDX_FET_OVER_TEMP) && fault_mgr_get_derate() == 1.0f);
+        assert(g_fault_mgr.fault_latched == 0u && !fault_mgr_deny_enable());
+        assert(fault_mgr_active_count() == 5u && fault_mgr_history_count() == 5u);
+        assert(fault_mgr_get_top_fault() == FAULT_IBUS_CONT);
+        fault_check(&sys, true);
+        assert(sys.top_state == TOP_FSM_RUN);
+        assert(sys.motor.ref.ctrl_type == REF_CTRL_CURRENT && sys.motor.ref.iq == 4.0f);
+        slow(119.9f, 64.9f, sign * 14.0f, 1u);
+        assert(!active(FAULT_IDX_WINDING_HOT) && !active(FAULT_IDX_FET_OVER_TEMP));
+        assert(active(FAULT_IDX_IBUS_CONT) && fault_mgr_get_derate() == 1.0f);
+        slow(119.9f, 64.9f, sign * 11.9f, 1u);
+        assert(fault_mgr_active_count() == 0u && fault_mgr_history_count() == 5u);
     }
-    puts("PASS continuous 10s overcurrent confirmation, +/-15/12A recovery and independent overlapping derates");
+    puts("PASS continuous 10s overcurrent and thermal reports overlap without changing RUN/current; history survives recovery");
 }
 
 static void test_fault_stop_and_clear(void)
@@ -237,7 +246,7 @@ static void test_sensor_masks_and_policy(void)
     raw[PM_CH_TEMP_MOTOR] = 0u;
     slow(-40.0f, 25.0f, 0.0f, 1u);
     fault_mgr_clear(FAULT_CLEAR_LATCHED);
-    assert(active(FAULT_IDX_WINDING_HOT)); /* Bad samples cannot clear derating. */
+    assert(active(FAULT_IDX_WINDING_HOT)); /* Bad samples cannot clear the report. */
     slow(-40.0f, 25.0f, 0.0f, 100u / THREAD_DELAY_PERIOD);
     assert(active(FAULT_IDX_MOTOR_TEMP_SAMPLE) && sys.top_state == TOP_FSM_FAULT);
     process_ctrl_cmd(&sys, CONTROL_MODE_CLEAR_FAULT);
@@ -255,7 +264,8 @@ static void test_sensor_masks_and_policy(void)
     masks[0] &= ~(1ULL << FAULT_META_LEVEL_BIT(&fault_meta_table[FAULT_IDX_MOTOR_OVER_TEMP]));
     fault_mgr_set_enable_mask(masks);
     slow(170.0f, 25.0f, 0.0f, 1u);
-    assert(!active(FAULT_IDX_MOTOR_OVER_TEMP) && fault_mgr_get_derate() == 0.5f);
+    assert(!active(FAULT_IDX_MOTOR_OVER_TEMP) && active(FAULT_IDX_WINDING_HOT));
+    assert(fault_mgr_get_derate() == 1.0f);
     masks[1] = 0u;
     fault_mgr_set_enable_mask(masks);
     assert(!active(FAULT_IDX_WINDING_HOT) && fault_mgr_get_derate() == 1.0f);
@@ -312,9 +322,9 @@ static void test_macro_configuration(void)
     assert(motor_info_validate(&info) == 0);
     motor_profile_sync_fault_cfg_reload(&info);
     slow(140.1f, 25.0f, 0.0f, 1u);
-    assert(fault_mgr_get_derate() == 0.5f);
+    assert(active(FAULT_IDX_WINDING_HOT) && fault_mgr_get_derate() == 1.0f);
     slow(119.9f, 25.0f, 0.0f, 1u);
-    assert(fault_mgr_get_derate() == 1.0f);
+    assert(!active(FAULT_IDX_WINDING_HOT) && fault_mgr_get_derate() == 1.0f);
     puts("PASS macro-only margins: motor_info stays 114 fields/1024 bytes, 36-byte reserve and PIDs 145-147 unavailable");
 }
 

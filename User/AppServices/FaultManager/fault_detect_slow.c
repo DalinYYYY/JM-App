@@ -95,11 +95,11 @@ void fault_detect_slow(fault_mgr_t *fm)
 		                                 &fm->ntc_motor_bad_cycles);
 #endif /* USE_DEV_POWER_MONITOR */
 
-	/* ---- 驱动器温度两级: 0x3303 预警 / 0x3201 过温降功率 ---- */
+	/* ---- 驱动器温度两级: 0x3303 预警 / 0x3201 过温上报 ---- */
 	if (fet_sample_ok != 0u)
 	{
 		const float warn = cfg->temp_fet_over_d - cfg->temp_warn_offset_d;
-		/* 0x3201 过温降功率：冷却越过恢复线才恢复，区间内保持。 */
+		/* 0x3201 过温上报：冷却越过恢复线才解除，区间内保持活动。 */
 		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_FET_OVER_TEMP,
 			temp_fet > cfg->temp_fet_over_d,
 			temp_fet < cfg->temp_fet_over_d - FAULT_TEMP_HYST_D, temp_fet);
@@ -111,7 +111,7 @@ void fault_detect_slow(fault_mgr_t *fm)
 			temp_fet > cfg->temp_under_d + FAULT_TEMP_UNDER_HYST_D, temp_fet);
 	}
 
-	/* ---- 绕组三级: 0x4302 预警 / 0x4204 降功率 / 0x4101 故障渐停 ---- */
+	/* ---- 绕组三级: 0x4302 预警 / 0x4204 过热上报 / 0x4101 故障渐停 ---- */
 	if (motor_sample_ok != 0u)
 	{
 		const float warn = cfg->temp_motor_hot_d - cfg->temp_warn_offset_d;
@@ -156,8 +156,8 @@ void fault_detect_slow(fault_mgr_t *fm)
 			{
 				fm->ibus_cont_cycles = 0u;
 			}
-			/* 触发前必须连续超限满时长；触发后即使计时归零也保持降额，
-			 * 仅当电流绝对值低于独立恢复线才解除。正反向/回馈同样处理。 */
+			/* 连续超限满时长后上报。计时归零后记录仍保持活动，
+			 * 直到电流绝对值低于恢复线。正反向/回馈同样处理。 */
 			fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_IBUS_CONT,
 				fm->ibus_cont_cycles >= (uint32_t)(cfg->ibus_cont_time_s / FDET_SLOW_DT_S),
 				fdet_absf(ibus) < cfg->ibus_cont_A * (1.0f - FAULT_IBUS_CONT_HYST_RATIO), ibus);

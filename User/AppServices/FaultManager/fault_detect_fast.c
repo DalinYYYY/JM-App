@@ -353,7 +353,7 @@ void fault_detect_fast(fault_mgr_t *fm)
 		else
 			fault_mgr_internal_clear_idx(FAULT_IDX_SOFT_LIMIT);
 
-		/* 接近警告的码表动作为降功率；离开警告线后再退回一段才恢复。
+		/* 接近警告仅上报，离开警告线后再退回一段才解除。
 		 * 实际软限位钳制仍严格使用物理边界，允许反向退回。 */
 		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_NEAR_SOFT_LIMIT,
 			fb->pos > cfg->soft_limit_max_rad - warn_rad || fb->pos < cfg->soft_limit_min_rad + warn_rad,

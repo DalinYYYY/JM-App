@@ -54,7 +54,7 @@ static const fault_cfg_t s_cfg_default = {
 	.derate_severe = 0.5f,
 	.vbus_invalid_ms = 200u,
 	.enable_mask = {0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL},
-	/* 各级别按故障码表执行停机、降功率或记录动作 */
+	/* 各级别按故障码表执行动作 */
 	.action_policy = {0u, 0u, 0u},
 };
 

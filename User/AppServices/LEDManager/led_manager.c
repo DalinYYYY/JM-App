@@ -134,7 +134,7 @@ void led_manager_update(void)
 	dev_led_t *led2 = dev_led_get(LED_ID_2);
 	uint32_t now_ms = HAL_GetTick();
 
-	/* 异常级故障活动(降功率运行, 无故障级停机): LED1 慢闪提示 */
+	/* 异常级故障活动：LED1 慢闪提示 */
 	if (act_fault == LED_ACT_OFF)
 	{
 		uint32_t lv = fault_mgr_level_active();
@@ -274,7 +274,7 @@ void led_manager_update(void)
 	dev_rgb_led_t *rgb = dev_rgb_led_get(RGB_LED_ID_1);
 	uint32_t now_ms = HAL_GetTick();
 
-	/* 异常级故障活动(降功率运行, 无故障级停机): 黄色慢闪提示 */
+	/* 异常级故障活动：黄色慢闪提示 */
 	if (state != TOP_FSM_FAULT && state != TOP_FSM_SAFETY && state != TOP_FSM_BOOTLOADER)
 	{
 		uint32_t lv = fault_mgr_level_active();

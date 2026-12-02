@@ -200,14 +200,14 @@ extern "C"
 		int32_t position_following_error_p; /* 位置跟随误差保护 (P)  [位置跟随误差保护阈值(编码器计数)] */
 		int32_t pos_limit_min;              /* 位置下限 (P)  [硬件位置下限] */
 		int32_t pos_limit_max;              /* 位置上限 (P)  [硬件位置上限] */
-		float ov_mid_v;                     /* 中度过压阈值 (V)  [超过此值且低于故障阈值触发中度过压(异常级降功率)] */
-		float uv_mid_v;                     /* 中度欠压阈值 (V)  [低于此值且高于故障阈值触发中度欠压] */
+		float ov_mid_v;                     /* 中度过压阈值 (V)  [中度过压仅上报(检测预留)] */
+		float uv_mid_v;                     /* 中度欠压阈值 (V)  [中度欠压仅上报(检测预留)] */
 		float ibus_over_A;                  /* 母线过流阈值 (A)  [母线电流瞬时过流(故障级停机)] */
-		float ibus_cont_A;                  /* 持续过流阈值 (A)  [母线电流持续过流(异常级降功率)] */
+		float ibus_cont_A;                  /* 持续过流阈值 (A)  [母线电流持续过流时上报(异常级)] */
 		float ibus_cont_time_s;             /* 持续过流时长 (s)  [持续过流判定时间] */
-		float temp_fet_over_d;              /* 驱动器过温阈值 (℃)  [驱动器过温降功率(异常级)] */
-		float temp_motor_over_d;            /* 绕组过热故障阈值 (℃)  [绕组故障级过热 按缓启动渐停并锁存 应高于绕组过热降功率阈值] */
-		float temp_motor_hot_d;             /* 绕组过热阈值 (℃)  [绕组过热降功率(异常级)] */
+		float temp_fet_over_d;              /* 驱动器过温阈值 (℃)  [驱动器过温时上报(异常级)] */
+		float temp_motor_over_d;            /* 绕组过热故障阈值 (℃)  [绕组故障级过热时渐停并锁存 应高于绕组过热上报阈值] */
+		float temp_motor_hot_d;             /* 绕组过热阈值 (℃)  [绕组过热时上报(异常级)] */
 		float temp_under_d;                 /* 低温阈值 (℃)  [低于此值禁止使能(预热解除)] */
 		uint32_t mask_critical1;            /* 故障级使能掩码低32位  [故障级检测使能掩码 bit0-31 与mask_critical2合成64bit 非0=启用] */
 		uint32_t mask_critical2;            /* 故障级使能掩码高32位  [故障级检测使能掩码 bit32-63 与mask_critical1合成64bit 非0=启用] */
