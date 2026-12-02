@@ -1,4 +1,12 @@
+from pyocd.core.target import Target
 from pyocd.gdbserver.gdbserver import GDBServer
+
+
+def did_reset(core, reset_type):
+    if reset_type is Target.ResetType.SYSRESETREQ and session.command in ("flash", "load"):
+        core.resume()
+        # Keep the firmware's DWT trace enabled when closing the session.
+        session.options.set("resume_on_disconnect", False)
 
 
 def report_gdb_ready(notification):

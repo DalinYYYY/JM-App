@@ -291,29 +291,15 @@ targets:
         options:
           version: 4
           afterBuildTasks: []
-          asm-compiler:
-            execute-only-code: false
-            no-warnings: false
-            read-only-position-independent: false
-            read-write-position-independent: false
-            split-load-and-store-multiple: false
-            thumb-mode: false
+          asm-compiler: {}
           beforeBuildTasks: []
           c/cpp-compiler:
             CXX_FLAGS: --diag_suppress=1 --diag_suppress=1295
             C_FLAGS: --diag_suppress=1 --diag_suppress=1295
             c99-mode: true
-            enum-container-always-int: false
-            execute-only-code: false
-            gnu-extensions: false
             one-elf-section-per-function: true
             optimization: level-2
-            optimize-for-time: false
-            plain-char-is-signed: false
-            read-only-position-independent: false
-            read-write-position-independent: false
-            split-load-and-store-multiple: false
-            strict-ANSI-C: false
+            optimize-for-time: true
             warnings: all-warnings
           global:
             output-debug-info: enable
@@ -321,10 +307,7 @@ targets:
           linker:
             $outputTaskExcludes:
               - .bin
-            not-search-std-libs: false
             output-format: elf
-            read-only-position-independent: false
-            read-write-position-independent: false
         scatterFilePath: ../MDK-ARM/stm32g474xx_flash.sct
         storageLayout:
           RAM: []
@@ -335,7 +318,7 @@ targets:
         baseAddr: "0x08000000"
         bin: ""
         config: .eide/v2_ac5.pyocd.yaml
-        otherCmds: --pack C:/APP/Code/MDK/PACK/.Download/Keil.STM32G4xx_DFP.2.2.0.pack -e sector
+        otherCmds: --project "D:/AAWorkSpace/001_JointMotor/SW/JointMotor/Board/V2/EIDE_AC5" --pack C:/APP/Code/MDK/PACK/.Download/Keil.STM32G4xx_DFP.2.2.0.pack -e sector --no-wait
         speed: "1000000"
         targetName: stm32g474cetx
     uploader: pyOCD
