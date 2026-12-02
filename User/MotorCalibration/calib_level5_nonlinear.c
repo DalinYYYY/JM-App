@@ -44,8 +44,11 @@ static struct
 	float cog_acc_f[COGGING_TABLE_N];    /* 正转 bin 电流累加 */
 	float cog_acc_r[COGGING_TABLE_N];    /* 反转 bin 电流累加 */
 	uint16_t cog_cnt_f[COGGING_TABLE_N]; /* 正转 bin 样本数 */
-	uint16_t cog_cnt_r[COGGING_TABLE_N]; /* 反转 bin 样本数 */
-	int16_t cog_table[COGGING_TABLE_N];  /* 合成表(mA) */
+	union
+	{
+		uint16_t reverse_count[COGGING_TABLE_N];
+		int16_t table_ma[COGGING_TABLE_N];
+	} cog_work; /* 合成表复用已结算的反转计数。 */
 	pid_param_t cog_pid[4];               /* 本地 PI/外环副本，不改动运行期参数 */
 	pid_state_t cog_ps[4];               /* 独立状态，不改运行期三环 */
 	float cog_mech_prev, cog_pos, cog_target;
@@ -393,10 +396,11 @@ static calib_state_e cog_finish(const calib_io_t *io)
 	float mean = 0.0f, diff = 0.0f;
 	for (uint16_t i = 0u; i < COGGING_TABLE_N; i++)
 	{
-		if (s_l5.cog_cnt_f[i] == 0u || s_l5.cog_cnt_r[i] == 0u)
+		uint16_t reverse_count = s_l5.cog_work.reverse_count[i];
+		if (s_l5.cog_cnt_f[i] == 0u || reverse_count == 0u)
 			return cog_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_COG_BIN_MISSING);
 		float f = s_l5.cog_acc_f[i] / (float)s_l5.cog_cnt_f[i];
-		float r = s_l5.cog_acc_r[i] / (float)s_l5.cog_cnt_r[i];
+		float r = s_l5.cog_acc_r[i] / (float)reverse_count;
 		s_l5.cog_acc_f[i] = 0.5f * (f + r);
 		mean += s_l5.cog_acc_f[i];
 		diff += 0.5f * (f - r);
@@ -411,10 +415,10 @@ static calib_state_e cog_finish(const calib_io_t *io)
 			0.25f * s_l5.cog_acc_f[next] - mean) * 1000.0f;
 		if (!isfinite(ma) || fabsf(ma) > CALIB_CFG_L5_COG_TABLE_MA_MAX || !isfinite(diff))
 			return cog_fail(CALIB_FAIL_OUT_OF_RANGE, CALIB_DETAIL_NONE);
-		s_l5.cog_table[i] = (int16_t)(ma >= 0.0f ? ma + 0.5f : ma - 0.5f);
+		s_l5.cog_work.table_ma[i] = (int16_t)(ma >= 0.0f ? ma + 0.5f : ma - 0.5f);
 	}
 	cog_restore(io);
-	cogging_comp_request_write_ex(s_l5.cog_table, s_l5.cog_method,
+	cogging_comp_request_write_ex(s_l5.cog_work.table_ma, s_l5.cog_method,
 		(uint16_t)(fminf(diff, 65535.0f) + 0.5f));
 	/* Review clients keep the previous table and settings until explicit acceptance. */
 	if (!cogging_comp_review_pending())
@@ -458,7 +462,7 @@ static calib_state_e poll_cogging(void)
 		memset(s_l5.cog_acc_f, 0, sizeof(s_l5.cog_acc_f));
 		memset(s_l5.cog_acc_r, 0, sizeof(s_l5.cog_acc_r));
 		memset(s_l5.cog_cnt_f, 0, sizeof(s_l5.cog_cnt_f));
-		memset(s_l5.cog_cnt_r, 0, sizeof(s_l5.cog_cnt_r));
+		memset(s_l5.cog_work.reverse_count, 0, sizeof(s_l5.cog_work.reverse_count));
 		s_l5.cog_pos = mech * COG_RAD_PER_DEG;
 		s_l5.cog_target = s_l5.cog_pos;
 		s_l5.cog_mech_prev = mech;
@@ -598,7 +602,7 @@ static calib_state_e poll_cogging(void)
 	{
 		uint16_t i = s_l5.cog_index;
 		float *acc = dir > 0 ? s_l5.cog_acc_f : s_l5.cog_acc_r;
-		uint16_t *cnt = dir > 0 ? s_l5.cog_cnt_f : s_l5.cog_cnt_r;
+		uint16_t *cnt = dir > 0 ? s_l5.cog_cnt_f : s_l5.cog_work.reverse_count;
 		if (fabsf(s_l5.cog_target - s_l5.cog_pos) < CALIB_CFG_L5_COG_POINT_ERR_BINS * COG_BIN_RAD &&
 		    fabsf(speed) < CALIB_CFG_L5_COG_POINT_SPEED_RAD_S)
 		{
@@ -679,7 +683,7 @@ static calib_state_e poll_cogging(void)
 		uint16_t i = (uint16_t)(mech * ((float)COGGING_TABLE_N / 360.0f));
 		if (i >= COGGING_TABLE_N) i = 0u;
 		if (dir > 0) { s_l5.cog_acc_f[i] += sample_iq; s_l5.cog_cnt_f[i]++; }
-		else { s_l5.cog_acc_r[i] += sample_iq; s_l5.cog_cnt_r[i]++; }
+		else { s_l5.cog_acc_r[i] += sample_iq; s_l5.cog_work.reverse_count[i]++; }
 	}
 	calib_mgr_set_progress_ratio((dir > 0 ? 0.0f : CALIB_CFG_L5_COG_ROUND_SKIP + CALIB_CFG_L5_COG_ROUND_SCAN) +
 		CALIB_CFG_L5_COG_ROUND_SKIP + fminf(fmaxf(s_l5.cog_travel / COG_TAU, 0.0f), CALIB_CFG_L5_COG_ROUND_SCAN),
