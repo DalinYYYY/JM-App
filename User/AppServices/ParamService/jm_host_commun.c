@@ -88,18 +88,24 @@ static uint8_t jm_host_commun_telemetry_due(uint32_t *last_ms, uint32_t now_ms, 
  * @brief 按订阅位序将反馈序列化为小端遥测载荷。
  * @param mask : 订阅分组位掩码，位序见 jm_telemetry_bit_e。
  * @param fb : 已采集的反馈，调用方保证非空。
- * @param o : 输出载荷缓冲，须容纳所选分组和 2 字节掩码。
- * @return : 已写入的载荷字节数。
+ * @param o : 输出载荷缓冲。
+ * @param capacity : 输出缓冲字节数。
+ * @return : 已写入的载荷字节数，容量不足返回 0。
  */
-static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t *fb, uint8_t *o)
+static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t *fb,
+	uint8_t *o, uint16_t capacity)
 {
 	uint16_t n = 0;
 
+	if (capacity < 2u)
+		return 0u;
 	jm_wr_u16(&o[n], mask);
 	n += 2;                    /* 帧头: 订阅掩码 */
 
 	if (mask & JM_TLM_POS_VEL) /* pos,vel  8B */
 	{
+		if (n + 8u > capacity)
+			return 0u;
 		jm_wr_f32(&o[n], fb->pos);
 		n += 4;
 		jm_wr_f32(&o[n], fb->vel);
@@ -107,6 +113,8 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 	}
 	if (mask & JM_TLM_DQ) /* id,iq  8B */
 	{
+		if (n + 8u > capacity)
+			return 0u;
 		jm_wr_f32(&o[n], fb->id);
 		n += 4;
 		jm_wr_f32(&o[n], fb->iq);
@@ -114,6 +122,8 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 	}
 	if (mask & JM_TLM_PHASE) /* ia,ib,ic  12B */
 	{
+		if (n + 12u > capacity)
+			return 0u;
 		jm_wr_f32(&o[n], fb->ia);
 		n += 4;
 		jm_wr_f32(&o[n], fb->ib);
@@ -123,6 +133,8 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 	}
 	if (mask & JM_TLM_BUS) /* vbus,ibus,power  12B */
 	{
+		if (n + 12u > capacity)
+			return 0u;
 		jm_wr_f32(&o[n], fb->vbus);
 		n += 4;
 		jm_wr_f32(&o[n], fb->ibus);
@@ -132,6 +144,8 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 	}
 	if (mask & JM_TLM_TEMP) /* tempFet,tempMotor  8B */
 	{
+		if (n + 8u > capacity)
+			return 0u;
 		jm_wr_f32(&o[n], fb->temp_fet);
 		n += 4;
 		jm_wr_f32(&o[n], fb->temp_motor);
@@ -139,6 +153,8 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 	}
 	if (mask & JM_TLM_MULTITURN) /* multiturn(u32),single(f32)  8B */
 	{
+		if (n + 8u > capacity)
+			return 0u;
 		jm_wr_u32(&o[n], (uint32_t)fb->multiturn);
 		n += 4;
 		jm_wr_f32(&o[n], fb->single);
@@ -146,11 +162,15 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 	}
 	if (mask & JM_TLM_TORQUE) /* torque  4B */
 	{
+		if (n + 4u > capacity)
+			return 0u;
 		jm_wr_f32(&o[n], fb->torque);
 		n += 4;
 	}
 	if (mask & JM_TLM_FAULT) /* fault(u32),warn(u32)  8B */
 	{
+		if (n + 8u > capacity)
+			return 0u;
 		jm_wr_u32(&o[n], fb->fault_mask);
 		n += 4;
 		jm_wr_u32(&o[n], fb->warn_mask);
@@ -158,6 +178,8 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 	}
 	if (mask & JM_TLM_STATE) /* topFsm,runState,ctrlMode,enable(u8)  4B */
 	{
+		if (n + 4u > capacity)
+			return 0u;
 		o[n++] = fb->top_fsm;
 		o[n++] = fb->run_state;
 		o[n++] = fb->ctrl_mode;
@@ -165,6 +187,8 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 	}
 	if (mask & JM_TLM_CURRENT_TARGET) /* idRef,iqRef  8B */
 	{
+		if (n + 8u > capacity)
+			return 0u;
 		jm_wr_f32(&o[n], fb->id_ref);
 		n += 4;
 		jm_wr_f32(&o[n], fb->iq_ref);
@@ -172,6 +196,8 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 	}
 	if (mask & JM_TLM_MOTION_TARGET) /* velRef,posRef  8B */
 	{
+		if (n + 8u > capacity)
+			return 0u;
 		jm_wr_f32(&o[n], fb->vel_ref);
 		n += 4;
 		jm_wr_f32(&o[n], fb->pos_ref);
@@ -179,6 +205,8 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 	}
 	if (mask & JM_TLM_CYCLIC) /* fixed 14B; DEBUG always follows all fixed groups */
 	{
+		if (n + 14u > capacity)
+			return 0u;
 		const motor_cyclic_link_t *link = &motor_loop_get()->cyclic_link;
 		uint32_t age = motor_cyclic_is_active(link) ? (uint32_t)(HAL_GetTick() - link->last_rx_ms) : 0u;
 		o[n++] = link->state;
@@ -192,6 +220,8 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 	}
 	if (mask & JM_TLM_DEBUG) /* jm_dbg[JM_DBG_CH](f32)  N*4B */
 	{
+		if (n + JM_DBG_CH * 4u > capacity)
+			return 0u;
 #if JM_DEBUG_DWT_ISR_TRACE
 		dev_dwt_isr_trace_export(jm_dbg);
 #endif
@@ -221,7 +251,7 @@ static volatile uint32_t s_rx_timeout_count = 0;
 static void commun_uart_push_telemetry(dev_commun_uart_t *dev)
 {
 	jm_feedback_t fb;
-	uint8_t o[2 + 96 + JM_DBG_CH * 4]; /* mask(2) + 固定遥测组 + 调试通道 */
+	uint8_t o[JM_PAYLOAD_MAX];
 	uint16_t mask;
 	uint16_t n;
 
@@ -235,8 +265,9 @@ static void commun_uart_push_telemetry(dev_commun_uart_t *dev)
 		return;
 	}
 
-	n = jm_host_commun_pack_telemetry(mask, &fb, o);
-	dev->report(dev, JM_CMD_TELEMETRY, o, n);
+	n = jm_host_commun_pack_telemetry(mask, &fb, o, sizeof(o));
+	if (n != 0u)
+		dev->report(dev, JM_CMD_TELEMETRY, o, n);
 }
 
 /* ---------------- 调试通道绑定 ---------------- */
@@ -428,12 +459,13 @@ void jm_host_commun_can_process(void)
 	else if (jm_host_commun_telemetry_due(&telemetry_last_ms, now_ms, jm_app_telemetry_period_ms()))
 	{
 		jm_feedback_t fb;
-		uint8_t o[2 + 96 + JM_DBG_CH * 4]; /* mask(2) + 固定遥测组 + 调试通道 */
+		uint8_t o[JM_PAYLOAD_MAX];
 		uint16_t mask = jm_app_telemetry_mask();
 		if (mask != 0u && jm_app_get_feedback(&fb) == JM_ERR_OK)
 		{
-			uint16_t n = jm_host_commun_pack_telemetry(mask, &fb, o);
-			dev_commun_can.report(&dev_commun_can, JM_CMD_TELEMETRY, o, n);
+			uint16_t n = jm_host_commun_pack_telemetry(mask, &fb, o, sizeof(o));
+			if (n != 0u)
+				dev_commun_can.report(&dev_commun_can, JM_CMD_TELEMETRY, o, n);
 		}
 	}
 #if !defined(USE_DEV_COMMUN_UART)
