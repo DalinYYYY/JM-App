@@ -239,22 +239,21 @@ int drv_uart_dma_recv(usartNumber_e uart, uint8_t *data, uint16_t len)
 /*************************************** DMA+IDLE：不定长接收 ***************************************/
 
 static idleData_t dam_rx[DRV_UART_NUMBER_MAX];
-static uint8_t s_idle_rx_buf[DRV_UART_NUMBER_MAX][DMA_IDLE_LEN];
 
 /**
- * @brief       创建空闲中断不定长接收并启动(内部malloc缓存)
+ * @brief       绑定接收缓冲并启动空闲中断和环形 DMA。
  */
-int usart_idle_init(usartNumber_e uart, uint16_t len)
+int usart_idle_init(usartNumber_e uart, uint8_t *buffer, uint16_t len)
 {
 	UART_HandleTypeDef *handle;
 	HAL_StatusTypeDef hal_ret;
 
-	if (uart >= DRV_UART_NUMBER_MAX || len == 0u || len > DMA_IDLE_LEN)
+	if (uart >= DRV_UART_NUMBER_MAX || buffer == NULL || len == 0u || len > DMA_IDLE_LEN)
 	{
 		return DRV_ERROR;
 	}
 
-	dam_rx[uart].p = s_idle_rx_buf[uart];
+	dam_rx[uart].p = buffer;
 	dam_rx[uart].max = len;
 	dam_rx[uart].len = 0;
 	dam_rx[uart].read_pos = 0;
@@ -457,12 +456,13 @@ const idleData_t *usart_idle_get_status(usartNumber_e uart)
 void usart_idle_test(void)
 {
 	static int en = 0;
+	static uint8_t rx_dma[32];
 	uint16_t rx_len = 0;
-	uint8_t buf[32] = {0};
+	uint8_t buf[sizeof(rx_dma)] = {0};
 
 	if (en == 0)
 	{
-		usart_idle_init(DRV_UART1, 32);
+		usart_idle_init(DRV_UART1, rx_dma, sizeof(rx_dma));
 		en = 1;
 	}
 	else

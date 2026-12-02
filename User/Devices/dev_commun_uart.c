@@ -79,7 +79,7 @@ static int dev_commun_uart_start(struct dev_commun_uart *pobj)
 		pobj->last_error = -1;
 		return DEV_ERROR;
 	}
-	if (usart_idle_init(pobj->uart, DEV_JM_UART_RX_BUF_SIZE) != DRV_EOK)
+	if (usart_idle_init(pobj->uart, pobj->rx_dma, sizeof(pobj->rx_dma)) != DRV_EOK)
 	{
 		pobj->start_fail_count++;
 		pobj->last_error = -2;
