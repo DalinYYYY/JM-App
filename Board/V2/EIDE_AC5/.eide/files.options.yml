@@ -16,5 +16,10 @@
 version: "2.1"
 options:
     V2_AC5:
-        files: {}
+        files:
+            '**/*.c': '-DJM_DWT_PROBE_DEFAULT=2'
+            '**/control_irq.c': '-DJM_DEBUG_DWT_ISR_TRACE=1'
+            '**/dev_dwt_counter.c': '-DJM_DEBUG_DWT_ISR_TRACE=1'
+            '**/jm_host_commun.c': '-DJM_DEBUG_DWT_ISR_TRACE=1'
+            '**/jm_proto_ops.c': '-DJM_DEBUG_DWT_ISR_TRACE=1'
         virtualPathFiles: {}

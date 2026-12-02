@@ -25,6 +25,10 @@
 #include "motor_observer.h"
 #include "motor_loop.h"    /* motor_loop_get: 调试通道观测 sys.motor 内部量 */
 #include "main.h" /* HAL_GetTick: cyclic telemetry age on either transport */
+#if JM_DEBUG_DWT_TIMING
+#include "dev_dwt_counter.h"
+typedef char dwt_debug_channels_fit[(SYS_TIMER_RECORD_MAX_INDEX <= JM_DBG_CH) ? 1 : -1];
+#endif
 #if defined(USE_DEV_COMMUN_UART)
 #include "dev_commun_uart.h"
 #endif
@@ -188,6 +192,9 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 	}
 	if (mask & JM_TLM_DEBUG) /* jm_dbg[JM_DBG_CH](f32)  N*4B */
 	{
+#if JM_DEBUG_DWT_ISR_TRACE
+		dev_dwt_isr_trace_export(jm_dbg);
+#endif
 		uint8_t i;
 		for (i = 0; i < JM_DBG_CH; i++)
 		{
@@ -236,8 +243,15 @@ static void commun_uart_push_telemetry(dev_commun_uart_t *dev)
 /** @brief 将控制及通信观测量映射到上位机调试通道。 */
 static void jm_host_commun_update_debug(void)
 {
-	motor_observer_snapshot_t obs;
+#if !JM_DEBUG_DWT_ISR_TRACE
 	uint8_t i;
+#if JM_DEBUG_DWT_TIMING
+	/* 控制中断更新各槽位，通信线程逐通道读取最近一次测量。 */
+	const volatile float *duration_us = dwt_timer.duration_us;
+	for (i = 0u; i < SYS_TIMER_RECORD_MAX_INDEX; ++i)
+		jm_dbg[i] = duration_us[i];
+#else
+	motor_observer_snapshot_t obs;
 	/* 保留最近完整帧；重试失败时不能把旧电流与另一拍新电压拼成假关联。 */
 	if (motor_observer_snapshot_read(&obs) != 0)
 		return;
@@ -259,6 +273,8 @@ static void jm_host_commun_update_debug(void)
 	/* Keep raw readings and validity beside the same-frame FOC voltage data. */
 	for (i = 0u; i < 16u; ++i)
 		jm_dbg[16u + i] = obs.sample_diag[i];
+#endif
+#endif
 }
 
 /* ---------------- 对外接口 ---------------- */
@@ -316,7 +332,7 @@ void jm_host_commun_process(void)
 	jm_app_pid_debug_poll();
 	jm_app_soft_reset_poll();
 
-	/* 刷新调试通道: 从 motor_state 快照填充 jm_dbg[] */
+	/* 刷新 jm_dbg[]，供查询与主动遥测共用。 */
 	jm_host_commun_update_debug();
 
 	/* 取空闲突发数据喂协议栈, 自动完成命令分发与应答 */

@@ -136,15 +136,22 @@ void motor_virtual_loop(void)
 {
 	// 在使用虚拟电机时，三环控制在中断里执行，主循环无需调用
 #if (MOTOR_LOOP_ENABLE_DEV_DRIVER == 0u)
-	dev_dwt_counter_stop(SYS_TIMER_RECORD_IRQ_CYCLE); /* 测量电流环周期 */
-	dev_dwt_counter_start(SYS_TIMER_RECORD_IRQ_CYCLE);
-
-	dev_dwt_counter_start(SYS_TIMER_RECORD_IRQ_TOTAL); /* 测量 ISR 总耗时 */
+#if JM_DWT_PROBE_MODE == JM_DWT_PROBE_TOTAL
+	const uint32_t irq_start = drv_dwt_timer_get_ticks();
+#else
+	DEV_DWT_IRQ_STOP(SYS_TIMER_RECORD_IRQ_CYCLE); /* 测量电流环周期 */
+	DEV_DWT_IRQ_START(SYS_TIMER_RECORD_IRQ_CYCLE);
+	DEV_DWT_IRQ_START(SYS_TIMER_RECORD_IRQ_TOTAL); /* 测量 ISR 总耗时 */
+#endif
 
 	// 三环控制入口（电流10kHz / 速度2kHz / 位置1kHz 分频）
 	motor_loop_isr();
 	motor_observer_on_control_isr(motor_loop_get());
 
-	dev_dwt_counter_stop(SYS_TIMER_RECORD_IRQ_TOTAL);
+#if JM_DWT_PROBE_MODE == JM_DWT_PROBE_TOTAL
+	dev_dwt_counter_record_irq(irq_start, drv_dwt_timer_get_ticks());
+#else
+	DEV_DWT_IRQ_STOP(SYS_TIMER_RECORD_IRQ_TOTAL);
+#endif
 #endif
 }

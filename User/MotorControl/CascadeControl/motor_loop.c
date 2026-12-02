@@ -332,26 +332,26 @@ void motor_loop_isr(void)
 	// 每拍必须无条件刷新: step1 的 ELE_VEL/ALL 解算传入的是 mp->mechanical_angle
 	// (motion_param 内部缓存的上拍值), 依赖本拍此处写入最新编码器角度,
 	// 跳过刷新会导致 vel/pos 拍电角度滞后一拍(高速时>25°电角度错位, FOC失控过流)
-	dev_dwt_counter_start(SYS_TIMER_RECORD_ENC_UPDATE); /* step0: 编码器+电角度 */
+	DEV_DWT_MODULE_START(SYS_TIMER_RECORD_ENC_UPDATE); /* step0: 编码器+电角度 */
 	m->motor.encoder.update(&m->motor.encoder);
 	m->motor.motor_param.update(&m->motor.motor_param, MOTION_TYPE_ELE_RADIAN, m->motor.encoder.mechanical_angle);
-	dev_dwt_counter_stop(SYS_TIMER_RECORD_ENC_UPDATE);
+	DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_ENC_UPDATE);
 
 	// step1: 解算运动反馈（使用本拍刷新的角度）
-	dev_dwt_counter_start(SYS_TIMER_RECORD_FB_SOLVE); /* step1: 反馈解算 */
+	DEV_DWT_MODULE_START(SYS_TIMER_RECORD_FB_SOLVE); /* step1: 反馈解算 */
 	motor_loop_update_feedback(m, &fb, vel_tick, pos_tick);
-	dev_dwt_counter_stop(SYS_TIMER_RECORD_FB_SOLVE);
+	DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_FB_SOLVE);
 
 	// step2: 状态机生成参考输出 motor.ref（含模式管理与平滑过渡）
 	// 故障检测错峰: NaN 发散每拍, 电气类全量检测仅 fault_tick 拍(1kHz)
 	// 遥测同步降频: sync_state 仅 sync_tick 拍(1kHz), 指令路径仍即时同步
-	dev_dwt_counter_start(SYS_TIMER_RECORD_FSM_RUN); /* step2: 状态机 */
+	DEV_DWT_MODULE_START(SYS_TIMER_RECORD_FSM_RUN); /* step2: 状态机 */
 	// 周期同步邮箱取最新值与超时处理，再进入状态机参考生成
 	motor_cyclic_step(&m->cyclic_link, &m->sys, HAL_GetTick());
 	motor_control_loop(&m->sys, fault_tick);
 	if (sync_tick)
 		motor_loop_sync_state(m);
-	dev_dwt_counter_stop(SYS_TIMER_RECORD_FSM_RUN);
+	DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_FSM_RUN);
 
 #if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(USE_DEV_POWER_MONITOR)
 	if (synth_ibus && m->sys.top_state != TOP_FSM_RUN && m->sys.top_state != TOP_FSM_CALIB)
@@ -405,9 +405,9 @@ void motor_loop_isr(void)
 		m->out.id_ref = 0.0f;
 		m->out.iq_ref = 0.0f;
 		/* IDLE 直通：cur_loop_run 内部检测 ctrl_type==IDLE 后 PWM 置零 */
-		dev_dwt_counter_start(SYS_TIMER_RECORD_CUR_TOTAL);
+		DEV_DWT_MODULE_START(SYS_TIMER_RECORD_CUR_TOTAL);
 		cur_loop_run(&m->current, &m->sys.motor.ref, &m->out);
-		dev_dwt_counter_stop(SYS_TIMER_RECORD_CUR_TOTAL);
+		DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_CUR_TOTAL);
 		return;
 	}
 
@@ -440,23 +440,23 @@ void motor_loop_isr(void)
 	// step3: 位置环（分频）——仅 POSITION 模式需要
 	if (pos_tick && m->sys.motor.ref.ctrl_type == REF_CTRL_POSITION)
 	{
-		dev_dwt_counter_start(SYS_TIMER_RECORD_POS_LOOP); /* step3: 位置环 */
+		DEV_DWT_MODULE_START(SYS_TIMER_RECORD_POS_LOOP); /* step3: 位置环 */
 		cascade_control_run_position(&m->cascade, &motor_ref, &fb);
-		dev_dwt_counter_stop(SYS_TIMER_RECORD_POS_LOOP);
+		DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_POS_LOOP);
 	}
 
 	// step4: 速度环 + 入环分发（分频）——跳过 VOLTAGE/DUTY/IDLE 直通模式
 	if (vel_tick && m->sys.motor.ref.ctrl_type >= REF_CTRL_CURRENT)
 	{
-		dev_dwt_counter_start(SYS_TIMER_RECORD_VEL_LOOP); /* step4: 速度环 */
+		DEV_DWT_MODULE_START(SYS_TIMER_RECORD_VEL_LOOP); /* step4: 速度环 */
 		cascade_control_run(&m->cascade, &motor_ref, &fb, &m->out);
-		dev_dwt_counter_stop(SYS_TIMER_RECORD_VEL_LOOP);
+		DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_VEL_LOOP);
 	}
 
 	// step5: 电流环（基频）——传入完整 ref，内部按 ctrl_type 分流
-	dev_dwt_counter_start(SYS_TIMER_RECORD_CUR_TOTAL); /* step5: 电流环整体 */
+	DEV_DWT_MODULE_START(SYS_TIMER_RECORD_CUR_TOTAL); /* step5: 电流环整体 */
 	cur_loop_run(&m->current, &m->sys.motor.ref, &m->out);
-	dev_dwt_counter_stop(SYS_TIMER_RECORD_CUR_TOTAL);
+	DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_CUR_TOTAL);
 	if (m->current.protection_fault != 0u)
 	{
 		/* 本拍电流环已撤销 PWM；即使故障掩码关闭，也不能自动恢复失控驱动。 */
@@ -472,14 +472,14 @@ void motor_loop_isr(void)
 	/* step6: 用本次电流采样和进入 ISR 时保存的占空比估算母线电流。 */
 	if (synth_ibus)
 	{
-		dev_dwt_counter_start(SYS_TIMER_RECORD_POWER_SYNTH); /* step6: 母线电流合成 */
+		DEV_DWT_MODULE_START(SYS_TIMER_RECORD_POWER_SYNTH); /* step6: 母线电流合成 */
 		const dev_phase_current_t *pc = &m->motor.phase_current;
 		if (m->sys.top_state != TOP_FSM_RUN || m->sys.motor.ref.ctrl_type == REF_CTRL_IDLE ||
 			m->sys.motor.ref.ctrl_type == REF_CTRL_DUTY || !m->motor.half_bridge.output_enable)
 			dev_power_monitor_reset_synth_ibus();
 		else
 			dev_power_monitor_synthesize_ibus(pc->current.a, pc->current.b, pc->current.c, bus_da, bus_db, bus_dc);
-		dev_dwt_counter_stop(SYS_TIMER_RECORD_POWER_SYNTH);
+		DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_POWER_SYNTH);
 	}
 #endif
 }

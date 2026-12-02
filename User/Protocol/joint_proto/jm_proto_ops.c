@@ -35,6 +35,9 @@
 
 #include "jm_proto_ops.h"
 #include "runtime_param.h"      /* usr, motor_state_t, motor_param_t, M1 */
+#if JM_DEBUG_DWT_ISR_TRACE
+#include "dev_dwt_counter.h"
+#endif
 #include "motor_param.h"        /* motor_param_init / 字段类型 */
 #include "motor_profile.h"      /* motor_profile_apply_param/info 覆盖电机电气身份 */
 #include "version.h"            /* HW_/APP_ 版本号 */
@@ -2365,6 +2368,9 @@ uint16_t jm_app_telemetry_period_ms(void)
 /** @brief 读取调试浮点通道，输出数量不超过调用方提供的容量。 */
 static jm_err_e app_get_debug(float *out, uint8_t *out_count, uint8_t max_count)
 {
+#if JM_DEBUG_DWT_ISR_TRACE
+	dev_dwt_isr_trace_export(jm_dbg);
+#endif
 	uint8_t i;
 	uint8_t cnt = JM_DBG_CH;
 

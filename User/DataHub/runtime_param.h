@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "debug_config.h"
 #include "motor_param.h"
 #include "state_define.h"
 
@@ -44,6 +45,20 @@ typedef enum
 	SYS_TIMER_RECORD_POWER_SYNTH = 11, /* step6: 母线电流合成(仅 SYNTH 通道板型) */
 	SYS_TIMER_RECORD_OBSERVER = 12,    /* 控制后观察者 motor_observer */
 	SYS_TIMER_RECORD_FAULT_DET = 13,   /* 全量电气故障检测(1kHz 错峰拍, NaN发散每拍不在内) */
+#if JM_DEBUG_DWT_TIMING
+	SYS_TIMER_RECORD_IRQ_ADC_CAPTURE = 14, /* 冻结注入采样与检查 PWM 采样窗口 */
+	SYS_TIMER_RECORD_CUR_PHASE_SAMPLE = 15, /* 相电流更新与重建 */
+	SYS_TIMER_RECORD_CUR_CLARKE = 16,
+	SYS_TIMER_RECORD_CUR_PARK = 17,
+	SYS_TIMER_RECORD_CUR_DRIVE_CHECK = 18, /* 电流环快速保护检查 */
+	SYS_TIMER_RECORD_CUR_DQ_PI = 19,       /* d/q 两轴 PI */
+	SYS_TIMER_RECORD_CUR_DECOUPLE = 20,    /* DQ 解耦及前馈补偿 */
+	SYS_TIMER_RECORD_CUR_VOLTAGE_LIMIT = 21, /* 电压矢量限幅及积分保持 */
+	SYS_TIMER_RECORD_CUR_INV_PARK = 22,   /* dq 电压设定与反 Park */
+	SYS_TIMER_RECORD_CUR_SVPWM = 23,
+	SYS_TIMER_RECORD_CUR_PWM_WRITE = 24,  /* 占空比检查、换算和 CCR 写入 */
+#endif
+	SYS_TIMER_RECORD_MAX_INDEX
 } sys_timer_record_index_e;
 
 /************************************* 三级变量 *************************************/
@@ -230,7 +245,8 @@ void user_data_init(void);
  *          上报帧把整块 float 一次性发出, 解析器固定映射到连续槽位, 故:
  *          - 加一个观测量 = 固件写一行 + 上位机加一个数据集(纯 GUI), 解析器不动。
  *          - 通道含义由使用者自行约定(建议在调用处注释), 不固化字段名。
- *          0~7 为历史通道; 8~15 为 FOC 补偿诊断:
+ *          JM_DEBUG_DWT_TIMING 开启时，按 SYS_TIMER_RECORD_ 槽位上报耗时(µs)。
+ *          常规模式下 0~7 为历史通道; 8~15 为 FOC 补偿诊断:
  *          ud_pi, uq_pi, ud_cross, uq_bemf, ud, uq, omega_mech, config。
  *          16~31 为原始三相、窗口标志、谷底两侧CCR、计数及PI积分。
  *          上位机按实际帧长解析，无需改协议字段。

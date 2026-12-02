@@ -350,9 +350,9 @@ void fault_check(system_state_t *sys, bool fault_tick)
 
 	if (fault_tick)
 	{
-		dev_dwt_counter_start(SYS_TIMER_RECORD_FAULT_DET); /* 分段耗时: 全量电气检测 */
+		DEV_DWT_MODULE_START(SYS_TIMER_RECORD_FAULT_DET); /* 分段耗时: 全量电气检测 */
 		fault_mgr_poll_fast();
-		dev_dwt_counter_stop(SYS_TIMER_RECORD_FAULT_DET);
+		DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_FAULT_DET);
 	}
 	fault_mgr_sync_compat(sys);
 

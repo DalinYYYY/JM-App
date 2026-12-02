@@ -54,8 +54,8 @@ int drv_adc_start_dma(adcNumber_e id,uint32_t *data,uint16_t size)
 
 static motor_loop_t s_motor_loop;
 static int sample_count;
-static void dev_dwt_counter_start(int slot) { (void)slot; }
-static void dev_dwt_counter_stop(int slot) { (void)slot; }
+#define DEV_DWT_MODULE_START(slot) ((void)(slot))
+#define DEV_DWT_MODULE_STOP(slot)  ((void)(slot))
 static void motor_loop_update_feedback(motor_loop_t*m,cascade_fb_t*f,bool v,bool p)
 { (void)m; (void)v; (void)p; f->vel=f->vel_fast=0; }
 static void motor_control_loop(system_state_t*s,bool t) { (void)s; (void)t; }

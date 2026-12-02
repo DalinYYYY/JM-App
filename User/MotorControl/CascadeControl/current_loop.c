@@ -341,8 +341,10 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 	/* 编码器与电角度已在 ISR 开头刷新，此处直接采样电流并做 Clarke/Park */
 
 	// step1: 三相电流采样
-	dev_dwt_counter_start(SYS_TIMER_RECORD_CUR_SAMPLE); /* 细分: 采样+Clarke+Park */
+	DEV_DWT_MODULE_START(SYS_TIMER_RECORD_CUR_SAMPLE); /* 细分: 采样+Clarke+Park */
+	DEV_DWT_PROFILE_START(SYS_TIMER_RECORD_CUR_PHASE_SAMPLE);
 	m->phase_current.update(&m->phase_current);
+	DEV_DWT_PROFILE_STOP(SYS_TIMER_RECORD_CUR_PHASE_SAMPLE);
 #if MOTOR_LOOP_ENABLE_DEV_DRIVER && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
 	if (m->phase_current.reconstruction_active && !m->phase_current.sample_usable)
 	{
@@ -350,20 +352,27 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 		 * 可测窗口，下一有效拍继续。状态机复位/故障停机仍执行完整reset。 */
 		m->half_bridge.set_3pwm(&m->half_bridge, (uint32_t)(0.5f * PWM_PERIOD),
 			(uint32_t)(0.5f * PWM_PERIOD), (uint32_t)(0.5f * PWM_PERIOD));
-		dev_dwt_counter_stop(SYS_TIMER_RECORD_CUR_SAMPLE);
+		DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_CUR_SAMPLE);
 		return;
 	}
 #endif
 
 	// step2: Clarke 变换（三相 → αβ）
+	DEV_DWT_PROFILE_START(SYS_TIMER_RECORD_CUR_CLARKE);
 	m->foc.clarke(&m->foc);
+	DEV_DWT_PROFILE_STOP(SYS_TIMER_RECORD_CUR_CLARKE);
 
 	// step3: Park 变换（αβ → dq）
+	DEV_DWT_PROFILE_START(SYS_TIMER_RECORD_CUR_PARK);
 	m->foc.park(&m->foc);
-	dev_dwt_counter_stop(SYS_TIMER_RECORD_CUR_SAMPLE);
+	DEV_DWT_PROFILE_STOP(SYS_TIMER_RECORD_CUR_PARK);
+	DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_CUR_SAMPLE);
 	if (ref->ctrl_type >= REF_CTRL_CURRENT)
 	{
-		if (!cur_loop_check_drive(cl, out))
+		DEV_DWT_PROFILE_START(SYS_TIMER_RECORD_CUR_DRIVE_CHECK);
+		uint8_t drive_ok = cur_loop_check_drive(cl, out);
+		DEV_DWT_PROFILE_STOP(SYS_TIMER_RECORD_CUR_DRIVE_CHECK);
+		if (!drive_ok)
 		{
 			m->half_bridge.set_3pwm(&m->half_bridge, 0, 0, 0);
 			return;
@@ -394,7 +403,7 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 	else
 	{
 		/* 电流闭环 PI（CURRENT / TORQUE / VELOCITY / POSITION）*/
-		dev_dwt_counter_start(SYS_TIMER_RECORD_CUR_PI); /* 细分: PI+解耦 */
+		DEV_DWT_MODULE_START(SYS_TIMER_RECORD_CUR_PI); /* 细分: PI+解耦 */
 		/* 每拍从 param 同步解耦配置，确保 0xE1/0xE7 修改立即生效（3 字段赋值，开销可忽略）*/
 		cur_loop_set_decoupling_config(cl);
 
@@ -404,7 +413,7 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 		if (!cur_float_is_finite(vbus))
 		{
 			m->half_bridge.set_3pwm(&m->half_bridge, 0, 0, 0);
-			dev_dwt_counter_stop(SYS_TIMER_RECORD_CUR_PI);
+			DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_CUR_PI);
 			return;
 		}
 		if (vbus < 1.0f)
@@ -414,10 +423,13 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 #endif
 		pid_state_t id_before = cl->pid_id;
 		pid_state_t iq_before = cl->pid_iq;
+		DEV_DWT_PROFILE_START(SYS_TIMER_RECORD_CUR_DQ_PI);
 		ud = motor_pid_profile_calculate(&cl->pid_id, MOTOR_PID_PROFILE_CURRENT_D, out->id_ref, m->foc.i_dq.d, cl->dt);
 		uq = motor_pid_profile_calculate(&cl->pid_iq, MOTOR_PID_PROFILE_CURRENT_Q, out->iq_ref, m->foc.i_dq.q, cl->dt);
+		DEV_DWT_PROFILE_STOP(SYS_TIMER_RECORD_CUR_DQ_PI);
 
 		/* === DQ 解耦补偿（V 域，PI 输出之后、Vbus 归一化之前）=== */
+		DEV_DWT_PROFILE_START(SYS_TIMER_RECORD_CUR_DECOUPLE);
 		foc_decoupling_in_t din = {
 			.ud_pi = ud,
 			.uq_pi = uq,
@@ -430,6 +442,8 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 		};
 		foc_decoupling_out_t dout;
 		foc_decoupling_run(&din, &dout, &cl->decoupling, cl->param);
+		DEV_DWT_PROFILE_STOP(SYS_TIMER_RECORD_CUR_DECOUPLE);
+		DEV_DWT_PROFILE_START(SYS_TIMER_RECORD_CUR_VOLTAGE_LIMIT);
 		float voltage_scale = cur_loop_voltage_scale(cl, dout.ud, dout.uq, vbus);
 		if (voltage_scale < 1.0f)
 		{
@@ -450,6 +464,7 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 			dout.ud *= voltage_scale;
 			dout.uq *= voltage_scale;
 		}
+		DEV_DWT_PROFILE_STOP(SYS_TIMER_RECORD_CUR_VOLTAGE_LIMIT);
 		/* 保存 V 域量，必须在真实硬件除以 Vbus 之前记录。
 		 * diag_ud/uq 为全部补偿及矢量限幅后的指令。 */
 		cl->diag_ud_pi = din.ud_pi;
@@ -467,7 +482,7 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 			cl->param->current_loop.decoupling_gain * 1000.0f;
 		ud = dout.ud;
 		uq = dout.uq;
-		dev_dwt_counter_stop(SYS_TIMER_RECORD_CUR_PI); /* 细分: PI+解耦 结束 */
+		DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_CUR_PI); /* 细分: PI+解耦 结束 */
 #if MOTOR_LOOP_ENABLE_DEV_DRIVER
 		/* 真实电机 SVPWM 归一化：PI 输出为电压值（伏特），SVPWM 期望占空比（0~1），
 		 * 须除以 Vbus 转换。与 OPEN_LOOP 分支、calib_hw.c 保持一致。
@@ -478,12 +493,14 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 	}
 
 	// step6: 设置 dq 电压并反 Park（dq → αβ）
-	dev_dwt_counter_start(SYS_TIMER_RECORD_CUR_PWM); /* 细分: 反Park+SVPWM+PWM(VOLTAGE/闭环共用) */
+	DEV_DWT_MODULE_START(SYS_TIMER_RECORD_CUR_PWM); /* 细分: 反Park+SVPWM+PWM(VOLTAGE/闭环共用) */
 	if (!cur_float_is_finite(ud) || !cur_float_is_finite(uq))
 	{
 		m->half_bridge.set_3pwm(&m->half_bridge, 0, 0, 0);
+		DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_CUR_PWM);
 		return;
 	}
+	DEV_DWT_PROFILE_START(SYS_TIMER_RECORD_CUR_INV_PARK);
 	m->foc.set_udq(&m->foc, ud, uq);
 #if MOTOR_LOOP_ENABLE_DEV_DRIVER
 	/* Park 的 Theta 是采样角。PWM 管线延迟只补偿未来电压方向，不能同时
@@ -494,16 +511,23 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 #else
 	m->foc.inverse_park(&m->foc);
 #endif
+	DEV_DWT_PROFILE_STOP(SYS_TIMER_RECORD_CUR_INV_PARK);
 
 	// step7: SVPWM
+	DEV_DWT_PROFILE_START(SYS_TIMER_RECORD_CUR_SVPWM);
 	m->foc.pfsvpwm(&m->foc);
+	DEV_DWT_PROFILE_STOP(SYS_TIMER_RECORD_CUR_SVPWM);
 
 	// step8: PWM 输出
+	DEV_DWT_PROFILE_START(SYS_TIMER_RECORD_CUR_PWM_WRITE);
 	if (!cur_float_is_finite(m->foc.svpwm.ta) || !cur_float_is_finite(m->foc.svpwm.tb) || !cur_float_is_finite(m->foc.svpwm.tc))
 	{
 		m->half_bridge.set_3pwm(&m->half_bridge, 0, 0, 0);
+		DEV_DWT_PROFILE_STOP(SYS_TIMER_RECORD_CUR_PWM_WRITE);
+		DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_CUR_PWM);
 		return;
 	}
 	m->half_bridge.set_3pwm(&m->half_bridge, cur_pwm_compare(m->foc.svpwm.ta), cur_pwm_compare(m->foc.svpwm.tb), cur_pwm_compare(m->foc.svpwm.tc));
-	dev_dwt_counter_stop(SYS_TIMER_RECORD_CUR_PWM); /* 细分: 反Park+SVPWM+PWM 结束 */
+	DEV_DWT_PROFILE_STOP(SYS_TIMER_RECORD_CUR_PWM_WRITE);
+	DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_CUR_PWM); /* 细分: 反Park+SVPWM+PWM 结束 */
 }
