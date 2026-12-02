@@ -96,12 +96,15 @@ int dev_flash_write(struct dev_flash *pobj, u32 offset, u64 *data, u16 size)
 	return DEV_EOK;
 #else
 	/* G4: 读改写 + 磨损均衡 */
-	uint32_t page_u64 = pobj->page_size / WORD_SIZE; /* 页内 u64 个数 */
-
-	/* 1. 静态页缓冲（按最大单 Bank 页 4KB 预分配，避免堆不足导致 save 静默失败） */
-	static u64 page_buf[0x1000U / sizeof(u64)]; /* 4KB / 8 = 512 个 u64，兼容单 Bank 4KB 页 */
+	static u64 page_buf[DRV_G4_FLASH_PAGE_BUFFER_SIZE / sizeof(u64)];
 	if (pobj->page_size > sizeof(page_buf))
 		return DEV_ERROR;
+#if defined(JM_BOARD_V2)
+	/* 配置页必须与擦除单位一致，避免擦除相邻的存储区。 */
+	if (pobj->page_size != drv_g4_flash_page_size())
+		return DEV_ERROR;
+#endif
+	uint32_t page_u64 = pobj->page_size / WORD_SIZE;
 
 	/* 2. 读当前扇区整页(首次上电 last_sector 无效时读到 0xFF) */
 	uint32_t cur_addr = pobj->start_addr + pobj->last_sector * pobj->page_size;

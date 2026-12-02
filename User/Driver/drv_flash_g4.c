@@ -22,9 +22,8 @@
 #include "stm32g4xx_hal_flash_ex.h"
 #include "stm32g4xx_hal_flash_ramfunc.h"
 
-/* 页缓冲区：读-改-擦-写回时暂存整页数据。
- * 按G4最大页(单Bank模式4KB=512个u64)分配，双Bank模式(2KB)仅用前一半 */
-static u64 page_buf[0x1000U / 8U];
+/* 读改写期间暂存整个硬件页。 */
+static u64 page_buf[DRV_G4_FLASH_PAGE_BUFFER_SIZE / sizeof(u64)];
 
 /* G4(RM0440)要求: Flash擦写期间ICache/DCache必须禁用, 否则行为未定义
  * 擦写段前保存缓存状态并禁用, 段后复位缓存行并按原状态恢复
@@ -75,7 +74,7 @@ u32 drv_g4_flash_total_size(void)
  */
 u32 drv_g4_flash_page_size(void)
 {
-	return drv_g4_flash_is_dualbank() ? 0x800U : 0x1000U;
+	return drv_g4_flash_is_dualbank() ? DRV_G4_FLASH_DUAL_BANK_PAGE_SIZE : DRV_G4_FLASH_SINGLE_BANK_PAGE_SIZE;
 }
 
 /**
@@ -261,6 +260,8 @@ u8 drv_g4_flash_write(const u32 addr, u64 *pdata64, u32 len_64, u8 bank)
 	}
 
 	const u32 page_size = drv_g4_flash_page_size();
+	if (page_size > sizeof(page_buf))
+		return FLASH_ERR_PARAM;
 	u32 bank_start = flash_bank_start(bank);
 	const u32 words_per_page = page_size / 8U;
 	u8 ret;
