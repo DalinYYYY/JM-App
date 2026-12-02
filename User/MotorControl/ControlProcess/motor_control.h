@@ -173,6 +173,14 @@ typedef enum
 	MOTOR_SWEEP_STATE_ABORTED
 } motor_sweep_state_e;
 
+#define MOTOR_SWEEP_MAX_POINTS 1024u
+
+typedef struct motor_sweep_point_s
+{
+	uint32_t phase_inc;
+	uint32_t freq_mhz;
+} motor_sweep_point_t;
+
 typedef struct
 {
 	uint8_t test_mode; /**< 测试对象编号，范围 0~6，决定参考入口和幅值单位。 */
@@ -230,8 +238,6 @@ typedef struct
 	uint16_t sweep_trace_point;
 	uint32_t sweep_phase_acc;
 	uint32_t sweep_phase_inc;
-	uint32_t sweep_trace_phase_inc;
-	uint32_t sweep_trace_freq_mhz;
 	uint32_t sweep_state_ticks;
 	uint32_t sweep_settle_ticks;
 	uint32_t sweep_measure_ticks;
@@ -241,8 +247,7 @@ typedef struct
 	uint32_t sweep_trace_rate_start;
 	float sweep_amp;
 	float sweep_bias;
-	uint32_t sweep_phase_inc_table[1024];
-	uint32_t sweep_freq_mhz_table[1024];
+	const motor_sweep_point_t *sweep_points;
 
 	/* 负载模拟 (0x60~0x67): 指令参数 + 运行时状态内聚, 见 motor_load_sim_t */
 	motor_load_sim_t load_sim;
@@ -273,14 +278,16 @@ void motor_ctrl_dispatch(motor_ctrl_t *ctrl);
  * trace_rate_min/start 为 TRACE 采样率逐频点钳制范围(协议层按测试对象确定)。
  * @param ctrl : 已初始化的控制上下文及有效 dt。
  * @param cfg : 扫频协议配置，字段缩放见 motor_sweep_config_t。
+ * @param points : 本次 TRACE 会话提供的 MOTOR_SWEEP_MAX_POINTS 个频点。
  * @param trace_rate_min : 逐频点 TRACE 采样率下限，单位 Hz。
  * @param trace_rate_start : 会话起始 TRACE 采样率上限，单位 Hz。
  * @param point_count : 输出实际频点数，须非空。
  * @param duration_x100 : 输出预估总时长，单位 0.01 s，须非空。
  * @return : 0=配置完成；-1=指针、频率、幅值、点数或总时长非法。
- * @note 频点数组配置由通信路径完成；调用方须与扫频控制执行互斥。
+ * @note 通信路径在进入扫频运行态前填写频点，TRACE 排空期间保留其值。
  */
 int motor_sweep_configure(motor_ctrl_t *ctrl, const motor_sweep_config_t *cfg,
+                          motor_sweep_point_t *points,
                           uint32_t trace_rate_min, uint32_t trace_rate_start,
                           uint16_t *point_count, uint32_t *duration_x100);
 /**

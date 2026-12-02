@@ -348,7 +348,7 @@ static jm_err_e app_test_sweep(const uint8_t *pl, uint16_t len,
 	motor_loop_t *loop = motor_loop_get();
 	motor_ctrl_t *ctrl = &loop->sys.motor;
 	motor_sweep_config_t cfg;
-	motor_observer_trace_status_t trace_status;
+	motor_sweep_point_t *points;
 	uint16_t point_count = 0u;
 	uint32_t duration_x100 = 0u;
 	uint32_t control_hz;
@@ -372,8 +372,10 @@ static jm_err_e app_test_sweep(const uint8_t *pl, uint16_t len,
 		*out_len = 0u;
 		return JM_ERR_OK;
 	}
-	if (loop->sys.top_state != TOP_FSM_READY || motor_sweep_is_active(ctrl) || motor_observer_trace_is_busy())
-		return (motor_sweep_is_active(ctrl) || motor_observer_trace_is_busy()) ? JM_ERR_BUSY : JM_ERR_STATE_DENY;
+	if (motor_sweep_is_active(ctrl) || ctrl->sweep_finish_pending || motor_observer_trace_is_busy())
+		return JM_ERR_BUSY;
+	if (loop->sys.top_state != TOP_FSM_READY)
+		return JM_ERR_STATE_DENY;
 	if (len == JM_SWEEP_PAYLOAD_LEN)
 	{
 		cfg.test_mode = (uint8_t)((control & JM_SWEEP_CONTROL_TEST_MODE_MASK) >> 4);
@@ -446,10 +448,10 @@ static jm_err_e app_test_sweep(const uint8_t *pl, uint16_t len,
 	 * 避免 512 深 TRACE 缓冲溢出在组包前丢样(丢包包序无跳变、仅
 	 * first_sample_index 跳变, 上位机无法归因修复)。 */
 	if (motor_observer_trace_start(channel_mask, rate_hz, 24u,
-	                               1.0f / loop->current.dt, cfg.session_id, &trace_status)
+	                               1.0f / loop->current.dt, cfg.session_id, NULL, &points)
 	    != 0)
 		return motor_observer_trace_is_busy() ? JM_ERR_BUSY : JM_ERR_OUT_OF_RANGE;
-	if (motor_sweep_configure(ctrl, &cfg, rate_min_hz, rate_hz,
+	if (motor_sweep_configure(ctrl, &cfg, points, rate_min_hz, rate_hz,
 		&point_count, &duration_x100) != 0)
 	{
 		motor_observer_trace_stop();
@@ -2413,7 +2415,7 @@ static jm_err_e app_trace_config(uint8_t enable, uint16_t session_id,
 	)
 		return JM_ERR_BUSY;
 	if (motor_observer_trace_start(channel_mask, rate_hz, packet_samples,
-	                               1.0f / loop->current.dt, session_id, &status)
+	                               1.0f / loop->current.dt, session_id, &status, NULL)
 	    != 0)
 		return motor_observer_trace_is_busy() ? JM_ERR_BUSY : JM_ERR_OUT_OF_RANGE;
 	jm_wr_u16(&out[0], status.session_id);

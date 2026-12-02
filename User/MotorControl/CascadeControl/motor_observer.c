@@ -20,7 +20,6 @@
 
 #define MOTOR_OBSERVER_DEG_TO_RAD (0.01745329252f)
 #define MOTOR_OBSERVER_CHANNELS_MAX 8u
-#define MOTOR_OBSERVER_SWEEP_POINTS_MAX 1024u
 
 /* 大缓冲 RAM 放置: 见 motor_observer.h 的 MOTOR_OBSERVER_USE_CCM_RAM。
  * AC5 自定义段 ZI 必须显式 zero_init, 否则生成 RW 初始化数据;
@@ -92,11 +91,12 @@ static observer_trace_meta_t s_trace_meta[MOTOR_OBSERVER_TRACE_BUFFER_SAMPLES] M
 #endif
 
 #if (JM_ENABLE_BODE_SWEEP == 1)
-static uint32_t s_sweep_phase_inc[MOTOR_OBSERVER_SWEEP_POINTS_MAX] MOTOR_OBS_CCM_BSS;
-static uint32_t s_sweep_freq_mhz[MOTOR_OBSERVER_SWEEP_POINTS_MAX] MOTOR_OBS_CCM_BSS;
+/* 通信线程预填，扫频控制和 TRACE 打包按频点读取。 */
+static motor_sweep_point_t s_sweep_points[MOTOR_SWEEP_MAX_POINTS] MOTOR_OBS_CCM_BSS;
 /* 各频点实际 TRACE 采样率(采样率随频点切换时, 包头 rate 必须与
  * 该频点缓冲样本的写入速率一致, 不能读全局当前值)。 */
-static uint16_t s_sweep_rate_hz[MOTOR_OBSERVER_SWEEP_POINTS_MAX] MOTOR_OBS_CCM_BSS;
+static uint16_t s_sweep_rate_hz[MOTOR_SWEEP_MAX_POINTS] MOTOR_OBS_CCM_BSS;
+static volatile uint8_t s_trace_is_sweep;
 #endif
 
 static volatile uint16_t s_trace_read;
@@ -443,7 +443,7 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	s_live_sequence = next_sequence;
 }
 
-/** @brief Bode 会话: 标记频点起止边界, 并缓存该频点的协议参数与实际采样率 */
+/** @brief 标记扫频样本边界并记录该频点的实际采样率。 */
 #if (JM_ENABLE_BODE_SWEEP == 1)
 static void trace_meta_mark_sweep(const motor_ctrl_t *ctrl, uint16_t write_index,
 	observer_trace_meta_t *meta)
@@ -451,12 +451,8 @@ static void trace_meta_mark_sweep(const motor_ctrl_t *ctrl, uint16_t write_index
 	uint16_t point = ctrl->sweep_trace_point;
 	meta->point = point;
 	meta->flags = MOTOR_OBSERVER_TRACE_FLAG_SWEEP;
-	if (point < MOTOR_OBSERVER_SWEEP_POINTS_MAX)
-	{
-		s_sweep_phase_inc[point] = ctrl->sweep_trace_phase_inc;
-		s_sweep_freq_mhz[point] = ctrl->sweep_trace_freq_mhz;
+	if (point < MOTOR_SWEEP_MAX_POINTS)
 		s_sweep_rate_hz[point] = (uint16_t)s_trace_rate;
-	}
 	if (s_trace_count == 0u)
 	{
 		meta->flags |= MOTOR_OBSERVER_TRACE_FLAG_POINT_START;
@@ -493,8 +489,8 @@ static void observer_trace_write(const motor_loop_t *m)
 		return;
 	/* Bode 会话只采集 MEASURE 段；普通 TRACE 不受影响。 */
 #if (JM_ENABLE_BODE_SWEEP == 1)
-	if (ctrl->run_state == RUN_STATE_TEST_SWEEP_FREQ &&
-		ctrl->sweep_trace_sample_enable == 0u)
+	if (s_trace_is_sweep && (ctrl->sweep_session_id != s_trace_session ||
+		ctrl->run_state != RUN_STATE_TEST_SWEEP_FREQ || ctrl->sweep_trace_sample_enable == 0u))
 		return;
 #endif
 
@@ -518,8 +514,7 @@ static void observer_trace_write(const motor_loop_t *m)
 	meta->point = 0u;
 	meta->flags = 0u;
 	meta->reserved = 0u;
-	if (ctrl->run_state == RUN_STATE_TEST_SWEEP_FREQ &&
-		ctrl->sweep_trace_sample_enable != 0u)
+	if (s_trace_is_sweep)
 		trace_meta_mark_sweep(ctrl, write_index, meta);
 #endif
 
@@ -550,7 +545,8 @@ void motor_observer_on_control_isr(const struct motor_loop_s *loop)
 #if (JM_ENABLE_BODE_SWEEP == 1)
 	if (m->sys.motor.sweep_finish_pending != 0u)
 	{
-		motor_observer_trace_finish();
+		if (s_trace_is_sweep && s_trace_session == m->sys.motor.sweep_session_id)
+			motor_observer_trace_finish();
 		((motor_loop_t *)m)->sys.motor.sweep_finish_pending = 0u;
 	}
 #endif
@@ -595,13 +591,17 @@ int motor_observer_snapshot_read(motor_observer_snapshot_t *out)
 /** @brief 启动示波采集：校验参数后在关中断临界区内配置环形缓冲并置采集态 */
 int motor_observer_trace_start(uint32_t channel_mask, uint32_t rate_hz,
 	uint8_t packet_samples, float control_hz, uint16_t session_id,
-	motor_observer_trace_status_t *status)
+	motor_observer_trace_status_t *status, struct motor_sweep_point_s **sweep_points)
 {
 	uint8_t channels;
 	uint16_t div;
 	uint16_t bytes_per_sample;
 	uint16_t max_packet_samples;
 	uint32_t primask;
+#if (JM_ENABLE_BODE_SWEEP != 1)
+	if (sweep_points != NULL)
+		return -1;
+#endif
 	if (rate_hz == 0u || packet_samples == 0u ||
 		packet_samples > MOTOR_OBSERVER_TRACE_MAX_PACKET_SAMPLES ||
 		control_hz <= 0.0f || (channel_mask & ~MOTOR_OBS_ALL) != 0u)
@@ -643,9 +643,11 @@ int motor_observer_trace_start(uint32_t channel_mask, uint32_t rate_hz,
 	s_trace_packet_samples = packet_samples;
 	s_trace_flags = 0u;
 #if (JM_ENABLE_BODE_SWEEP == 1)
+	/* 仅 STOPPED 会进入这里，旧会话的尾包已经取出或丢弃。 */
+	s_trace_is_sweep = (sweep_points != NULL);
+	if (sweep_points != NULL)
+		*sweep_points = s_sweep_points;
 	memset(s_trace_meta, 0, sizeof(s_trace_meta));
-	memset(s_sweep_phase_inc, 0, sizeof(s_sweep_phase_inc));
-	memset(s_sweep_freq_mhz, 0, sizeof(s_sweep_freq_mhz));
 	memset(s_sweep_rate_hz, 0, sizeof(s_sweep_rate_hz));
 #endif
 
@@ -767,10 +769,10 @@ static int trace_pick_packet(uint16_t read_index, uint16_t bytes_per_sample,
 		uint16_t i;
 		pkt->sweep_packet = 1u;
 		pkt->sweep_point = s_trace_meta[read_index].point;
-		if (pkt->sweep_point < MOTOR_OBSERVER_SWEEP_POINTS_MAX)
+		if (pkt->sweep_point < MOTOR_SWEEP_MAX_POINTS)
 		{
-			pkt->phase_inc = s_sweep_phase_inc[pkt->sweep_point];
-			pkt->freq_mhz = s_sweep_freq_mhz[pkt->sweep_point];
+			pkt->phase_inc = s_sweep_points[pkt->sweep_point].phase_inc;
+			pkt->freq_mhz = s_sweep_points[pkt->sweep_point].freq_mhz;
 		}
 		/* Bode 包不得跨越频点，边界不足固定包长时发送部分包。 */
 		for (i = 1u; i < count; i++)
@@ -878,7 +880,7 @@ int motor_observer_trace_pop(uint8_t *out, uint16_t *out_len)
 	pkt.rate = s_trace_rate;
 	/* sweep 包采样率取该频点样本写入时的记录值, 与样本严格对应 */
 #if (JM_ENABLE_BODE_SWEEP == 1)
-	if (pkt.sweep_packet && pkt.sweep_point < MOTOR_OBSERVER_SWEEP_POINTS_MAX &&
+	if (pkt.sweep_packet && pkt.sweep_point < MOTOR_SWEEP_MAX_POINTS &&
 		s_sweep_rate_hz[pkt.sweep_point] != 0u)
 		pkt.rate = s_sweep_rate_hz[pkt.sweep_point];
 #endif

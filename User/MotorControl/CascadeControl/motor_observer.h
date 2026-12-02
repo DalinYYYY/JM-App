@@ -15,6 +15,7 @@ extern "C" {
 #endif
 
 struct motor_loop_s;
+struct motor_sweep_point_s;
 
 typedef enum
 {
@@ -180,11 +181,13 @@ typedef struct
  * @param control_hz : 控制 ISR 实际频率，单位 Hz，须大于 0。
  * @param session_id : 会话编号，原样写入后续数据包。
  * @param status : 可选实际配置输出，允许 NULL；包样本数可能按载荷上限减小。
+ * @param sweep_points : 非空时启动扫频 TRACE，并返回可预填的频点表。
+ *                      进入扫频运行态后，保留频点表直到 TRACE 排空或显式丢弃。
  * @return : 0=启动成功；-1=配置非法；-2=会话仍在运行或排空。
  */
 int motor_observer_trace_start(uint32_t channel_mask, uint32_t rate_hz,
 		uint8_t packet_samples, float control_hz, uint16_t session_id,
-		motor_observer_trace_status_t *status);
+		motor_observer_trace_status_t *status, struct motor_sweep_point_s **sweep_points);
 /**
  * @brief 运行中动态调整采样率(扫频逐频点钳制写入速率, 防缓冲溢出)。
  * @param rate_hz : 请求采样率，单位 Hz，超出控制频率时钳到控制频率。
