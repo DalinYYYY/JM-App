@@ -6,11 +6,25 @@
 
 当前仓库不仅包含 MCU 固件，还同时维护了通信协议、参数表生成流程、电机标定体系与故障管理体系：
 
-- **主固件工程**：`Board/V1`，目标芯片为 `STM32G474CETx`
-- **参考板工程**：`Board/` 下以 git 子模块形式管理
+- **主控板工程**位于 `Board/V1` 和 `Board/V2`，目标芯片为 `STM32G474CETx`
 - **用户代码主体**：`User/`，承载控制、算法、设备抽象、协议实现、标定与故障体系
 - **协议文档与表格**：`User/Protocol/docs`
 - **参数生成工具**：`User/Tools/motor_param_gen`、`User/Tools/motor_info_gen`、`User/Tools/fault_param_gen`
+
+<!-- feature-status:start -->
+
+## 关节电机模组产品看板
+
+产品清单共 **291** 项。其中 **98** 项待补齐、**110** 项已实现、**2** 项部分实现、**55** 项预留、**26** 项候选。已实现按各条目的适用范围和证据登记。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="UserRead/feature-dashboard/coverage-dark.svg">
+  <img alt="关节电机模块覆盖图" src="UserRead/feature-dashboard/coverage.svg">
+</picture>
+
+[查看模块与三级功能清单](UserRead/feature-dashboard/README.md#模块汇总) · [维护清单](UserRead/feature-dashboard/features.csv)
+
+<!-- feature-status:end -->
 
 ## 硬件平台
 
@@ -38,14 +52,14 @@
 - **级联控制结构**：位置环、速度环、电流环分层组织，统一中断入口分频执行
 - **模式化控制**：运动模式一模式一文件（IDLE/HOLD/OPEN_LOOP/DUTY/CURRENT/TORQUE/MIT/VELOCITY/POSITION/PV/PT/TEST_SWEEP 等），由 `motor_control.c` 模式分发表查表派发
 - **电机标定体系**：7 级 27 子模式独立模块，含 `calib_mgr` 调度器、`calib_hw` 硬件会话层、`calib_config.h` 集中可调参数；标定结果经 `calib_validate_*` 校验后写入 `motor_param`
-- **分级故障管理**：故障码表由 CSV 生成 `fault_def.c/h`，支持故障级/异常级/警告级三级使能掩码、降功率档位、快慢检测错峰调度
+- **分级故障管理**由 CSV 生成故障码及动作定义，支持三级使能掩码和快慢检测错峰调度
 - **虚拟电机在环仿真**：dq 物理模型复用真实 FOC 算法，无需硬件即可闭环验证
 - **多圈位置解算**：运动参数与绝对多圈计数解耦
 - **协议双通道**：统一命令空间，同时覆盖串口与 CAN（`joint_proto`）
 - **多板级支持**：`board_select.h` 编译期板级选择，板级设备映射表隔离
 - **电机型号档案**：`motor_profile.h` 作为唯一真相源，切换型号仅改一处宏
 - **参数表代码生成**：CSV 自动生成 `motor_param.c/h`、`motor_info.c/h`、`fault_def.c/h` 访问层
-- **MotorInfo 持久化**：1024B Flash 整块布局（6 子块），含校验与整块读写
+- **MotorInfo 持久化**默认使用片外 EEPROM 接口存储，1024B 配置支持 CRC 校验及写后读回
 
 ## 系统架构与状态机
 
@@ -197,7 +211,7 @@ git submodule update --init --recursive
 
 ### joint_motor_command_list.csv（协议命令总表）
 
-协议命令空间的**单一真相源**（人读总表，当前 129 条命令，以 CSV 为准），覆盖串口与 CAN 双通道。命令码分配、载荷格式、应答格式、CAN 数据区排布均以本表为准。
+协议命令总表覆盖串口与 CAN 双通道。命令码分配、载荷格式、应答格式、CAN 数据区排布均以本表为准。当前条目数见[源码统计](UserRead/feature-dashboard/README.md#源码统计)。
 
 - **多端同步**：修改本表后需同步三处，缺一不可
   1. 固件命令枚举 `User/Protocol/joint_proto/jm_cmd_def.h`（手工对照更新）
@@ -209,7 +223,7 @@ git submodule update --init --recursive
 
 ### motor_info.csv（持久化配置参数）
 
-电机配置参数（1024B Flash 整块布局：ParamHeader + 6 子块 System/MotorCalib/Device/Control/ProtectComm/AdvancedAlgo）的真相源，生成带 get/set 接口与越界校验的 `motor_info.c/h`，经 0xE6/0xE7/0xEA 协议命令读写与固化。
+电机配置参数表生成带 get/set 接口与越界校验的 `motor_info.c/h`。1024B 整块布局含 ParamHeader 和 6 个配置子块，经 0xE6/0xE7/0xEA 协议命令读写与固化，V1 / V2 默认使用片外 EEPROM 接口存储。
 
 - **生成命令**：
 

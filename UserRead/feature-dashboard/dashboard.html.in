@@ -1,0 +1,745 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JointMotor | 关节电机模组产品看板</title>
+<script>
+  try {
+    const savedTheme = localStorage.getItem("jointmotor-dashboard.theme");
+    if (savedTheme === "light" || savedTheme === "dark") {
+      document.documentElement.dataset.theme = savedTheme;
+    }
+  } catch {}
+</script>
+<style>
+* { box-sizing: border-box; }
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#ffffff,#191919);
+  --panel: light-dark(#fafafa,#1f1f1f);
+  --subtle: light-dark(#f1f1f1,#2b2b2b);
+  --ink: light-dark(#161616,#fdfdfd);
+  --muted: light-dark(#565656,#b8b8b8);
+  --line: light-dark(#e9e9e9,#373737);
+  --accent: light-dark(#a34e37,#ec9b80);
+  --selected: light-dark(#f5eae5,#3b2d27);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui,"Microsoft YaHei UI","PingFang SC",sans-serif; }
+[hidden] { display: none !important; }
+.icon-library { display: none; }
+.icon { inline-size: 1.15em; block-size: 1.15em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+[data-tone="implemented"] { --tone: var(--implemented); }
+[data-tone="partial"] { --tone: var(--partial); }
+[data-tone="gap"] { --tone: var(--gap); }
+[data-tone="reserved"] { --tone: var(--reserved); }
+[data-tone="candidate"] { --tone: var(--candidate); }
+button, input { font: inherit; }
+button { color: inherit; cursor: pointer; }
+button:disabled { cursor: default; }
+button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button, h1, h2, p { margin: 0; }
+.frame { max-width: 1420px; margin: 0 auto; padding: 20px clamp(12px,2.4vw,32px) 32px; }
+.mast, .toolbar, .panel-head, .scope-group, .search, .filter-chips { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mast { gap: 12px; margin-bottom: 17px; }
+.theme-switch { display: flex; gap: 3px; margin-inline-start: auto; }
+.theme-switch .control { padding-inline: 8px; min-width: 33px; }
+.brand {
+  display: grid; place-items: center; inline-size: 42px; block-size: 42px; border-radius: 10px;
+  color: var(--accent); background: var(--selected);
+}
+.brand .icon { inline-size: 24px; block-size: 24px; }
+h1 { font-size: clamp(19px,2.5vw,25px); line-height: 1.15; font-weight: 710; }
+h2 { font-size: 15px; font-weight: 670; }
+.project { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.toolbar { justify-content: space-between; margin-bottom: 12px; }
+.scope-group { gap: 5px; }
+.control {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px;
+  border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px;
+  background: var(--panel); font-size: 13px;
+}
+.control:hover:not(:disabled), .control[aria-pressed="true"] { background: var(--selected); color: var(--accent); }
+.control[aria-pressed="true"] { border-color: color-mix(in srgb,var(--accent) 42%,var(--line)); font-weight: 630; }
+.control:disabled { color: var(--muted); opacity: .62; }
+.search {
+  min-width: min(100%,250px); gap: 7px; padding: 5px 9px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--panel); color: var(--muted);
+}
+.search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.search input {
+  min-width: 0; flex: 1; width: 185px; max-width: 100%; color: var(--ink);
+  border: 0; outline: none; background: transparent; font-size: 13px;
+}
+.search input:focus-visible { outline: none; }
+.top, .bottom { display: grid; gap: 12px; align-items: start; }
+.top { grid-template-columns: minmax(290px,.84fr) minmax(0,1.44fr); align-items: stretch; }
+.bottom { grid-template-columns: minmax(0,1.03fr) minmax(0,1fr); margin-top: 12px; }
+.panel {
+  min-width: 0; border: 1px solid var(--line); background: var(--panel);
+  border-radius: 10px; padding: 13px;
+}
+.panel-head { justify-content: space-between; min-height: 31px; margin-bottom: 9px; }
+.load-error { margin: 12px 0; color: var(--accent); }
+.panel-head h2, .stat-label { display: flex; gap: 7px; align-items: center; }
+.panel-head h2 .icon { color: var(--accent); }
+.top > .panel:first-child { display: flex; flex-direction: column; }
+.summary-body { display: grid; grid-template-columns: minmax(110px,1fr) minmax(128px,1.08fr); align-items: center; gap: 10px; flex: 1; }
+.ring { position: relative; width: min(100%,172px); margin-inline: auto; aspect-ratio: 1; }
+.ring svg { display: block; inline-size: 100%; block-size: 100%; overflow: visible; }
+.ring circle { fill: none; stroke-width: 15; }
+.ring-track { stroke: var(--subtle); }
+.ring-slice { stroke: var(--tone); cursor: pointer; pointer-events: stroke; }
+.ring-slice:hover, .ring-slice[data-selected="true"] { stroke-width: 19; }
+.ring-slice[data-dimmed="true"] { opacity: .3; }
+.ring-count { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
+.ring-count strong { font-size: clamp(23px,3vw,33px); line-height: 1; font-variant-numeric: tabular-nums; }
+.ring-count span { font-size: 11px; color: var(--muted); margin-top: 4px; }
+.legend { display: grid; gap: 3px; }
+.status-button, .module, .heat {
+  border: 0; border-radius: 5px; background: transparent; text-align: start;
+}
+.status-button {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 5px;
+  min-height: 29px; padding: 4px 6px; font-size: 13px;
+}
+.status-button .icon, .status-badge .icon { color: var(--tone); }
+.status-button strong, .heat, .row-total, .module-count, .list-count { font-variant-numeric: tabular-nums; }
+.status-button:hover:not(:disabled), .status-button[aria-pressed="true"],
+.module:hover, .module[aria-pressed="true"] { background: var(--selected); }
+.status-button:disabled { opacity: .55; }
+.matrix-switch { display: flex; gap: 4px; }
+.matrix-switch .control { min-height: 27px; font-size: 12px; padding: 2px 7px; }
+.matrix-wrap { overflow-x: auto; }
+.matrix { width: 100%; border-collapse: separate; border-spacing: 3px; color: var(--ink); font-size: 12px; }
+.matrix th { font-weight: 550; text-align: center; min-width: 43px; }
+.matrix thead th { color: var(--muted); padding-bottom: 4px; }
+.matrix thead th .icon { color: var(--tone); vertical-align: middle; margin-inline-end: 2px; }
+.matrix th[scope="row"], .matrix th:first-child { text-align: start; }
+.matrix th[scope="row"] { inline-size: 117px; }
+.matrix th[scope="row"] .icon { color: var(--accent); vertical-align: middle; margin-inline-end: 4px; }
+.matrix td { text-align: center; }
+.heat, .heat-zero {
+  display: grid; place-items: center; min-height: 25px; min-width: 31px; width: 100%;
+  border-radius: 4px; padding: 1px 3px; text-align: center;
+}
+.heat { background: color-mix(in srgb,var(--tone) var(--heat),var(--panel)); font-weight: 650; }
+.heat:hover, .heat[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--tone); }
+.heat-zero { background: var(--subtle); color: var(--muted); }
+.row-total { color: var(--muted); font-variant-numeric: tabular-nums; }
+.modules { display: grid; gap: 3px; }
+.module {
+  display: grid; grid-template-columns: minmax(100px,1.1fr) minmax(38px,1.6fr) minmax(24px,auto);
+  align-items: center; gap: 9px; min-height: 38px; padding: 4px 7px; font-size: 13px;
+}
+.module-label { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.module-label .icon { color: var(--accent); }
+.bar { height: 8px; border-radius: 4px; background: var(--subtle); display: flex; overflow: hidden; }
+.slice { height: 100%; background: var(--tone); flex: none; }
+.module-count { font-weight: 650; text-align: end; }
+.panel-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
+.panel-foot .control, .filter-chips .control { min-height: 28px; padding: 3px 8px; font-size: 12px; }
+.filter-chips { margin-bottom: 8px; gap: 5px; }
+.filter-chips:empty { display: none; }
+.filter-chips .control { background: var(--selected); color: var(--accent); }
+.list-count { color: var(--muted); font-size: 12px; }
+.records { max-height: 400px; overflow: auto; padding: 0 4px 3px; }
+.records details { border-top: 1px solid var(--line); }
+.records summary {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 8px;
+  min-height: 46px; padding: 6px 0; list-style: none; cursor: pointer;
+}
+.records summary::-webkit-details-marker { display: none; }
+.records summary:focus-visible { outline-offset: -2px; }
+.records .tree-head { grid-template-columns: auto minmax(0,1fr) auto auto; min-height: 36px; padding-inline: 3px; }
+.tree-head .icon:first-child { color: var(--accent); }
+.tree-head:hover, .tree-branch[open] > .tree-head { background: var(--subtle); border-radius: 4px; }
+.tree-name { overflow-wrap: anywhere; font-weight: 620; font-size: 14px; }
+.tree-branch[data-level="subgroup"] .tree-name { font-size: 13px; }
+.tree-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tree-children { margin-inline-start: 9px; padding-inline-start: 8px; border-inline-start: 1px solid var(--line); }
+.record-title { display: block; font-weight: 620; font-size: 14px; overflow-wrap: anywhere; }
+.record-meta, .empty { font-size: 12px; color: var(--muted); }
+.status-badge {
+  display: grid; place-items: center; inline-size: 29px; block-size: 29px; border-radius: 6px;
+  background: color-mix(in srgb,var(--tone) 13%,var(--panel));
+}
+.disclosure { color: var(--muted); }
+.records details[open] > summary > .disclosure { transform: rotate(90deg); }
+.record-body { margin: 1px 0 9px 37px; font-size: 13px; overflow-wrap: anywhere; }
+.record-body a, .record-body span { display: block; margin-top: 3px; font-size: 12px; color: var(--muted); }
+.record-body a { color: var(--accent); }
+@media (max-width: 900px) {
+  .top { grid-template-columns: minmax(0,1fr) minmax(0,1.4fr); }
+  .summary-body { gap: 6px; }
+  .matrix thead th .icon { display: none; }
+}
+@media (max-width: 730px) {
+  .top, .bottom { grid-template-columns: minmax(0,1fr); }
+  .summary-body { grid-template-columns: minmax(104px,.7fr) minmax(122px,1fr); }
+  .ring { max-width: 152px; }
+  .records { max-height: none; }
+}
+@media (max-width: 395px) {
+  .frame { padding-inline: 9px; }
+  .panel { padding: 9px; }
+  .scope-group .control { padding-inline: 6px; }
+  .module { gap: 5px; }
+}
+@media (pointer: coarse) {
+  .control, .module, .status-button, .heat { min-height: 43px; }
+}
+</style>
+</head>
+<body>
+<svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="ic-motor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></symbol>
+  <symbol id="ic-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16m-10 0v10m5-10v10"/></symbol>
+  <symbol id="ic-stack" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5m-18 4 9 5 9-5"/></symbol>
+  <symbol id="ic-cube" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3ZM4 7.5l8 4.5 8-4.5M12 12v9"/></symbol>
+  <symbol id="ic-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
+  <symbol id="ic-moon" viewBox="0 0 24 24"><path d="M20 15A8.4 8.4 0 0 1 9 4a8.5 8.5 0 1 0 11 11Z"/></symbol>
+  <symbol id="ic-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/></symbol>
+  <symbol id="ic-screen" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/></symbol>
+  <symbol id="ic-network" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="m11 7-5 9m7-9 5 9M8 18h8"/></symbol>
+  <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></symbol>
+  <symbol id="ic-ring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="m14.5 9.5 3-3"/></symbol>
+  <symbol id="ic-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+  <symbol id="ic-half" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></symbol>
+  <symbol id="ic-alert" viewBox="0 0 24 24"><path d="M10.4 4.9a1.8 1.8 0 0 1 3.2 0l6.9 12a1.8 1.8 0 0 1-1.6 2.7H5.1a1.8 1.8 0 0 1-1.6-2.7l6.9-12Z"/><path d="M12 9v3.5m0 3h.01"/></symbol>
+  <symbol id="ic-archive" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1"/><path d="M5 9v9.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-9 3.5h4"/></symbol>
+  <symbol id="ic-spark" viewBox="0 0 24 24"><path d="m12 3 1.8 6.2L20 11l-6.2 1.8L12 19l-1.8-6.2L4 11l6.2-1.8L12 3Zm7 12v5m-2.5-2.5h5"/></symbol>
+  <symbol id="ic-bars" viewBox="0 0 24 24"><path d="M4 4v16h16M8 8h11M8 12h7m-7 4h9"/></symbol>
+  <symbol id="ic-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <symbol id="ic-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="ic-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="ic-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+  <symbol id="ic-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v5c0 4.3 3 7.3 8 10 5-2.7 8-5.7 8-10V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="ic-path" viewBox="0 0 24 24"><path d="M4 17c4 0 4-10 8-10s4 10 8 10M4 17h.01M20 17h.01"/></symbol>
+  <symbol id="ic-sliders" viewBox="0 0 24 24"><path d="M5 4v4m0 4v8m7-16v8m0 4v4m7-16v3m0 4v9M3 8h4m3 8h4m3-9h4"/></symbol>
+  <symbol id="ic-wave" viewBox="0 0 24 24"><path d="M3 13h4l2.5-6 3.8 10 2.5-4H21"/></symbol>
+  <symbol id="ic-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6V3Zm8 0v5h4M9 12h6m-6 4h6"/></symbol>
+  <symbol id="ic-temp" viewBox="0 0 24 24"><path d="M10 14.4V5a2 2 0 0 1 4 0v9.4a4 4 0 1 1-4 0Z"/><path d="M12 10v7m4-9h3m-3 3h3"/></symbol>
+  <symbol id="ic-flask" viewBox="0 0 24 24"><path d="M9 3h6m-5 0v6l-5 8.5A2 2 0 0 0 7 21h10a2 2 0 0 0 2-3.5L14 9V3M8 15h8"/></symbol>
+  <symbol id="ic-factory" viewBox="0 0 24 24"><path d="M3 20V9l6 3V8l6 4V6h5v14H3Zm4-4h1m3 0h1m3 0h1"/></symbol>
+  <symbol id="ic-package" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 5v5m6-5v5m-5 4h4"/></symbol>
+</svg>
+
+<main class="frame">
+  <header class="mast">
+    <span class="brand"><svg class="icon" aria-hidden="true"><use href="#ic-motor"/></svg></span>
+    <div><h1>关节电机模组产品看板</h1><span class="project">JointMotor</span></div>
+    <div class="theme-switch" role="group" aria-label="看板主题">
+      <button class="control" type="button" data-theme-choice="system" aria-label="跟随系统" title="跟随系统">
+        <svg class="icon" aria-hidden="true"><use href="#ic-screen"/></svg>
+      </button>
+      <button class="control" type="button" data-theme-choice="light" aria-label="浅色主题" title="浅色主题">
+        <svg class="icon" aria-hidden="true"><use href="#ic-sun"/></svg>
+      </button>
+      <button class="control" type="button" data-theme-choice="dark" aria-label="深色主题" title="深色主题">
+        <svg class="icon" aria-hidden="true"><use href="#ic-moon"/></svg>
+      </button>
+    </div>
+  </header>
+  <div class="toolbar">
+    <div class="scope-group" role="group" aria-label="查看范围" data-scopes></div>
+    <label class="search">
+      <svg class="icon" aria-hidden="true"><use href="#ic-search"/></svg>
+      <input type="search" data-search aria-label="搜索功能" placeholder="搜索功能、命令号或证据">
+    </label>
+  </div>
+
+  <noscript><p class="load-error">请启用 JavaScript 查看功能看板。</p></noscript>
+  <p class="load-error" role="alert" data-load-error hidden>功能数据无法读取。请运行本目录的 generate.py 更新 dashboard.html。</p>
+  <div class="top">
+    <section class="panel" aria-labelledby="status-heading">
+      <header class="panel-head"><h2 id="status-heading"><svg class="icon" aria-hidden="true"><use href="#ic-ring"/></svg>状态构成</h2></header>
+      <div class="summary-body">
+        <div class="ring">
+          <svg viewBox="0 0 160 160" role="img" aria-label="功能状态分布" data-ring>
+            <circle class="ring-track" cx="80" cy="80" r="61"/>
+            <g transform="rotate(-90 80 80)" data-slices></g>
+          </svg>
+          <div class="ring-count"><strong data-total></strong><span>清单项</span></div>
+        </div>
+        <div class="legend" data-legend aria-label="按状态筛选"></div>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="matrix-heading">
+      <header class="panel-head">
+        <h2 id="matrix-heading"><svg class="icon" aria-hidden="true"><use href="#ic-grid"/></svg>状态矩阵</h2>
+        <div class="matrix-switch" role="group" aria-label="矩阵维度">
+          <button class="control" type="button" data-dimension="scope" aria-pressed="true">适用范围</button>
+          <button class="control" type="button" data-dimension="verification" aria-pressed="false">验证依据</button>
+        </div>
+      </header>
+      <div class="matrix-wrap"><table class="matrix" aria-labelledby="matrix-heading" data-matrix></table></div>
+    </section>
+  </div>
+
+  <div class="bottom">
+    <section class="panel" aria-labelledby="module-heading">
+      <header class="panel-head"><h2 id="module-heading"><svg class="icon" aria-hidden="true"><use href="#ic-bars"/></svg>模块分布</h2></header>
+      <div class="modules" data-modules></div>
+      <div class="panel-foot"><button class="control" type="button" data-module-more hidden></button></div>
+    </section>
+
+    <section class="panel" aria-labelledby="records-heading">
+      <header class="panel-head">
+        <h2 id="records-heading"><svg class="icon" aria-hidden="true"><use href="#ic-list"/></svg>功能明细</h2>
+        <span class="list-count" data-record-count aria-live="polite"></span>
+      </header>
+      <div class="filter-chips" data-filters></div>
+      <div class="records" data-records></div>
+    </section>
+  </div>
+</main>
+<script type="application/json" id="jm-module-data">@@FEATURE_DATA@@</script>
+<script>
+(() => {
+  "use strict";
+  let data;
+  try {
+    data = JSON.parse(document.getElementById("jm-module-data").textContent);
+  } catch {
+    document.querySelector("[data-load-error]").hidden = false;
+    return;
+  }
+  const { statuses, verification, colors } = data;
+  for (const [status, [light, dark]] of Object.entries(colors)) {
+    document.documentElement.style.setProperty("--" + status, "light-dark(" + light + "," + dark + ")");
+  }
+  const statusKeys = Object.keys(statuses);
+  const statusIcons = { implemented: "check", partial: "half", gap: "alert", reserved: "archive", candidate: "spark" };
+  const modulesByIcon = {
+    "硬件与反馈": "chip", "运动控制": "path", "标定与补偿": "sliders", "故障与保护": "shield",
+    "通信与配置": "network", "观测与调试": "wave", "JM Studio 上位机": "screen", "测试与交付": "flask",
+    "产品规格与集成": "doc", "电机本体与机械": "motor", "驱动硬件与热设计": "temp", "产品控制与故障恢复": "path",
+    "安全与合规": "shield", "型式与可靠性验证": "flask", "量产与质量": "factory", "交付与售后": "package"
+  };
+  const platforms = {
+    product: { label: "产品模组", icon: "cube", scopes: ["产品模组"] },
+    firmware: { label: "固件", icon: "chip", scopes: ["固件", "固件可选编译"] },
+    studio: { label: "JM Studio", icon: "screen", scopes: ["Windows"] },
+    system: { label: "系统集成", icon: "network", scopes: ["系统级", "待定板卡"] }
+  };
+  const scopes = { all: { label: "全部", icon: "stack" }, ...platforms };
+  const evidenceIcons = { source: "doc", offline: "check", pending: "alert", bench: "flask", acceptance: "shield" };
+  const dimensions = {
+    scope: platforms,
+    verification: Object.fromEntries(Object.entries(verification).map(([key, label]) => [
+      key, { label, icon: evidenceIcons[key] || "doc" }
+    ]))
+  };
+  const platformByScope = new Map(Object.entries(platforms).flatMap(([key, row]) =>
+    row.scopes.map((scope) => [scope, key])));
+  const features = data.groups.flatMap((group) => group.features.map((feature) => ({
+    ...feature, group: group.name, platform: platformByScope.get(feature.scope)
+  })));
+  const priority = ["gap", "partial", "reserved", "candidate", "implemented"];
+  const svgNS = "http://www.w3.org/2000/svg";
+  const state = { scope: "all", dimension: "scope", facet: "", status: "", module: "", allModules: false };
+  const moduleLimit = 8;
+  const get = (selector) => document.querySelector(selector);
+  const scopeList = get("[data-scopes]");
+  const input = get("[data-search]");
+  const ring = get("[data-ring]");
+  const arcs = get("[data-slices]");
+  const legend = get("[data-legend]");
+  const matrix = get("[data-matrix]");
+  const modules = get("[data-modules]");
+  const records = get("[data-records]");
+  const chips = get("[data-filters]");
+  const moduleMore = get("[data-module-more]");
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function icon(name) {
+    const image = document.createElementNS(svgNS, "svg");
+    image.setAttribute("class", "icon");
+    image.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS(svgNS, "use");
+    use.setAttribute("href", "#ic-" + name);
+    image.append(use);
+    return image;
+  }
+
+  function button(className, label, key) {
+    const node = el("button", className, label);
+    node.type = "button";
+    node.dataset.key = key;
+    return node;
+  }
+
+  function setPressed(node, pressed) {
+    node.setAttribute("aria-pressed", String(pressed));
+  }
+
+  const themeControls = document.querySelectorAll("[data-theme-choice]");
+  const root = document.documentElement;
+  for (const control of themeControls) {
+    setPressed(control, control.dataset.themeChoice === (root.dataset.theme || "system"));
+    control.addEventListener("click", () => {
+      const theme = control.dataset.themeChoice;
+      if (theme === "system") delete root.dataset.theme;
+      else root.dataset.theme = theme;
+      for (const choice of themeControls) setPressed(choice, choice === control);
+      try {
+        if (theme === "system") localStorage.removeItem("jointmotor-dashboard.theme");
+        else localStorage.setItem("jointmotor-dashboard.theme", theme);
+      } catch {}
+    });
+  }
+
+  function count(items) {
+    const totals = Object.fromEntries(statusKeys.map((status) => [status, 0]));
+    for (const item of items) totals[item.status] += 1;
+    return totals;
+  }
+
+  function byFacet(item) {
+    return state.dimension === "scope" ? item.platform : item.verification;
+  }
+
+  function renderRing(items) {
+    const totals = count(items);
+    get("[data-total]").textContent = items.length;
+    ring.setAttribute("aria-label", "功能状态分布，" + statusKeys.map((key) => statuses[key] + totals[key] + "项").join("，"));
+    const perimeter = 2 * Math.PI * 61;
+    let position = 0;
+    const slices = [];
+    const buttons = [];
+    for (const key of statusKeys) {
+      const value = totals[key];
+      const title = statuses[key] + " " + value + " 项";
+      if (value) {
+        const length = value / items.length * perimeter;
+        const gap = Math.min(4, length / 2);
+        const arc = document.createElementNS(svgNS, "circle");
+        arc.setAttribute("class", "ring-slice");
+        arc.setAttribute("cx", "80");
+        arc.setAttribute("cy", "80");
+        arc.setAttribute("r", "61");
+        arc.setAttribute("stroke-dasharray", (length - gap) + " " + (perimeter - length + gap));
+        arc.setAttribute("stroke-dashoffset", -position);
+        arc.dataset.status = key;
+        arc.dataset.tone = key;
+        arc.dataset.selected = String(state.status === key);
+        arc.dataset.dimmed = String(Boolean(state.status) && state.status !== key);
+        const tooltip = document.createElementNS(svgNS, "title");
+        tooltip.textContent = title;
+        arc.append(tooltip);
+        slices.push(arc);
+        position += length;
+      }
+      const filter = button("status-button", undefined, "status-" + key);
+      const label = el("span", "stat-label");
+      label.append(icon(statusIcons[key]), document.createTextNode(statuses[key]));
+      filter.append(label, el("strong", "", value));
+      filter.dataset.status = key;
+      filter.dataset.tone = key;
+      filter.setAttribute("aria-label", title);
+      filter.disabled = !value;
+      setPressed(filter, state.status === key);
+      buttons.push(filter);
+    }
+    arcs.replaceChildren(...slices);
+    legend.replaceChildren(...buttons);
+  }
+
+  function renderMatrix(items) {
+    const definitions = dimensions[state.dimension];
+    const rows = Object.entries(definitions).map(([key, definition]) => {
+      const entries = items.filter((item) => byFacet(item) === key);
+      return { key, ...definition, total: entries.length, counts: count(entries) };
+    }).filter((row) => row.total || state.dimension === "verification");
+    const peak = Math.max(1, ...rows.flatMap((row) => Object.values(row.counts)));
+    const header = el("tr");
+    const label = el("th", "", state.dimension === "scope" ? "适用范围" : "验证依据");
+    label.scope = "col";
+    header.append(label);
+    for (const key of statusKeys) {
+      const heading = el("th");
+      heading.scope = "col";
+      heading.dataset.tone = key;
+      heading.append(icon(statusIcons[key]), document.createTextNode(statuses[key]));
+      header.append(heading);
+    }
+    const totalHeading = el("th", "", "合计");
+    totalHeading.scope = "col";
+    header.append(totalHeading);
+    const head = el("thead");
+    head.append(header);
+    const body = el("tbody");
+    for (const row of rows) {
+      const line = el("tr");
+      const name = el("th");
+      name.scope = "row";
+      name.append(icon(row.icon), document.createTextNode(row.label));
+      line.append(name);
+      for (const key of statusKeys) {
+        const cell = el("td");
+        const value = row.counts[key];
+        if (value) {
+          const choice = button("heat", value, "cell-" + row.key + "-" + key);
+          choice.dataset.tone = key;
+          choice.dataset.status = key;
+          choice.dataset.facet = row.key;
+          choice.style.setProperty("--heat", (10 + Math.round(37 * value / peak)) + "%");
+          choice.setAttribute("aria-label", row.label + "，" + statuses[key] + " " + value + " 项");
+          setPressed(choice, state.facet === row.key && state.status === key);
+          cell.append(choice);
+        } else {
+          const zero = el("span", "heat-zero", "—");
+          zero.setAttribute("aria-label", "0 项");
+          cell.append(zero);
+        }
+        line.append(cell);
+      }
+      line.append(el("td", "row-total", row.total));
+      body.append(line);
+    }
+    if (!rows.length) {
+      const line = el("tr");
+      const blank = el("td", "empty", "无匹配条目");
+      blank.colSpan = statusKeys.length + 2;
+      line.append(blank);
+      body.append(line);
+    }
+    matrix.replaceChildren(head, body);
+  }
+
+  function renderModules(items) {
+    const rows = data.groups.map(({ name }) => {
+      const entries = items.filter((item) => item.group === name);
+      return { name, entries, total: entries.length };
+    }).filter((row) => row.total).sort((a, b) => b.total - a.total);
+    const shown = state.allModules ? rows : rows.slice(0, moduleLimit);
+    if (rows.some((row) => row.name === state.module) && !shown.some((row) => row.name === state.module)) {
+      shown[shown.length - 1] = rows.find((row) => row.name === state.module);
+    }
+    const maximum = rows[0]?.total || 1;
+    const buttons = shown.map((row) => {
+      const control = button("module", undefined, "module-" + row.name);
+      control.dataset.module = row.name;
+      setPressed(control, row.name === state.module);
+      const totals = count(row.entries);
+      control.setAttribute("aria-label", row.name + "，" + statusKeys.map((key) => statuses[key] + totals[key] + "项").join("，"));
+      const title = el("span", "module-label");
+      title.append(icon(modulesByIcon[row.name] || "cube"), document.createTextNode(row.name));
+      const bar = el("span", "bar");
+      bar.setAttribute("aria-hidden", "true");
+      for (const key of statusKeys) {
+        if (!totals[key]) continue;
+        const segment = el("span", "slice");
+        segment.dataset.tone = key;
+        segment.style.width = 100 * totals[key] / maximum + "%";
+        bar.append(segment);
+      }
+      control.append(title, bar, el("span", "module-count", row.total));
+      return control;
+    });
+    modules.replaceChildren(...(buttons.length ? buttons : [el("p", "empty", "无匹配模块")]));
+    moduleMore.hidden = rows.length <= moduleLimit;
+    moduleMore.textContent = state.allModules ? "收起" : "查看全部 " + rows.length + " 个模块";
+    moduleMore.setAttribute("aria-expanded", String(state.allModules));
+  }
+
+  function renderChips() {
+    const filters = [
+      ["status", statuses[state.status]],
+      ["facet", dimensions[state.dimension][state.facet]?.label],
+      ["module", state.module]
+    ].filter(([, label]) => label);
+    chips.replaceChildren(...filters.map(([key, label]) => {
+      const clear = button("control", undefined, "clear-" + key);
+      clear.dataset.clear = key;
+      clear.setAttribute("aria-label", "取消筛选 " + label);
+      clear.append(document.createTextNode(label), icon("close"));
+      return clear;
+    }));
+  }
+
+  function splitBy(items, field) {
+    const groups = new Map();
+    for (const item of items) {
+      const key = item[field];
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    }
+    return groups;
+  }
+
+  function branch(label, level, key, open, size, glyph, children) {
+    const details = el("details", "tree-branch");
+    details.dataset.branch = key;
+    details.dataset.level = level;
+    details.dataset.name = label;
+    details.open = open;
+    const summary = el("summary", "tree-head");
+    summary.dataset.key = key;
+    const arrow = icon("next");
+    arrow.classList.add("disclosure");
+    summary.append(icon(glyph), el("span", "tree-name", label), el("span", "tree-count", size + " 项"), arrow);
+    const body = el("div", "tree-children");
+    body.append(...children);
+    details.append(summary, body);
+    return details;
+  }
+
+  function renderRecord(feature, openId) {
+    const details = el("details", "record");
+    details.name = "jm-feature";
+    details.dataset.level = "feature";
+    details.dataset.record = feature.id;
+    details.open = feature.id === openId;
+    const summary = el("summary");
+    summary.dataset.key = feature.id;
+    const badge = el("span", "status-badge");
+    badge.dataset.tone = feature.status;
+    badge.title = statuses[feature.status];
+    badge.append(icon(statusIcons[feature.status]));
+    const headline = el("span");
+    headline.append(el("span", "record-title", feature.name), el("span", "record-meta",
+      [statuses[feature.status], feature.scope, verification[feature.verification]].join(" · ")));
+    const disclosure = icon("next");
+    disclosure.classList.add("disclosure");
+    summary.append(badge, headline, disclosure);
+    const body = el("div", "record-body");
+    body.append(el("p", "", feature.summary.replace(/\x60/g, "")));
+    body.append(el("span", "", feature.id));
+    for (const source of feature.sources) {
+      const linkable = data.repository && !source.startsWith("User/Tools/pyqt_gui/");
+      const reference = el(linkable ? "a" : "span", "", source.split("/").at(-1));
+      reference.title = source;
+      if (linkable) reference.href = data.repository + "/" + source.split("/").map(encodeURIComponent).join("/");
+      body.append(reference);
+    }
+    details.append(summary, body);
+    return details;
+  }
+
+  function renderRecords(items, revealFirst) {
+    const matched = items.filter((item) => !state.module || item.group === state.module);
+    const openId = records.querySelector(".record[open]")?.dataset.record;
+    const opened = new Set([...records.querySelectorAll(".tree-branch[open]")].map((node) => node.dataset.branch));
+    const rank = ([, entries]) => Math.min(...entries.map((feature) => priority.indexOf(feature.status)));
+    const groups = [...splitBy(matched, "group")].sort((a, b) => rank(a) - rank(b));
+    const revealModule = revealFirst && !groups.some(([group]) => opened.has(JSON.stringify([group])));
+    get("[data-record-count]").textContent = matched.length + " 项";
+    const rendered = groups.map(([group, entries], index) => {
+      const groupKey = JSON.stringify([group]);
+      const showGroup = opened.has(groupKey) || (revealModule && index === 0);
+      const subgroups = [...splitBy(entries, "subgroup")];
+      const revealSubgroup = revealFirst && showGroup &&
+        !subgroups.some(([subgroup]) => opened.has(JSON.stringify([group, subgroup])));
+      const children = subgroups.map(([subgroup, features], childIndex) => {
+        const key = JSON.stringify([group, subgroup]);
+        const showSubgroup = opened.has(key) || (revealSubgroup && childIndex === 0);
+        return branch(subgroup, "subgroup", key, showSubgroup, features.length, "folder",
+          features.map((feature) => renderRecord(feature, openId)));
+      });
+      return branch(group, "module", groupKey, showGroup, entries.length, modulesByIcon[group] || "cube", children);
+    });
+    records.replaceChildren(...(rendered.length ? rendered : [el("p", "empty", "无匹配条目")]));
+    if (revealFirst) records.scrollTop = 0;
+  }
+
+  function render(revealFirst = false) {
+    const focus = document.activeElement?.dataset.key;
+    const query = input.value.toLocaleLowerCase().trim();
+    const items = features.filter((item) => {
+      if (state.scope !== "all" && item.platform !== state.scope) return false;
+      return !query || [
+        item.id, item.name, item.group, item.subgroup, item.summary, item.scope, statuses[item.status],
+        verification[item.verification], ...item.sources
+      ].some((value) => value.toLocaleLowerCase().includes(query));
+    });
+    const selected = items.filter((item) => (!state.status || item.status === state.status) &&
+      (!state.facet || byFacet(item) === state.facet));
+    for (const control of scopeList.children) setPressed(control, control.dataset.scope === state.scope);
+    for (const control of document.querySelectorAll("[data-dimension]")) {
+      setPressed(control, control.dataset.dimension === state.dimension);
+    }
+    renderRing(items);
+    renderMatrix(items);
+    renderModules(selected);
+    renderChips();
+    renderRecords(selected, revealFirst);
+    if (focus) {
+      [...document.querySelectorAll("[data-key]")].find((candidate) => candidate.dataset.key === focus)
+        ?.focus({ preventScroll: true });
+    }
+  }
+
+  function apply(change) {
+    change();
+    render(true);
+  }
+
+  for (const [key, scope] of Object.entries(scopes)) {
+    const selector = button("control", undefined, "scope-" + key);
+    selector.dataset.scope = key;
+    selector.append(icon(scope.icon), document.createTextNode(scope.label));
+    selector.addEventListener("click", () => apply(() => {
+      state.scope = key;
+      state.facet = "";
+      state.module = "";
+    }));
+    scopeList.append(selector);
+  }
+  function selectStatus(event) {
+    const status = event.target.closest("[data-status]")?.dataset.status;
+    if (!status) return;
+    apply(() => {
+      state.status = state.status === status ? "" : status;
+      state.facet = "";
+      state.module = "";
+    });
+  }
+  legend.addEventListener("click", selectStatus);
+  arcs.addEventListener("click", selectStatus);
+  matrix.addEventListener("click", (event) => {
+    const selection = event.target.closest("[data-facet]")?.dataset;
+    if (!selection) return;
+    apply(() => {
+      const same = selection.facet === state.facet && selection.status === state.status;
+      state.facet = same ? "" : selection.facet;
+      state.status = same ? "" : selection.status;
+      state.module = "";
+    });
+  });
+  for (const control of document.querySelectorAll("[data-dimension]")) {
+    control.addEventListener("click", () => apply(() => {
+      state.dimension = control.dataset.dimension;
+      state.facet = "";
+      state.module = "";
+    }));
+  }
+  modules.addEventListener("click", (event) => {
+    const moduleName = event.target.closest("[data-module]")?.dataset.module;
+    if (!moduleName) return;
+    apply(() => { state.module = state.module === moduleName ? "" : moduleName; });
+  });
+  chips.addEventListener("click", (event) => {
+    const key = event.target.closest("[data-clear]")?.dataset.clear;
+    if (key) apply(() => { state[key] = ""; });
+  });
+  input.addEventListener("input", () => apply(() => { state.module = ""; }));
+  moduleMore.addEventListener("click", () => {
+    state.allModules = !state.allModules;
+    render();
+  });
+  render(true);
+})();
+</script>
+</body>
+</html>
