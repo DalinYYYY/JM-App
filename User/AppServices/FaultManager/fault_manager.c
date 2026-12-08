@@ -372,6 +372,16 @@ void fault_mgr_poll_fast(void)
 	fm_eval(fm);
 }
 
+/** @brief 三相电流和超限检测与仲裁(10kHz ISR, 紧跟 cur_loop_run 采样之后) */
+void fault_mgr_poll_phase_sum(uint8_t active, uint8_t valid_mask, uint8_t rejected, float sum_a)
+{
+	fault_mgr_t *fm = &g_fault_mgr;
+
+	fm->uptime_ms = usr.sys.info.uptime_ms;
+	fault_detect_phase_sum(fm, active, valid_mask, rejected, sum_a);
+	fm_eval(fm);
+}
+
 /** @brief 慢速故障检测与仲裁(5ms 线程) */
 void fault_mgr_poll_slow(void)
 {
@@ -469,6 +479,7 @@ void fault_mgr_clear(uint8_t flags)
 			rec->status = FAULT_STATUS_CLEARED;
 		}
 		fm->drive_stop_mask = 0u;
+		fm->phase_sum_bucket = 0u;
 		fm->dirty = 1u;
 		__set_PRIMASK(primask);
 		fm_eval(fm);

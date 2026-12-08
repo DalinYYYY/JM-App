@@ -4,14 +4,14 @@
  *
  * @author      fault_param_generate.py
  * @version     1.0
- * @date        2026-12-01
+ * @date        2026-12-07
  *
  * @copyright   Copyright (c) 2026 RuidiculousTech.co, Ltd. All rights reserved.
  *
  * @par 修改日志:
  * | 日期       | 版本 | 作者  | 修改内容   |
  * |------------|------|-------|------------|
- * | 2026-12-01 | 1.0  | auto  | 初始生成   |
+ * | 2026-12-07 | 1.0  | auto  | 初始生成   |
  *
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  */
@@ -59,7 +59,7 @@ const fault_meta_t fault_meta_table[FAULT_CODE_COUNT] = {
 	{FAULT_PHASE_OPEN,        0x02u, 0x41u}, /* 电机断路 L1A0D0P0 BIT18 */
 	{FAULT_MOTOR_OVERLOAD,    0x13u, 0x41u}, /* 电机过载 L1A1D0P0 BIT19 */
 	{FAULT_MOTOR_OVER_SPEED,  0x14u, 0x51u}, /* 电机超速 L1A1D0P1 BIT20 */
-	{FAULT_I_UNBALANCE,       0x7Bu, 0x02u}, /* 三相不平衡 L2A7D0P0 BIT11 */
+	{FAULT_I_UNBALANCE,       0x2Bu, 0x12u}, /* 三相不平衡 L2A2D0P1 BIT11 */
 	{FAULT_MOTOR_STALL,       0x2Cu, 0x12u}, /* 电机堵转 L2A2D0P1 BIT12 */
 	{FAULT_DEMAG,             0x7Du, 0x02u}, /* 磁钢退磁 L2A7D0P0 BIT13 */
 	{FAULT_WINDING_HOT,       0x7Eu, 0x12u}, /* 绕组过热 L2A7D0P1 BIT14 */

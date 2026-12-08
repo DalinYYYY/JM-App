@@ -38,7 +38,7 @@
 0x4104,电机本体,故障级,电机断路,任意一相电阻>100Ω(维护模式静态测量),立即停机切断电源,PHASE_OPEN,STOP_POWER,0,0,无(需静态电阻测量),-
 0x4105,电机本体,故障级,电机过载,额定扭矩持续输出>overload_time_s,立即停机动态刹车,MOTOR_OVERLOAD,STOP_BRAKE,0,0,torque_est,overload_time_s
 0x4106,电机本体,故障级,电机超速,机械角速度>protect_over_speed(软件判据),立即停机动态刹车,MOTOR_OVER_SPEED,STOP_BRAKE,1,0,velocity_rad_s,protect_over_speed
-0x4201,电机本体,异常级,三相不平衡,三相电流峰值偏差>i_unbalance_pct,仅上报并记录,I_UNBALANCE,LOG,0,0,ia/ib/ic,i_unbalance_pct
+0x4201,电机本体,异常级,三相不平衡,三相均有效时电流和|Ia+Ib+Ic|超PHASE_CURRENT_SUM_LIMIT_A并持续累积达确认阈值(漏桶等效20拍/2ms),立即停机(可清障恢复),I_UNBALANCE,STOP_IDLE,1,0,phase_current 三相电流和(Ia+Ib+Ic)/phase_sum_rejected,PHASE_CURRENT_SUM_LIMIT_A
 0x4202,电机本体,异常级,电机堵转,速度<stall_vel且电流>stall_current持续stall_time_s,立即停机(可清障恢复),MOTOR_STALL,STOP_IDLE,1,0,velocity/iq,stall_vel/stall_current/stall_time_s
 0x4203,电机本体,异常级,磁钢退磁,反电动势系数下降>flux_drop_pct(需在线观测),仅上报并记录,DEMAG,LOG,0,0,flux观测,flux_drop_pct
 0x4204,电机本体,异常级,绕组过热,绕组温度>temp_motor_hot_d,仅上报并记录,WINDING_HOT,LOG,1,0,temp_motor,temp_motor_hot_d

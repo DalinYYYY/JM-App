@@ -503,8 +503,108 @@ static void test_cyclic_following_error(void)
     puts("PASS CSP/PVT following error converts encoder counts/gear to output rad and obeys master enable");
 }
 
+static void test_phase_sum_unbalance(void)
+{
+    const fault_meta_t *meta = &fault_meta_table[FAULT_IDX_I_UNBALANCE];
+    assert(meta->code == FAULT_I_UNBALANCE);
+    assert(FAULT_META_LEVEL(meta) == FAULT_LEVEL_EXCEPTION);
+    assert(FAULT_META_ACTION(meta) == FAULT_ACTION_STOP_IDLE);
+    assert(FAULT_META_PHASE(meta) == FAULT_PHASE_P1);
+    assert(FAULT_META_LEVEL_BIT(meta) == FAULT_BIT_I_UNBALANCE);
+
+    /* 1. Short glitch (<20 beats) does not trip; valid!=7 holds bucket; clean beats drain to 0. */
+    reset();
+    run_mode(RUN_STATE_CURRENT, REF_CTRL_CURRENT, 10.0f);
+    for (unsigned i = 0; i < 19u; ++i)
+        fault_mgr_poll_phase_sum(1u, 7u, 1u, 11.5f);
+    assert(!active(FAULT_IDX_I_UNBALANCE) && sys.top_state == TOP_FSM_RUN);
+    assert(g_fault_mgr.phase_sum_bucket == 38u);
+    /* Two-phase reconstruction beats (valid!=7) hold bucket unchanged regardless of rejected flag. */
+    fault_mgr_poll_phase_sum(1u, 3u, 1u, 25.0f);
+    fault_mgr_poll_phase_sum(1u, 5u, 0u, 0.0f);
+    fault_mgr_poll_phase_sum(1u, 0u, 1u, 99.0f);
+    assert(g_fault_mgr.phase_sum_bucket == 38u && !active(FAULT_IDX_I_UNBALANCE));
+    for (unsigned i = 0; i < 38u; ++i)
+        fault_mgr_poll_phase_sum(1u, 7u, 0u, 0.2f);
+    assert(g_fault_mgr.phase_sum_bucket == 0u && !active(FAULT_IDX_I_UNBALANCE));
+
+    /* 2. Continuous 20 beats (2ms) trips 0x4201, latches TOP_FSM_FAULT, records signed sum, survives non-RUN reset, clears cleanly. */
+    for (unsigned i = 0; i < 20u; ++i)
+    {
+        usr.sys.info.uptime_ms += 1u;
+        fault_mgr_poll_phase_sum(1u, 7u, 1u, -13.25f);
+    }
+    assert(active(FAULT_IDX_I_UNBALANCE) && sys.top_state == TOP_FSM_FAULT);
+    assert(fault_mgr_get_top_fault() == FAULT_I_UNBALANCE);
+    assert((fault_mgr_level_active() & (1u << 1)) != 0u);
+    assert(fabsf(g_fault_mgr.rec[FAULT_IDX_I_UNBALANCE].value - (-13.25f)) < 1e-4f);
+    const fault_hist_t *h = fault_mgr_get_history(0u);
+    assert(h != NULL && h->code == FAULT_I_UNBALANCE && fabsf(h->value - (-13.25f)) < 1e-4f);
+    /* Non-RUN beat resets leaky bucket to 0 without clearing the STOP_IDLE latch. */
+    fault_mgr_poll_phase_sum(0u, 0u, 0u, 0.0f);
+    assert(g_fault_mgr.phase_sum_bucket == 0u && active(FAULT_IDX_I_UNBALANCE));
+    assert(sys.top_state == TOP_FSM_FAULT);
+    unsigned hist_before = fault_mgr_history_count();
+    process_ctrl_cmd(&sys, CONTROL_MODE_CLEAR_FAULT);
+    assert(sys.top_state == TOP_FSM_IDLE && !active(FAULT_IDX_I_UNBALANCE));
+    assert(g_fault_mgr.phase_sum_bucket == 0u && fault_mgr_history_count() == hist_before);
+
+    /* 3. Intermittent single-phase gain failure (2 rejected + 1 clean = 67% duty) still trips. */
+    reset();
+    run_mode(RUN_STATE_CURRENT, REF_CTRL_CURRENT, 15.0f);
+    for (unsigned i = 0; i < 60u && sys.top_state == TOP_FSM_RUN; ++i)
+    {
+        uint8_t rej = (i % 3u) != 2u ? 1u : 0u;
+        fault_mgr_poll_phase_sum(1u, 7u, rej, rej ? 9.5f : 0.1f);
+    }
+    assert(active(FAULT_IDX_I_UNBALANCE) && sys.top_state == TOP_FSM_FAULT);
+    assert(fabsf(g_fault_mgr.rec[FAULT_IDX_I_UNBALANCE].value - 9.5f) < 1e-4f);
+
+    /* 4. Respects protect_enable=0, PID156 bit11 mask, active=0, and non-finite sum_a. */
+    reset();
+    run_mode(RUN_STATE_CURRENT, REF_CTRL_CURRENT, 10.0f);
+    param.protection_param.protect_enable = 0u;
+    for (unsigned i = 0; i < 30u; ++i)
+        fault_mgr_poll_phase_sum(1u, 7u, 1u, 12.0f);
+    assert(!active(FAULT_IDX_I_UNBALANCE) && g_fault_mgr.phase_sum_bucket == 0u);
+    param.protection_param.protect_enable = 1u;
+    uint64_t masks[3] = {~0ULL, ~0ULL, ~0ULL};
+    masks[1] &= ~(1ULL << FAULT_BIT_I_UNBALANCE);
+    fault_mgr_set_enable_mask(masks);
+    for (unsigned i = 0; i < 30u; ++i)
+        fault_mgr_poll_phase_sum(1u, 7u, 1u, 12.0f);
+    assert(!active(FAULT_IDX_I_UNBALANCE) && g_fault_mgr.phase_sum_bucket == 0u);
+    masks[1] |= (1ULL << FAULT_BIT_I_UNBALANCE);
+    fault_mgr_set_enable_mask(masks);
+    /* Non-reconstructing mode (active=0) never accumulates. */
+    for (unsigned i = 0; i < 30u; ++i)
+        fault_mgr_poll_phase_sum(0u, 7u, 1u, 12.0f);
+    assert(!active(FAULT_IDX_I_UNBALANCE) && g_fault_mgr.phase_sum_bucket == 0u);
+    /* Non-finite sum stores 0.0f safely. */
+    for (unsigned i = 0; i < 20u; ++i)
+        fault_mgr_poll_phase_sum(1u, 7u, 1u, NAN);
+    assert(active(FAULT_IDX_I_UNBALANCE) && g_fault_mgr.rec[FAULT_IDX_I_UNBALANCE].value == 0.0f);
+
+    /* 5. LOG debug policy stays in RUN and drains hysteresis down to 0 before auto-clearing. */
+    reset();
+    run_mode(RUN_STATE_CURRENT, REF_CTRL_CURRENT, 10.0f);
+    g_fault_mgr.cfg.action_policy[1] = FAULT_ACTION_LOG;
+    for (unsigned i = 0; i < 20u; ++i)
+        fault_mgr_poll_phase_sum(1u, 7u, 1u, 10.0f);
+    assert(active(FAULT_IDX_I_UNBALANCE) && sys.top_state == TOP_FSM_RUN);
+    for (unsigned i = 0; i < 39u; ++i)
+    {
+        fault_mgr_poll_phase_sum(1u, 7u, 0u, 0.0f);
+        assert(active(FAULT_IDX_I_UNBALANCE));
+    }
+    fault_mgr_poll_phase_sum(1u, 7u, 0u, 0.0f);
+    assert(g_fault_mgr.phase_sum_bucket == 0u && !active(FAULT_IDX_I_UNBALANCE));
+    puts("PASS 0x4201 phase-sum unbalance leaky bucket: glitch filter, valid!=7 hold, 2ms/intermittent latch, clear, masks, LOG policy");
+}
+
 int main(void)
 {
+    test_phase_sum_unbalance();
     test_cyclic_following_error();
     test_algo_detector_enable();
     test_overcurrent_trigger_vector();

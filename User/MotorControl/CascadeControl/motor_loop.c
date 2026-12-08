@@ -373,6 +373,10 @@ void motor_loop_isr(void)
 	if (synth_ibus && m->sys.top_state != TOP_FSM_RUN && m->sys.top_state != TOP_FSM_CALIB)
 		dev_power_monitor_reset_synth_ibus();
 #endif
+#if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+	if (m->sys.top_state != TOP_FSM_RUN)
+		fault_mgr_poll_phase_sum(0u, 0u, 0u, 0.0f);
+#endif
 
 	// CALIB 态：标定模块在 calib_mgr_poll() 中直接操作 FOC 链路施加电压，
 	// 不走 cur_loop_run（避免被 IDLE 直通覆盖为零 PWM）
@@ -439,6 +443,9 @@ void motor_loop_isr(void)
 		if (synth_ibus)
 			dev_power_monitor_reset_synth_ibus();
 #endif
+#if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+		fault_mgr_poll_phase_sum(0u, 0u, 0u, 0.0f);
+#endif
 		return;
 	}
 	/* Clamp mechanical boundaries in joint coordinates, then convert for unchanged PID. */
@@ -483,6 +490,21 @@ void motor_loop_isr(void)
 		m->out.id_ref = m->out.iq_ref = 0.0f;
 		motor_loop_sync_state(m);
 	}
+#if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+	if (m->sys.top_state == TOP_FSM_RUN)
+	{
+		const dev_phase_current_t *pc = &m->motor.phase_current;
+		float phase_sum = pc->raw_current.a + pc->raw_current.b + pc->raw_current.c;
+		fault_mgr_poll_phase_sum(pc->reconstruction_active, pc->valid_mask, pc->phase_sum_rejected, phase_sum);
+		if (m->sys.top_state == TOP_FSM_FAULT)
+		{
+			m->motor.half_bridge.set_3pwm(&m->motor.half_bridge, 0u, 0u, 0u);
+			fault_mgr_sync_compat(&m->sys);
+			m->out.id_ref = m->out.iq_ref = 0.0f;
+			motor_loop_sync_state(m);
+		}
+	}
+#endif
 
 #if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(USE_DEV_POWER_MONITOR)
 	/* step6: 用本次电流采样和进入 ISR 时保存的占空比估算母线电流。 */

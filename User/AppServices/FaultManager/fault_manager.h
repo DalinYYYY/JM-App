@@ -73,6 +73,14 @@ extern "C"
 #define FAULT_DET_EN_CYCLIC_FOLLOW_ERR 1u /* CSP/PVT use PID133 counts, converted to output rad */
 #define FAULT_DET_EN_SOFT_LIMIT   0u /* 0x1201/0x1301 软限位触发/接近警告 */
 #define FAULT_DET_EN_THERMAL      1u /* 0x3205/0x4205 NTC采样 + 0x32xx/0x41xx/0x43xx 温度分级(慢速) */
+#define FAULT_DET_EN_I_UNBALANCE  1u /* 0x4201 三相电流和持续超限(phase_sum_rejected 漏桶) */
+
+/* 三相电流和持续超限漏桶消抖参数(10kHz 电流环):
+ * 仅 valid_mask==7(三相均有效)时更新，两相重建拍保持不变；
+ * 连续拒绝 20 拍(2.0ms)或间歇超限占比 > 1/3 时触发，正常拍缓慢泄放。 */
+#define FAULT_PHASE_SUM_BUCKET_INC   2u
+#define FAULT_PHASE_SUM_BUCKET_DEC   1u
+#define FAULT_PHASE_SUM_BUCKET_LIMIT 40u
 
 /* 快检测错峰分频: fault_mgr_poll_fast 全量电气检测每 N 个电流环拍执行一次
  * (N=FAULT_DET_FAST_DIV, 1=不分频每拍执行; NaN 发散检测不受分频, 见
@@ -203,6 +211,7 @@ extern "C"
 		uint32_t over_speed_confirm_cyc; /* 超速确认阈值拍数 */
 		uint8_t ntc_fet_bad_cycles;      /* 驱动器NTC异常累计拍数(slow) */
 		uint8_t ntc_motor_bad_cycles;    /* 电机NTC异常累计拍数(slow) */
+		uint16_t phase_sum_bucket;       /* 三相电流和超限漏桶计数(10kHz, valid==7 拍更新) */
 		float enc_prev_deg;              /* 编码器上拍机械角度 °(跳变检测) */
 		uint8_t enc_prev_valid;          /* 编码器上拍角度有效标志 */
 	} fault_mgr_t;
@@ -233,6 +242,17 @@ extern "C"
 	 *          单次执行预算 < 10µs(检测14项标量比较+109项仲裁遍历空闲快速路径)。
 	 *****************************************************************************/
 	void fault_mgr_poll_fast(void);
+
+	/*****************************************************************************
+	 * @brief   三相电流和超限检测与仲裁(10kHz ISR, 紧跟 cur_loop_run 采样后调用)
+	 * @param   active     当前处于三相电流重建闭环(reconstruction_active)
+	 * @param   valid_mask 本拍相电流有效掩码(仅 7=三相均有效 时更新漏桶)
+	 * @param   rejected   本拍是否触发 |Ia+Ib+Ic| > PHASE_CURRENT_SUM_LIMIT_A
+	 * @param   sum_a      本拍原始三相电流和 Ia+Ib+Ic (A)，写入故障记录/历史
+	 * @note    与 dev_motor_phase_current 解耦，只接收标量观测；空闲态走
+	 *          fm_eval 快速路径，零遍历开销。
+	 *****************************************************************************/
+	void fault_mgr_poll_phase_sum(uint8_t active, uint8_t valid_mask, uint8_t rejected, float sum_a);
 
 	/*****************************************************************************
  * @brief   慢速故障检测与仲裁(5ms 线程)
@@ -431,6 +451,17 @@ extern "C"
 	 * @param fm : 已初始化的故障管理上下文，由管理器调度。
 	 */
 	void fault_detect_diverge(fault_mgr_t *fm);
+
+	/**
+	 * @brief 三相电流和超限漏桶检测(每拍, 紧跟电流采样后调用; 编译开关 FAULT_DET_EN_I_UNBALANCE)
+	 * @param fm : 已初始化的故障管理上下文，由管理器调度。
+	 * @param active : 当前是否处于闭环重构有效阶段。
+	 * @param valid_mask : 本拍相电流有效位掩码(bit0/1/2=A/B/C)。
+	 * @param rejected : 本拍三相和是否超限(0/非0)。
+	 * @param sum_a : 本拍原始三相电流和 Ia+Ib+Ic (A)。
+	 */
+	void fault_detect_phase_sum(fault_mgr_t *fm, uint8_t active, uint8_t valid_mask,
+	                            uint8_t rejected, float sum_a);
 
 #ifdef __cplusplus
 }

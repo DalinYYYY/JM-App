@@ -24,7 +24,11 @@ with tempfile.TemporaryDirectory(prefix="jointmotor-hysteresis-") as directory:
         "#define USE_DEV_POWER_MONITOR\n#define _DEV_DWT_COUNTER_H_\n"
         "#define __get_PRIMASK() 0u\n#define __disable_irq() ((void)0)\n"
         "#define __set_PRIMASK(x) ((void)(x))\n"
-        "void dev_dwt_counter_start(uint8_t slot);\nvoid dev_dwt_counter_stop(uint8_t slot);\n",
+        "void dev_dwt_counter_start(uint8_t slot);\nvoid dev_dwt_counter_stop(uint8_t slot);\n"
+        "#define DEV_DWT_IRQ_START(index) ((void)0)\n#define DEV_DWT_IRQ_STOP(index) ((void)0)\n"
+        "#define DEV_DWT_MODULE_START(index) dev_dwt_counter_start(index)\n"
+        "#define DEV_DWT_MODULE_STOP(index) dev_dwt_counter_stop(index)\n"
+        "#define DEV_DWT_PROFILE_START(index) ((void)0)\n#define DEV_DWT_PROFILE_STOP(index) ((void)0)\n",
         encoding="utf-8")
     (out / "dev_power_monitor.h").write_text(
         "#pragma once\n#include <stdint.h>\n"

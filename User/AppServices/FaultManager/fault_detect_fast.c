@@ -104,6 +104,67 @@ void fault_detect_diverge(fault_mgr_t *fm)
 #endif /* FAULT_DET_EN_ALGO_DIVERGE */
 }
 
+/**
+ * @brief 三相电流和超限漏桶检测(0x4201 FAULT_I_UNBALANCE):
+ * 仅在 RUN 态且三相均有效(valid_mask==7)时更新漏桶，两相重建拍保持桶值，
+ * 既滤除单拍 EMI 毛刺，也能捕捉持续或间歇单相增益/零偏失效。
+ */
+void fault_detect_phase_sum(fault_mgr_t *fm, uint8_t active, uint8_t valid_mask,
+                            uint8_t rejected, float sum_a)
+{
+#if FAULT_DET_EN_I_UNBALANCE
+	system_state_t *sys = (fm != NULL) ? (system_state_t *)fm->sys : NULL;
+
+	if (fm == NULL)
+		return;
+	if (sys == NULL || sys->motor.param == NULL ||
+	    active == 0u || sys->top_state != TOP_FSM_RUN ||
+	    sys->motor.param->protection_param.protect_enable == 0u ||
+	    !fault_mgr_is_enabled_idx(FAULT_IDX_I_UNBALANCE))
+	{
+		fm->phase_sum_bucket = 0u;
+		if (fm->rec[FAULT_IDX_I_UNBALANCE].status == FAULT_STATUS_ACTIVE)
+			fault_mgr_internal_clear_idx(FAULT_IDX_I_UNBALANCE);
+		return;
+	}
+	/* 两相重建拍无独立三相和观测，保持当前漏桶计数不变 */
+	if (valid_mask != 7u)
+		return;
+
+	if (rejected != 0u)
+	{
+		if (fm->phase_sum_bucket + FAULT_PHASE_SUM_BUCKET_INC < FAULT_PHASE_SUM_BUCKET_LIMIT)
+			fm->phase_sum_bucket = (uint16_t)(fm->phase_sum_bucket + FAULT_PHASE_SUM_BUCKET_INC);
+		else
+			fm->phase_sum_bucket = FAULT_PHASE_SUM_BUCKET_LIMIT;
+	}
+	else if (fm->phase_sum_bucket > FAULT_PHASE_SUM_BUCKET_DEC)
+	{
+		fm->phase_sum_bucket = (uint16_t)(fm->phase_sum_bucket - FAULT_PHASE_SUM_BUCKET_DEC);
+	}
+	else
+	{
+		fm->phase_sum_bucket = 0u;
+	}
+
+	if (fm->phase_sum_bucket >= FAULT_PHASE_SUM_BUCKET_LIMIT)
+	{
+		fault_mgr_internal_set_idx(FAULT_IDX_I_UNBALANCE, fdet_is_finite(sum_a) ? sum_a : 0.0f);
+	}
+	else if (fm->phase_sum_bucket == 0u &&
+	         fm->rec[FAULT_IDX_I_UNBALANCE].status == FAULT_STATUS_ACTIVE)
+	{
+		fault_mgr_internal_clear_idx(FAULT_IDX_I_UNBALANCE);
+	}
+#else
+	(void)fm;
+	(void)active;
+	(void)valid_mask;
+	(void)rejected;
+	(void)sum_a;
+#endif /* FAULT_DET_EN_I_UNBALANCE */
+}
+
 /** @brief 执行电气和运动类快速检测，更新故障条件记录。 */
 void fault_detect_fast(fault_mgr_t *fm)
 {

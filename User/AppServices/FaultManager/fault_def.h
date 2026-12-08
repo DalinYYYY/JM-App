@@ -4,21 +4,21 @@
  *
  * @author      fault_param_generate.py
  * @version     1.0
- * @date        2026-12-01
+ * @date        2026-12-07
  *
  * @copyright   Copyright (c) 2026 RuidiculousTech.co, Ltd. All rights reserved.
  *
  * @par 修改日志:
  * | 日期       | 版本 | 作者  | 修改内容   |
  * |------------|------|-------|------------|
- * | 2026-12-01 | 1.0  | auto  | 初始生成   |
+ * | 2026-12-07 | 1.0  | auto  | 初始生成   |
  *
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  *
  * @details 故障码编码 0xSLNN: S=故障来源(高4位, 数值越小优先级越高),
  *          L=故障级别(中4位), NN=编号(低8位)。
  *          优先级 = 码值数值比较(先来源后级别), 码值越小优先级越高。
- *          共 110 项: 一期 19 + 二期 0 + 预留 91(硬件缺失/未实现, 永不触发)。
+ *          共 110 项: 一期 20 + 二期 0 + 预留 90(硬件缺失/未实现, 永不触发)。
  *          阈值参数经 motor_info FaultParam 块配置, 字段名见 CSV 参数Key列。
  */
 
@@ -135,7 +135,7 @@ extern "C"
 		FAULT_PHASE_OPEN = 0x4104,        /* 电机断路 */
 		FAULT_MOTOR_OVERLOAD = 0x4105,    /* 电机过载 */
 		FAULT_MOTOR_OVER_SPEED = 0x4106,  /* 电机超速 P1 */
-		FAULT_I_UNBALANCE = 0x4201,       /* 三相不平衡 */
+		FAULT_I_UNBALANCE = 0x4201,       /* 三相不平衡 P1 */
 		FAULT_MOTOR_STALL = 0x4202,       /* 电机堵转 P1 */
 		FAULT_DEMAG = 0x4203,             /* 磁钢退磁 */
 		FAULT_WINDING_HOT = 0x4204,       /* 绕组过热 P1 */

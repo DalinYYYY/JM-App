@@ -27,6 +27,8 @@ void top_fsm_switch(system_state_t *sys, top_fsm_e state)
 void fault_detect_fast_init_cycles(fault_mgr_t *fm, float dt) { (void)fm; (void)dt; }
 void fault_detect_fast(fault_mgr_t *fm) { (void)fm; }
 void fault_detect_slow(fault_mgr_t *fm) { (void)fm; }
+void fault_detect_phase_sum(fault_mgr_t *fm, uint8_t a, uint8_t v, uint8_t r, float s)
+{ (void)fm; (void)a; (void)v; (void)r; (void)s; }
 void dev_dwt_counter_start(uint8_t slot) { (void)slot; }
 void dev_dwt_counter_stop(uint8_t slot) { (void)slot; }
 static void motor_loop_sync_state(host_loop_t *m) { (void)m; }
