@@ -41,32 +41,65 @@ static inline uint8_t current_sample_reconstruct(float value[3], uint8_t valid,
     }
 }
 
-/* SVPWM 中点对称缩放，从可选相中保留至少两相的窗口。
- * 返回电压比例，供既有矢量抗积分饱和共同使用。 */
-static inline float current_sample_voltage_scale_for_phases(float alpha, float beta,
-    float vbus, float minimum_duty, uint8_t phase_mask)
+static inline float current_sample_phase_scale(float delta, float min_duty)
+{
+    float duty = 0.5f + delta;
+    if (duty >= min_duty) return 1.0f;
+    return (0.5f - min_duty) / (0.5f - duty);
+}
+
+/* 按三相各自最小下管占空比做 SVPWM 中点对称缩放:
+ * Rank2/Rank3 相所需窗口小于 Rank1，分相限幅可在不牺牲任何相建立时间的前提下
+ * 释放受限扇区可用母线电压；mask 不足两相时按三相最严缩回以重开全部窗口。 */
+static inline float current_sample_voltage_scale_per_phase(float alpha, float beta,
+    float vbus, const float minimum_duty[3], uint8_t phase_mask)
 {
     float a = alpha;
     float b = -0.5f * alpha + 0.86602540378f * beta;
     float c = -0.5f * alpha - 0.86602540378f * beta;
     float lo = a < b ? a : b;
     float hi = a > b ? a : b;
-    float limiting_phase;
-    float limiting_duty;
-    if (minimum_duty >= 0.5f) return 0.0f;
+    float mid, inv_vbus, s0, s1, s2;
+    if (!(vbus > 0.0f) || minimum_duty == 0 ||
+        !(minimum_duty[0] < 0.5f) || !(minimum_duty[1] < 0.5f) || !(minimum_duty[2] < 0.5f))
+        return 0.0f;
     if (c < lo) lo = c;
     if (c > hi) hi = c;
+    mid = 0.5f * (lo + hi);
+    inv_vbus = 1.0f / vbus;
+    s0 = current_sample_phase_scale((a - mid) * inv_vbus, minimum_duty[0]);
+    s1 = current_sample_phase_scale((b - mid) * inv_vbus, minimum_duty[1]);
+    s2 = current_sample_phase_scale((c - mid) * inv_vbus, minimum_duty[2]);
     switch (phase_mask & 7u)
     {
-        case 7u: limiting_phase = a + b + c - lo - hi; break;
-        case 3u: limiting_phase = a < b ? a : b; break;
-        case 5u: limiting_phase = a < c ? a : c; break;
-        case 6u: limiting_phase = b < c ? b : c; break;
-        default: return 0.0f; /* 没有可保留的相对，输出零线电压。 */
+        case 7u:
+            /* 三者中位数(次大值): 保证至少两相满足 duty_k >= minimum_duty[k]。 */
+            if (s0 > s1)
+            {
+                if (s1 > s2) return s1;
+                return s0 < s2 ? s0 : s2;
+            }
+            if (s0 > s2) return s0;
+            return s1 < s2 ? s1 : s2;
+        case 3u: return s0 < s1 ? s0 : s1;
+        case 5u: return s0 < s2 ? s0 : s2;
+        case 6u: return s1 < s2 ? s1 : s2;
+        default:
+        {
+            float s = s0 < s1 ? s0 : s1;
+            return s < s2 ? s : s2;
+        }
     }
-    limiting_duty = 0.5f + (limiting_phase - 0.5f * (lo + hi)) / vbus;
-    if (limiting_duty >= minimum_duty) return 1.0f;
-    return (0.5f - minimum_duty) / (0.5f - limiting_duty);
+}
+
+/* SVPWM 中点对称缩放，从可选相中保留至少两相的窗口；
+ * 若可选相不足两相，则按最小相缩放以重新打开三相全部窗口，避免高速下归零短路制动。
+ * 返回电压比例，供既有矢量抗积分饱和共同使用。 */
+static inline float current_sample_voltage_scale_for_phases(float alpha, float beta,
+    float vbus, float minimum_duty, uint8_t phase_mask)
+{
+    const float limits[3] = {minimum_duty, minimum_duty, minimum_duty};
+    return current_sample_voltage_scale_per_phase(alpha, beta, vbus, limits, phase_mask);
 }
 
 static inline float current_sample_voltage_scale(float alpha, float beta,

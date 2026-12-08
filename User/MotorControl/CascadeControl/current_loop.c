@@ -79,13 +79,13 @@ static float cur_loop_voltage_scale(cur_loop_t *cl, float ud, float uq, float vb
 		/* 临时计算将来电压方向，随后完整恢复采样角缓存，避免最终逆Park二次超前。 */
 		foc->set_udq(foc, ud * scale, uq * scale);
 		foc_inverse_park_at_angle(foc, theta);
-#if defined(PHASE_CURRENT_COMMON_WINDOW_EN) && PHASE_CURRENT_COMMON_WINDOW_EN
 		const dev_phase_current_t *pc = &cl->motor->phase_current;
-		scale *= current_sample_voltage_scale_for_phases(foc->u_alphaBeta.alpha, foc->u_alphaBeta.beta,
-			vbus, pc->minimum_duty, pc->next_pwm_phase_mask);
+#if defined(PHASE_CURRENT_COMMON_WINDOW_EN) && PHASE_CURRENT_COMMON_WINDOW_EN
+		scale *= current_sample_voltage_scale_per_phase(foc->u_alphaBeta.alpha, foc->u_alphaBeta.beta,
+			vbus, pc->minimum_duty_phase, pc->next_pwm_phase_mask);
 #else
-		scale *= current_sample_voltage_scale(foc->u_alphaBeta.alpha, foc->u_alphaBeta.beta,
-			vbus, cl->motor->phase_current.minimum_duty);
+		scale *= current_sample_voltage_scale_per_phase(foc->u_alphaBeta.alpha, foc->u_alphaBeta.beta,
+			vbus, pc->minimum_duty_phase, 7u);
 #endif
 		foc->Theta = sample_theta;
 		foc->foc_sin = sample_sin;
@@ -128,6 +128,78 @@ static uint32_t cur_pwm_compare(float duty)
 		return PWM_PERIOD;
 	return (uint32_t)(PWM_PERIOD * duty);
 }
+
+#if MOTOR_LOOP_ENABLE_DEV_DRIVER && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+/**
+ * @brief 无效电流采样拍的安全续行输出：不推进 PI，输出反电势匹配的滑行电压。
+ * @details 静止或窗口参数未知时回退 50%/50%/50% 零线电压；高速且磁链有效时输出
+ *          we*flux 经母线圆和采样窗口缩放后的 q 轴电压，避免零矢量等效三相短路制动
+ *          产生 -we*flux/Lq 的反向电流尖峰，同时保证下一拍重新打开可测窗口。
+ */
+static void cur_loop_output_safe_recovery_pwm(cur_loop_t *cl)
+{
+	dev_motor_t *m = cl->motor;
+	const dev_phase_current_t *pc = &m->phase_current;
+	float vbus = dev_power_monitor.vbus;
+	float omega = m->motor_param.slide_rad_s;
+	float flux = cl->param->motor_base.flux;
+	float theta_sample = (m->foc.ele_radian_callback != NULL) ?
+		m->foc.ele_radian_callback() : m->motor_param.ele_radian;
+
+	if (!cur_float_is_finite(vbus))
+	{
+		m->half_bridge.set_3pwm(&m->half_bridge, 0u, 0u, 0u);
+		return;
+	}
+	if (vbus < 1.0f)
+		vbus = 1.0f;
+	cl->diag_vbus = vbus;
+
+	if (pc->pwm_sample_known && pc->minimum_duty < 0.5f &&
+	    cur_float_is_finite(omega) && cur_float_is_finite(flux) && flux > 0.0f &&
+	    cur_float_is_finite(theta_sample))
+	{
+		float we = (float)cl->param->motor_base.pole_pairs * omega;
+		float theta = theta_sample + we * FOC_ELE_ANGLE_LEAD_CYCLES * cl->dt;
+		float uq_safe = we * flux;
+		if (cur_float_is_finite(uq_safe) && cur_float_is_finite(theta) && uq_safe != 0.0f)
+		{
+			float scale = cur_loop_bus_voltage_scale(0.0f, uq_safe, vbus);
+			uint8_t recovery_mask = 7u;
+#if defined(PHASE_CURRENT_COMMON_WINDOW_EN) && PHASE_CURRENT_COMMON_WINDOW_EN
+			recovery_mask = pc->next_pwm_phase_mask;
+#endif
+			m->foc.set_udq(&m->foc, 0.0f, uq_safe * scale);
+			foc_inverse_park_at_angle(&m->foc, theta);
+			scale *= current_sample_voltage_scale_per_phase(
+				m->foc.u_alphaBeta.alpha, m->foc.u_alphaBeta.beta,
+				vbus, pc->minimum_duty_phase, recovery_mask);
+			uq_safe *= scale;
+			if (cur_float_is_finite(uq_safe))
+			{
+				cl->diag_uq_bemf = uq_safe;
+				cl->diag_uq = uq_safe;
+				m->foc.set_udq(&m->foc, 0.0f, uq_safe / vbus);
+				foc_inverse_park_at_angle(&m->foc, theta);
+				m->foc.pfsvpwm(&m->foc);
+				if (cur_float_is_finite(m->foc.svpwm.ta) &&
+				    cur_float_is_finite(m->foc.svpwm.tb) &&
+				    cur_float_is_finite(m->foc.svpwm.tc))
+				{
+					m->half_bridge.set_3pwm(&m->half_bridge,
+						cur_pwm_compare(m->foc.svpwm.ta),
+						cur_pwm_compare(m->foc.svpwm.tb),
+						cur_pwm_compare(m->foc.svpwm.tc));
+					return;
+				}
+			}
+		}
+	}
+
+	m->half_bridge.set_3pwm(&m->half_bridge, (uint32_t)(0.5f * PWM_PERIOD),
+		(uint32_t)(0.5f * PWM_PERIOD), (uint32_t)(0.5f * PWM_PERIOD));
+}
+#endif
 
 /** @brief 清除已经失效的 PI/补偿电压诊断，不改变控制参数。 */
 static void cur_loop_clear_diagnostics(cur_loop_t *cl)
@@ -348,10 +420,9 @@ void cur_loop_run(cur_loop_t *cl, const motor_ref_t *ref, const cascade_out_t *o
 #if MOTOR_LOOP_ENABLE_DEV_DRIVER && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
 	if (m->phase_current.reconstruction_active && !m->phase_current.sample_usable)
 	{
-		/* 无效拍不推进PI，也不清除已建立的积分；等占空零线电压恢复
-		 * 可测窗口，下一有效拍继续。状态机复位/故障停机仍执行完整reset。 */
-		m->half_bridge.set_3pwm(&m->half_bridge, (uint32_t)(0.5f * PWM_PERIOD),
-			(uint32_t)(0.5f * PWM_PERIOD), (uint32_t)(0.5f * PWM_PERIOD));
+		/* 无效拍不推进PI，也不清除已建立的积分；静止时输出等占空零线电压，
+		 * 高速时输出反电势匹配的滑行电压恢复可测窗口，避免短路制动脉冲。 */
+		cur_loop_output_safe_recovery_pwm(cl);
 		DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_CUR_SAMPLE);
 		return;
 	}

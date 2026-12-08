@@ -32,7 +32,8 @@ with tempfile.TemporaryDirectory(prefix='jointmotor-power-') as folder:
     (Path(folder)/'power_pipeline_under_test.inc').write_text(source[match.start():end], encoding='utf-8')
     args += ['-I'+folder]
     args[args.index(str(tests/'test_power_monitor.c'))] = str(tests/'test_power_pipeline.c')
-    result = subprocess.run(args, capture_output=True, text=True, encoding='utf-8', errors='replace')
-    if result.returncode:
-        raise SystemExit(result.stdout + result.stderr)
-    subprocess.run([str(exe)], check=True)
+    for extra in ([], ['-DPHASE_CURRENT_RECONSTRUCT_EN=1u']):
+        result = subprocess.run(args + extra, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        if result.returncode:
+            raise SystemExit(result.stdout + result.stderr)
+        subprocess.run([str(exe)], check=True)

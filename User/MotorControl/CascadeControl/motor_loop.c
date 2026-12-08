@@ -328,9 +328,15 @@ void motor_loop_isr(void)
 	if (synth_ibus && m->motor.half_bridge.output_enable && m->motor.half_bridge.autoreload != 0u)
 	{
 		float inv_period = 1.0f / (float)m->motor.half_bridge.autoreload;
-		bus_da = (float)m->motor.half_bridge.ccr[0] * inv_period;
-		bus_db = (float)m->motor.half_bridge.ccr[1] * inv_period;
-		bus_dc = (float)m->motor.half_bridge.ccr[2] * inv_period;
+		const uint32_t *ccr = m->motor.half_bridge.ccr;
+#if defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+		/* 超过波峰提交时，half_bridge.ccr 已是谷底新向量；若已解算出采样前有效向量则优先使用。 */
+		if (m->motor.phase_current.pwm_sample_known)
+			ccr = m->motor.phase_current.sampled_ccr;
+#endif
+		bus_da = (float)ccr[0] * inv_period;
+		bus_db = (float)ccr[1] * inv_period;
+		bus_dc = (float)ccr[2] * inv_period;
 	}
 #endif
 
@@ -514,9 +520,17 @@ void motor_loop_isr(void)
 		const dev_phase_current_t *pc = &m->motor.phase_current;
 		if (m->sys.top_state != TOP_FSM_RUN || m->sys.motor.ref.ctrl_type == REF_CTRL_IDLE ||
 			m->sys.motor.ref.ctrl_type == REF_CTRL_DUTY || !m->motor.half_bridge.output_enable)
+		{
 			dev_power_monitor_reset_synth_ibus();
+		}
 		else
-			dev_power_monitor_synthesize_ibus(pc->current.a, pc->current.b, pc->current.c, bus_da, bus_db, bus_dc);
+		{
+#if defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+			/* 无效采样拍未刷新 pc->current，跳过合成以免用过期电流污染母线估算与保护。 */
+			if (!pc->reconstruction_active || pc->sample_usable)
+#endif
+				dev_power_monitor_synthesize_ibus(pc->current.a, pc->current.b, pc->current.c, bus_da, bus_db, bus_dc);
+		}
 		DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_POWER_SYNTH);
 	}
 #endif

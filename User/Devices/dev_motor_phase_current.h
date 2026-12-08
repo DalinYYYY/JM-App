@@ -132,6 +132,7 @@ extern "C"
 		uint16_t capture_adc_read_tick; /* CC4 触发到读 JDR 后检查 TIM1 的估计间隔。 */
 #endif
 		float minimum_duty;
+		float minimum_duty_phase[3]; /* 各相独立最小下管占空比(按各相 Rank required_ccr+2 折算) */
 		uint32_t required_ccr[3];
 		uint32_t sampled_ccr[3];
 		uint32_t sampled_ccr_after[3]; /* The valley can load a new PWM during the ADC sequence. */

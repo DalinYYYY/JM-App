@@ -139,6 +139,9 @@ void dev_phase_current_capture_pwm_sample(dev_phase_current_t *pobj,
 	if (!reconstruct) return;
 	pobj->valid_mask = 0u;
 	pobj->minimum_duty = 0.5f;
+	pobj->minimum_duty_phase[0] = 0.5f;
+	pobj->minimum_duty_phase[1] = 0.5f;
+	pobj->minimum_duty_phase[2] = 0.5f;
 	tick_first = drv_dwt_timer_get_ticks();
 	dir = TIM1->CR1 & TIM_CR1_DIR;
 	cnt = TIM1->CNT;
@@ -191,6 +194,8 @@ void dev_phase_current_capture_pwm_sample(dev_phase_current_t *pobj,
 	for (i = 0u; i < 3u; ++i)
 	{
 		uint32_t required = pobj->required_ccr[i];
+		/* 加2个比较计数，覆盖float->CCR向下取整；各相按自身 Rank 独立限幅。 */
+		pobj->minimum_duty_phase[i] = (float)(required + 2u) / (float)arr;
 		if (required > required_max) required_max = required;
 #if defined(PHASE_CURRENT_COMMON_WINDOW_EN) && PHASE_CURRENT_COMMON_WINDOW_EN
 		/* 下一次谷底前可能沿用当前向量，也可能已装载上次提交的向量。
@@ -199,7 +204,7 @@ void dev_phase_current_capture_pwm_sample(dev_phase_current_t *pobj,
 			pobj->next_pwm_phase_mask |= (uint8_t)(1u << i);
 #endif
 	}
-	/* 加2个比较计数，覆盖float->CCR向下取整；下一拍至少留两相有效窗口。 */
+	/* 保留三者最大值供兼容诊断(sample_diag[15])与快速边界判据使用。 */
 	pobj->minimum_duty = (float)(required_max + 2u) / (float)arr;
 #else
 	(void)pobj; (void)bridge; (void)reconstruct;
