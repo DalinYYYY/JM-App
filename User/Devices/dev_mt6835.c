@@ -215,9 +215,12 @@ static uint32_t dev_mt6835_get_raw(struct dev_mt6835 *pobj)
 	if (status != DRV_EOK)
 	{
 		pobj->read_error_count++;
+		if (pobj->consec_error_count < 0xFFFFu)
+			pobj->consec_error_count++;
 		return pobj->raw; /* 传输失败保留上一有效角度 */
 	}
 
+	pobj->consec_error_count = 0u;
 	/* 21bit 角度拼接 (手册权威公式) */
 	uint32_t raw = ((uint32_t)rx[2] << 13)
 	             | ((uint32_t)rx[3] << 5)

@@ -97,7 +97,8 @@ extern "C"
 		float offset;				 /* 偏移 */
 		float foc_offset_static;	 /* 静态偏移(电角度对齐用) */
 		int running_dir;			 /* 运行方向: 1=正向(CW), -1=反向(CCW) */
-		uint32_t read_error_count; /* SPI 读取失败累计次数 */
+		uint32_t read_error_count;   /* SPI 读取失败累计次数 */
+		uint16_t consec_error_count; /* 连续 SPI 读角度失败次数(成功帧清零) */
 
 		/* public */
 		void (*update)(struct dev_mt6835 *pobj);					   /* 读取并刷新机械角度 */

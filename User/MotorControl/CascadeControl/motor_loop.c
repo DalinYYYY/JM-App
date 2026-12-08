@@ -264,8 +264,24 @@ static void motor_loop_update_feedback(motor_loop_t *m, cascade_fb_t *fb, bool u
 	m->sys.motor.fb.bus_voltage = st->power.v_bus;
 	/* 编码器健康信息(故障检测数据源; 虚拟模式方法为 NULL 恒健康) */
 	m->sys.motor.fb.mech_angle_deg = m->motor.encoder.mechanical_angle;
-	m->sys.motor.fb.enc_err_cnt = (m->motor.encoder.get_err_cnt != NULL) ? m->motor.encoder.get_err_cnt(&m->motor.encoder) : 0u;
-	m->sys.motor.fb.enc_health = (m->motor.encoder.get_health != NULL) ? m->motor.encoder.get_health(&m->motor.encoder) : 0u;
+	{
+		uint16_t err_cnt = (m->motor.encoder.get_err_cnt != NULL) ? m->motor.encoder.get_err_cnt(&m->motor.encoder) : 0u;
+		uint8_t health = (m->motor.encoder.get_health != NULL) ? m->motor.encoder.get_health(&m->motor.encoder) : 0u;
+		const uint8_t fault_window_start = (uint8_t)((MOTOR_SCHED_FAULT_BEAT + 1u) % MOTOR_LOOP_POS_DIV);
+		/* 故障快检测按 POS_DIV(10拍/1kHz) 错峰执行: 窗口内保留连续错误峰值与健康异常位，
+		 * 避免前 9 拍连续丢帧/磁场告警在 FAULT_BEAT 单拍恢复后被覆盖漏检。 */
+		if (m->sched_cnt == fault_window_start)
+		{
+			m->sys.motor.fb.enc_err_cnt = err_cnt;
+			m->sys.motor.fb.enc_health = health;
+		}
+		else
+		{
+			if (err_cnt > m->sys.motor.fb.enc_err_cnt)
+				m->sys.motor.fb.enc_err_cnt = err_cnt;
+			m->sys.motor.fb.enc_health |= health;
+		}
+	}
 	/* 栅极驱动器硬件故障(nFAULT): 真实驱动每拍读引脚; 虚拟电机/未连接引脚的板型恒 0 */
 #if (MOTOR_LOOP_ENABLE_DEV_DRIVER)
 	m->sys.motor.fb.gate_driver_fault = dev_motor_gate_driver_fault();

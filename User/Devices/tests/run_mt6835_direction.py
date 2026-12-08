@@ -9,12 +9,17 @@ root = Path(__file__).resolve().parents[3]
 tests = Path(__file__).resolve().parent
 out = root / ".plan/mt6835_direction_20261014/host"
 out.mkdir(parents=True, exist_ok=True)
+loop_src = (root / "User/MotorControl/CascadeControl/motor_loop.c").read_text(encoding="utf-8-sig")
+win_start = loop_src.index("\t{\n\t\tuint16_t err_cnt =")
+win_end = loop_src.index("\n\t/* 栅极驱动器硬件故障", win_start)
+(out / "enc_err_window_under_test.inc").write_text(loop_src[win_start:win_end] + "\n", encoding="utf-8")
 compiler = os.environ.get("CLANG") or shutil.which("clang")
 if not compiler:
     raise SystemExit("Set CLANG or install clang to run the host regression.")
 exe = out / ("test_mt6835_direction.exe" if os.name == "nt" else "test_mt6835_direction")
 args = [compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
         "-Wno-unused-function", "-D_CRT_SECURE_NO_WARNINGS",
+        "-I" + str(out),
         "-include", str(tests / "mt6835_host_stubs.h")]
 args += ["-I" + str(root / item) for item in (
     "User/Devices", "User/Driver", "User/Config", "User/Common")]

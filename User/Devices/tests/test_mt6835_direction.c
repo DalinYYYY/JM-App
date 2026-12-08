@@ -170,8 +170,75 @@ static void test_failed_read(dev_encoder_t *enc)
         assert(enc->mechanical_angle == previous_angle);
     }
     assert(chip->read_error_count == failures + 3u);
+    /* Consecutive error getter must be pure/reentrant and not clear count on repeat reads. */
+    assert(enc->get_err_cnt(enc) == 3u);
+    assert(enc->get_err_cnt(enc) == 3u);
+    assert(isnan(enc->get_raw_deg(enc)));
+    assert(chip->read_error_count == failures + 4u);
+    assert(enc->get_err_cnt(enc) == 4u);
+    assert(enc->get_err_cnt(enc) == 4u);
     spi_status = DRV_EOK;
-    puts("PASS: failed SPI reads preserve the last raw count and compensated angle");
+    assert(isfinite(enc->get_raw_deg(enc)));
+    assert(enc->get_err_cnt(enc) == 0u);
+    /* Re-initializing the instance resets consecutive error count cleanly. */
+    spi_status = DRV_ERROR;
+    enc->update(enc);
+    assert(enc->get_err_cnt(enc) == 1u);
+    spi_status = DRV_EOK;
+    dev_encoder_mt6835_create(enc, MT6805_ID_1);
+    assert(enc->get_err_cnt(enc) == 0u);
+    puts("PASS: SPI failure holds running feedback, invalidates the calibration read, keeps idempotent err_cnt and recovers");
+}
+
+#define MOTOR_LOOP_POS_DIV 10u
+#define MOTOR_SCHED_FAULT_BEAT 2u
+typedef struct {
+    struct { dev_encoder_t encoder; } motor;
+    struct { struct { struct { uint16_t enc_err_cnt; uint8_t enc_health; } fb; } motor; } sys;
+    uint8_t sched_cnt;
+} host_enc_window_loop_t;
+
+static uint8_t fake_health;
+static uint8_t host_get_health(struct dev_encoder *enc) { (void)enc; return fake_health; }
+
+static void run_enc_window_step(host_enc_window_loop_t *m)
+{
+#include "enc_err_window_under_test.inc"
+}
+
+static void test_fault_window_peak_hold(dev_encoder_t *enc)
+{
+    host_enc_window_loop_t loop = {0};
+    loop.motor.encoder = *enc;
+    loop.motor.encoder.get_health = host_get_health;
+    fake_health = 0u;
+    /* Start of a 10-beat fault window (beat 3): 9 consecutive SPI errors, then 1 OK on FAULT_BEAT (beat 2). */
+    const uint8_t order[10] = {3u, 4u, 5u, 6u, 7u, 8u, 9u, 0u, 1u, 2u};
+    for (unsigned i = 0u; i < 9u; ++i)
+    {
+        spi_status = DRV_ERROR;
+        fake_health = (i == 2u) ? 0x02u : 0u;
+        loop.motor.encoder.update(&loop.motor.encoder);
+        loop.sched_cnt = order[i];
+        run_enc_window_step(&loop);
+        assert(loop.sys.motor.fb.enc_err_cnt == i + 1u);
+    }
+    /* Beat 2 (MOTOR_SCHED_FAULT_BEAT): SPI recovers to 0 and health returns 0,
+     * yet fault_detect_fast must still observe the 9-frame burst peak and latched health flag. */
+    spi_status = DRV_EOK;
+    fake_health = 0u;
+    loop.motor.encoder.update(&loop.motor.encoder);
+    assert(loop.motor.encoder.get_err_cnt(&loop.motor.encoder) == 0u);
+    loop.sched_cnt = MOTOR_SCHED_FAULT_BEAT;
+    run_enc_window_step(&loop);
+    assert(loop.sys.motor.fb.enc_err_cnt == 9u);
+    assert(loop.sys.motor.fb.enc_health == 0x02u);
+    /* Next window start (beat 3): healthy frame resets both peak and health cleanly. */
+    loop.motor.encoder.update(&loop.motor.encoder);
+    loop.sched_cnt = 3u;
+    run_enc_window_step(&loop);
+    assert(loop.sys.motor.fb.enc_err_cnt == 0u && loop.sys.motor.fb.enc_health == 0u);
+    puts("PASS: 10kHz->1kHz fault window preserves 9-frame SPI burst peak and transient health flag across FAULT_BEAT");
 }
 
 int main(void)
@@ -182,5 +249,6 @@ int main(void)
     test_motor_configs(&enc);
     test_whole_turn(&enc);
     test_failed_read(&enc);
+    test_fault_window_peak_hold(&enc);
     return 0;
 }
