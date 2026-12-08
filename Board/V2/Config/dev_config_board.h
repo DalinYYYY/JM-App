@@ -11,7 +11,7 @@
 #define USE_DEV_MT6701        /* MT6701 磁编码器 (SPI3, 副编码器备料) */
 #define USE_DEV_MT6835        /* MT6835 磁编码器 (SPI1, 主编码器) */
 #define USE_DEV_POWER_MONITOR /* 母线电压/电流/温度监控 */
-#define USE_DEV_PHASE_CURRENT /* 三相电流采样 (外置 INA240A2 运放 → ADC) */
+#define USE_DEV_PHASE_CURRENT /* 三相电流采样 (外置运放 → ADC) */
 #define USE_DEV_DWT_COUNTER   /* DWT 周期计数器 (性能剖析) */
 #define USE_DEV_COMMUN_UART   /* 上位机 UART 通信 */
 #define USE_DEV_COMMUN_CAN    /* 上位机 CAN/CAN-FD 通信 (CA-IS2062A 收发器) */
@@ -88,11 +88,10 @@
 /* 上位机布防后，按电流环节拍冻结一次异常前后的原始采样。 */
 #define JM_ENABLE_PHASE_CURRENT_CAPTURE 1u
 
-/* ===== 4. 相电流采样链路 (外置 INA240A2 运放, GAIN=50V/V, 采样电阻 0.5mΩ) =====
- * V2 用外置 INA240A2 运放 (U26/U27/U28),采样电阻 R33/R34/R35 = 0.5mΩ (0.0005Ω) */
-#define PHASE_CURRENT_GAIN  (50.0f)
-#define PHASE_CURRENT_SHUNT (0.0005f)
-/* V2 板 INA240 输入极性与电流约定相反, 软件取反修正 */
+/* ===== 4. 相电流采样链路 (外置运放增益 20 V/V，采样电阻 1 mΩ) ===== */
+#define PHASE_CURRENT_GAIN  (20.0f)
+#define PHASE_CURRENT_SHUNT (0.001f)
+/* 相电流采样极性，+1.0f 表示正向。 */
 #define PHASE_CURRENT_POLARITY (1.0f)
 
 /* ===== 5. 母线电压分压 =====
