@@ -76,34 +76,42 @@ static int dev_phase_current_start(struct dev_adc_injected *pobj)
 	return status;
 }
 
-/* 读取三相注入组原始ADC值(按各相推导出的 id/rank) */
-static void dev_phase_current_get_value(struct dev_adc_injected *pobj)
+/* 读取三相注入组原始ADC值到调用方缓冲，供中断采样与零位标定共用并避免共享字段竞态 */
+static void dev_phase_current_read_raw(const struct dev_adc_injected *pobj, dev_current_i3axis_t *out)
 {
 	assert_report(pobj != NULL);
+	assert_report(out != NULL);
 #if defined(DRV8301_TWO_PHASE_CURRENT)
 	/* 2-shunt: 仅读实测两相, 合成相由基尔霍夫定律计算(不读占位通道).
 	 * DRV8301_TWO_PHASE_SYNTH_PHASE 指定合成相: 0=IA 1=IB 2=IC (预处理阶段枚举不可见, 用数值) */
 #if (DRV8301_TWO_PHASE_SYNTH_PHASE == 0) /* IA 合成: 读 IB, IC */
-	pobj->adc.b = drv_adc_injected_get_value(pobj->src[ADCX_IB].id, pobj->src[ADCX_IB].rank);
-	pobj->adc.c = drv_adc_injected_get_value(pobj->src[ADCX_IC].id, pobj->src[ADCX_IC].rank);
-	pobj->adc.a = -(pobj->adc.b + pobj->adc.c);
+	out->b = drv_adc_injected_get_value(pobj->src[ADCX_IB].id, pobj->src[ADCX_IB].rank);
+	out->c = drv_adc_injected_get_value(pobj->src[ADCX_IC].id, pobj->src[ADCX_IC].rank);
+	out->a = -(out->b + out->c);
 #elif (DRV8301_TWO_PHASE_SYNTH_PHASE == 1) /* IB 合成: 读 IA, IC */
-	pobj->adc.a = drv_adc_injected_get_value(pobj->src[ADCX_IA].id, pobj->src[ADCX_IA].rank);
-	pobj->adc.c = drv_adc_injected_get_value(pobj->src[ADCX_IC].id, pobj->src[ADCX_IC].rank);
-	pobj->adc.b = -(pobj->adc.a + pobj->adc.c);
+	out->a = drv_adc_injected_get_value(pobj->src[ADCX_IA].id, pobj->src[ADCX_IA].rank);
+	out->c = drv_adc_injected_get_value(pobj->src[ADCX_IC].id, pobj->src[ADCX_IC].rank);
+	out->b = -(out->a + out->c);
 #elif (DRV8301_TWO_PHASE_SYNTH_PHASE == 2) /* IC 合成: 读 IA, IB */
-	pobj->adc.a = drv_adc_injected_get_value(pobj->src[ADCX_IA].id, pobj->src[ADCX_IA].rank);
-	pobj->adc.b = drv_adc_injected_get_value(pobj->src[ADCX_IB].id, pobj->src[ADCX_IB].rank);
-	pobj->adc.c = -(pobj->adc.a + pobj->adc.b);
+	out->a = drv_adc_injected_get_value(pobj->src[ADCX_IA].id, pobj->src[ADCX_IA].rank);
+	out->b = drv_adc_injected_get_value(pobj->src[ADCX_IB].id, pobj->src[ADCX_IB].rank);
+	out->c = -(out->a + out->b);
 #else
 #error "DRV8301_TWO_PHASE_SYNTH_PHASE must be 0(IA), 1(IB) or 2(IC)"
 #endif
 #else
 	/* 3-shunt: 三相全实测 (SFOC 等板) */
-	pobj->adc.a = drv_adc_injected_get_value(pobj->src[ADCX_IA].id, pobj->src[ADCX_IA].rank);
-	pobj->adc.b = drv_adc_injected_get_value(pobj->src[ADCX_IB].id, pobj->src[ADCX_IB].rank);
-	pobj->adc.c = drv_adc_injected_get_value(pobj->src[ADCX_IC].id, pobj->src[ADCX_IC].rank);
+	out->a = drv_adc_injected_get_value(pobj->src[ADCX_IA].id, pobj->src[ADCX_IA].rank);
+	out->b = drv_adc_injected_get_value(pobj->src[ADCX_IB].id, pobj->src[ADCX_IB].rank);
+	out->c = drv_adc_injected_get_value(pobj->src[ADCX_IC].id, pobj->src[ADCX_IC].rank);
 #endif
+}
+
+/* 读取三相注入组原始ADC值(按各相推导出的 id/rank) */
+static void dev_phase_current_get_value(struct dev_adc_injected *pobj)
+{
+	assert_report(pobj != NULL);
+	dev_phase_current_read_raw(pobj, &pobj->adc);
 }
 
 void dev_phase_current_capture_pwm_sample(dev_phase_current_t *pobj,
@@ -243,10 +251,12 @@ static void dev_phase_current_calibrate_offset(struct dev_adc_injected *pobj, ui
 	}
 	for (uint16_t i = 0; i < samples; i++)
 	{
-		dev_phase_current_get_value(pobj);
-		sum_a += pobj->adc.a;
-		sum_b += pobj->adc.b;
-		sum_c += pobj->adc.c;
+		dev_current_i3axis_t raw;
+		/* 注入组中断此时已在运行，使用栈局部读出避免与 ISR 竞写 pobj->adc。 */
+		dev_phase_current_read_raw(pobj, &raw);
+		sum_a += raw.a;
+		sum_b += raw.b;
+		sum_c += raw.c;
 		dev_dwt_counter_blocking_delay_us(PHASE_CURRENT_CALIB_INTERVAL_US);
 	}
 	pobj->offset.a = (int32_t)(sum_a / samples);

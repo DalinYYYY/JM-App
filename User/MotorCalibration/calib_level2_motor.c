@@ -55,6 +55,7 @@ static struct
 #endif
 	float scan_ele_rad;         /* 开环扫描：当前命令电角度累加值(rad，不折返)，相序/极对数共用*/
 	float accum_mech_deg;       /* 开环扫描：连续累加的机械角(deg，跨 360° 不 wrap)，相序/极对数共用*/
+	float forward_travel_deg;   /* 相序往程机械位移 */
 	float prev_mech_deg;        /* 开环扫描：上一 tick 角度读数(deg，用于差分)，相序/极对数共用*/
 #if !CALIB_CFG_L2_RL_USE_PROFILE
 	float test_voltage;         /* 本次 R/Ld/Lq 施加的测试电压 */
@@ -464,6 +465,8 @@ static calib_state_e poll_inductance_normal(bool q_axis)
 		s_l2.inductance.active = true;
 		calib_hw_apply_voltage(&s_l2.session, 0.0f, 0.0f, 0.0f);
 		s_l2.inductance.last_angle = calib_hw_get_encoder_raw_deg(m);
+		if (!isfinite(s_l2.inductance.last_angle))
+			return inductance_finish(CALIB_STATE_FAILED, CALIB_FAIL_SAMPLE_ABNORMAL);
 		calib_step_next(&s_l2.step, 1u);
 		calib_mgr_set_step(1u);
 		return CALIB_STATE_RUNNING;
@@ -1077,128 +1080,87 @@ static calib_state_e poll_flux_linkage(void)
 	}
 }
 
-/* ===================== 相序识别（开环旋转平均法）=====================
- * 原理：开环正向扫描强制电角度 N 个整电周期（扫描速度复用极对数辨识的
- *   2 电周期/秒），转子的 d 轴被锁定跟随。累计编码器"原始角"（不含
- *   offset/dir 补偿，对二者免疫，避免用补偿后角度判定造成自证）：
- *     累计原始角 > 0 → 编码器计数方向与正向电角度一致 → enc_direction=+1
- *     累计原始角 < 0 → 相序接反/计数方向相反 → enc_direction=-1
- *   整电周期平均天然消除齿槽转矩与摩擦偏置；固件无法区分"UVW 接反"与
- *   "编码器计数反向"（观测等价），统一用 enc_direction 收敛修正，
- *   与 ODrive/VESC encoder detect 同思路。
- *
- *   STEP 0: 进入会话，施加 ud（theta=0）对齐 d 轴
- *   STEP 1: 等待对齐稳定
- *   STEP 2: 记录起始原始角，初始化连续累加器
- *   STEP 3: 每 tick 递增强制电角度（开环扫描），原始角差分去 ±360° 跳变
- *           后累加；命令电角度达到 N·2π 结束
- *   STEP 4: 幅度校验（|累计角| ≥ 理论值 360·N/pole_pairs 的一半，否则
- *           判堵转），符号判定 enc_direction，写回运行时 + motor_param +
- *           motor_info，完成
- *
- * @note enc_offset 保存原始编码器零位，方向翻转不改变零位语义。
- *       换电机/换安装后仍需重标零位（L7 流程在相序识别之后执行零位标定）。
- * ================================================== */
-/** @brief 扫描强制电角度并累计原始编码器角，辨识相序和编码器方向。 */
+/* 扫描往返相同的电角行程，用未补偿的机械角独立检查两段位移和回程闭合。 */
+static calib_state_e phase_seq_fail(calib_fail_reason_e reason, calib_detail_e detail)
+{
+	calib_mgr_set_fail_reason(reason);
+	calib_mgr_set_detail(detail);
+	calib_hw_exit(&s_l2.session);
+	return CALIB_STATE_FAILED;
+}
+
 static calib_state_e poll_phase_seq(void)
 {
 	const calib_io_t *io = calib_mgr_get_io();
 	dev_motor_t *m = io->motor;
-	float align_ticks = (float)calib_cfg_l2_phase_seq_align_ticks();
-	float scan_ticks = calib_cfg_l2_phase_seq_scan_target_rad() / calib_cfg_l2_pole_pairs_dtheta_rad();
+	const uint32_t align_ticks = calib_cfg_l2_phase_seq_align_ticks();
+	const float target = calib_cfg_l2_phase_seq_scan_target_rad();
+	const float increment = calib_cfg_l2_pole_pairs_dtheta_rad();
+	const float scan_ticks = target / increment;
+	const float voltage = calib_cfg_l2_phase_seq_voltage_v();
 
-	switch (s_l2.step.cur)
+	if (s_l2.step.cur == 0u)
 	{
-		case 0: /* 对齐 d 轴 */
-			calib_hw_enter(&s_l2.session, m);
-			/* 原始角不含方向补偿；标定期间统一运行方向为正向。
-			 * case 4 会写入判定出的正确方向。*/
-			m->encoder.set_dir(&m->encoder, 1);
-			calib_hw_apply_voltage(&s_l2.session, calib_cfg_l2_phase_seq_voltage_v(), 0.0f, 0.0f);
-			calib_mgr_set_step(0);
-			calib_step_next(&s_l2.step, 1);
-			calib_mgr_set_step(1);
-			return CALIB_STATE_RUNNING;
-
-		case 1: /* 等待对齐 */
-			calib_hw_apply_voltage(&s_l2.session, calib_cfg_l2_phase_seq_voltage_v(), 0.0f, 0.0f);
-			calib_mgr_set_progress_ratio(s_l2.step.tick + 1u, align_ticks + scan_ticks);
-			if (calib_step_wait(&s_l2.step, calib_cfg_l2_phase_seq_align_ticks()))
-				return CALIB_STATE_RUNNING;
-			calib_step_next(&s_l2.step, 2);
-			calib_mgr_set_step(2);
-			return CALIB_STATE_RUNNING;
-
-		case 2: /* 记录起始原始角，初始化累加器 */
-			s_l2.scan_ele_rad = 0.0f;
-			s_l2.prev_mech_deg = calib_hw_get_encoder_raw_deg(m);
-			s_l2.accum_mech_deg = 0.0f;
-			calib_step_next(&s_l2.step, 3);
-			calib_mgr_set_step(3);
-			return CALIB_STATE_RUNNING;
-
-		case 3: /* 开环正向扫描：递增强制电角度 + 原始角连续累加（unwrap）*/
-		{
-			s_l2.scan_ele_rad += calib_cfg_l2_pole_pairs_dtheta_rad();
-			calib_hw_apply_voltage(&s_l2.session, calib_cfg_l2_phase_seq_voltage_v(), 0.0f, s_l2.scan_ele_rad);
-
-			float raw_deg = calib_hw_get_encoder_raw_deg(m);
-			float dmech = raw_deg - s_l2.prev_mech_deg;
-			if (dmech > 180.0f)
-				dmech -= 360.0f;
-			else if (dmech < -180.0f)
-				dmech += 360.0f;
-			s_l2.accum_mech_deg += dmech;
-			s_l2.prev_mech_deg = raw_deg;
-
-			calib_mgr_set_progress_ratio(align_ticks + s_l2.scan_ele_rad / calib_cfg_l2_pole_pairs_dtheta_rad(),
-				align_ticks + scan_ticks);
-			if (s_l2.scan_ele_rad < calib_cfg_l2_phase_seq_scan_target_rad())
-				return CALIB_STATE_RUNNING;
-			calib_step_next(&s_l2.step, 4);
-			calib_mgr_set_step(4);
-			return CALIB_STATE_RUNNING;
-		}
-
-		case 4: /* 幅度校验 + 符号判定，写回 enc_direction */
-		{
-			calib_hw_exit(&s_l2.session);
-
-			/* 理论机械转角 = 360°×N/pole_pairs；不足一半判堵转/失步 */
-			uint32_t pp = calib_motor_ident_get()->pole_pairs;
-			if (pp == 0)
-				pp = 1; /* 防零除（极对数未标定时兜底）*/
-			float expect_deg = 360.0f * (float)CALIB_CFG_L2_PHASE_SEQ_SCAN_ELE_CYCLES / (float)pp;
-			if (fabsf(s_l2.accum_mech_deg) < expect_deg * 0.5f)
-			{
-				calib_mgr_set_fail_reason(CALIB_FAIL_MOTOR_STUCK); /* 转子未跟随转动 */
-				return CALIB_STATE_FAILED;
-			}
-
-			int8_t enc_dir = (s_l2.accum_mech_deg > 0.0f) ? 1 : -1;
-			if (!calib_validate_enc_direction(enc_dir))
-			{
-				calib_mgr_set_fail_reason(CALIB_FAIL_OUT_OF_RANGE);
-				return CALIB_STATE_FAILED;
-			}
-			/* 写回运行时编码器方向（统一 -1/1 约定）*/
-			m->encoder.set_dir(&m->encoder, enc_dir);
-			/* 写入 motor_param（0xE0 读回 index 26）*/
-			(io->param)->encoder_param.enc_direction = enc_dir;
-			(void)motor_info_calib_submit_enc_direction(enc_dir);
-			/* 写入 motor_info.direction（0xE6 读回 index 19，0=正向 1=反向，
-			 * 上位机 L2.1 标定结果区显示的就是此字段）*/
-			(void)motor_info_calib_submit_direction((enc_dir < 0) ? 1u : 0u);
-			calib_mgr_mark_done(CALIB_LEVEL2_MOTOR, CALIB_L2_PHASE_SEQ);
-			calib_step_reset(&s_l2.step);
-			return CALIB_STATE_DONE;
-		}
-
-		default:
-			calib_mgr_set_fail_reason(CALIB_FAIL_TIMEOUT);
-			calib_hw_exit(&s_l2.session);
-			return CALIB_STATE_FAILED;
+		calib_mgr_set_phase_seq_direction(0);
+		calib_hw_enter(&s_l2.session, m);
+		calib_step_next(&s_l2.step, 1);
+		calib_mgr_set_step(1);
 	}
+	if (s_l2.step.cur == 1u)
+	{
+		calib_hw_apply_voltage(&s_l2.session, voltage, 0.0f, 0.0f);
+		calib_mgr_set_progress_ratio(s_l2.step.tick + 1u, align_ticks + 2.0f * scan_ticks);
+		if (calib_step_wait(&s_l2.step, align_ticks)) return CALIB_STATE_RUNNING;
+		s_l2.prev_mech_deg = calib_hw_get_encoder_raw_deg(m);
+		if (!(s_l2.prev_mech_deg >= 0.0f && s_l2.prev_mech_deg < 360.0f))
+			return phase_seq_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_ENCODER_SAMPLE);
+		s_l2.scan_ele_rad = 0.0f;
+		s_l2.accum_mech_deg = 0.0f;
+		calib_step_next(&s_l2.step, 2);
+		calib_mgr_set_step(2);
+		return CALIB_STATE_RUNNING;
+	}
+
+	bool forward = s_l2.step.cur == 2u;
+	s_l2.scan_ele_rad = fminf(target, s_l2.scan_ele_rad + increment);
+	calib_hw_apply_voltage(&s_l2.session, voltage, 0.0f, forward ? s_l2.scan_ele_rad : target - s_l2.scan_ele_rad);
+	float raw = calib_hw_get_encoder_raw_deg(m);
+	if (!(raw >= 0.0f && raw < 360.0f))
+		return phase_seq_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_ENCODER_SAMPLE);
+	s_l2.accum_mech_deg += calib_angle_delta_deg(raw, s_l2.prev_mech_deg);
+	s_l2.prev_mech_deg = raw;
+	calib_mgr_set_progress_ratio(align_ticks + (forward ? 0.0f : scan_ticks) + s_l2.scan_ele_rad / increment,
+		align_ticks + 2.0f * scan_ticks);
+	if (s_l2.scan_ele_rad < target) return CALIB_STATE_RUNNING;
+
+	uint32_t pp = calib_motor_ident_get()->pole_pairs;
+	/* L7 先测相序再测极对数。空配置时仍要求最大支持极对数所对应的机械行程。 */
+	if (pp == 0u || pp > CALIB_CFG_POLE_PAIRS_MAX)
+		pp = CALIB_CFG_POLE_PAIRS_MAX;
+	float min_travel = 180.0f * (float)CALIB_CFG_L2_PHASE_SEQ_SCAN_ELE_CYCLES / (float)pp;
+	if (fabsf(s_l2.accum_mech_deg) < min_travel)
+		return phase_seq_fail(CALIB_FAIL_MOTOR_STUCK, CALIB_DETAIL_ENCODER_TRAVEL);
+	if (forward)
+	{
+		s_l2.forward_travel_deg = s_l2.accum_mech_deg;
+		s_l2.accum_mech_deg = 0.0f;
+		s_l2.scan_ele_rad = 0.0f;
+		calib_step_next(&s_l2.step, 3);
+		calib_mgr_set_step(3);
+		return CALIB_STATE_RUNNING;
+	}
+	if (s_l2.forward_travel_deg * s_l2.accum_mech_deg >= 0.0f ||
+	    fabsf(s_l2.forward_travel_deg + s_l2.accum_mech_deg) > 0.5f * fabsf(s_l2.forward_travel_deg))
+		return phase_seq_fail(CALIB_FAIL_SAMPLE_ABNORMAL, CALIB_DETAIL_ENCODER_TRAVEL);
+	int8_t dir = s_l2.forward_travel_deg > 0.0f ? 1 : -1;
+	if (motor_info_calib_submit_direction(dir < 0 ? 1u : 0u) != 0)
+		return phase_seq_fail(CALIB_FAIL_FLASH_WRITE, CALIB_DETAIL_NONE);
+	m->encoder.set_dir(&m->encoder, dir);
+	io->param->encoder_param.enc_direction = dir;
+	calib_mgr_set_phase_seq_direction(dir);
+	calib_hw_exit(&s_l2.session);
+	calib_mgr_mark_done(CALIB_LEVEL2_MOTOR, CALIB_L2_PHASE_SEQ);
+	return CALIB_STATE_DONE;
 }
 
 /* ===================== 极对数辨识（开环强制电角度扫描法）=====================

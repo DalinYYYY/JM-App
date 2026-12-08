@@ -99,7 +99,7 @@ extern "C"
 	int motor_info_calib_submit_flux(float flux);
 
 	/**
-	 * @brief  提交 L2.1 direction（相序方向）标定结果
+	 * @brief  同步提交 L2.1 的相序方向与对应的编码器方向
 	 * @param  direction  电机方向(0=正向 1=反向)，UVW 任意两相互换时为 1
 	 * @return : 0=成功；负值=系统或分发错误；正值=首个越界参数 ID。
 	 */
@@ -146,15 +146,13 @@ extern "C"
 
 	/**
 	 * @brief  提交 L3.1 编码器零位标定结果
-	 * @param  elec_angle_bias  电角度偏移(rad)（零位标定为 0）
 	 * @param  enc_offset       编码器初始位置偏移(deg)
-	 * @param  enc_direction    编码器方向(1=CW, 零位标定先置 CW)
 	 * @return : 0=成功；负值=系统或分发错误；正值=首个越界参数 ID。
 	 */
-	int motor_info_calib_submit_enc_zero(float elec_angle_bias, float enc_offset, int32_t enc_direction);
+	int motor_info_calib_submit_enc_zero(float enc_offset);
 
 	/**
-	 * @brief  提交 L3.2 编码器方向标定结果
+	 * @brief  提交 L3.2 编码器方向并同步相序方向字段
 	 * @param  enc_direction  编码器方向(1=CW, -1=CCW)
 	 * @return : 0=成功；负值=系统或分发错误；正值=首个越界参数 ID。
 	 */

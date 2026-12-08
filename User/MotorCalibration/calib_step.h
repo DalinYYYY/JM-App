@@ -95,4 +95,13 @@ static inline float calib_step_average(const calib_step_t *st)
 	return st->sample_sum / (float)st->sample_cnt;
 }
 
+/* 两个原始单圈读数均在 [0,360)；只在两点实际相距不足半圈时使用。 */
+static inline float calib_angle_delta_deg(float angle, float reference)
+{
+	float delta = angle - reference;
+	if (delta > 180.0f) return delta - 360.0f;
+	if (delta < -180.0f) return delta + 360.0f;
+	return delta;
+}
+
 #endif /* __CALIB_STEP_H__ */

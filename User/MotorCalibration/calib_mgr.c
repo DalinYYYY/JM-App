@@ -33,6 +33,7 @@ static struct
 {
 	calib_io_t io; /* 硬件访问接口（motor + param + dt） */
 	calib_status_t status;
+	int8_t phase_seq_direction; /* 同一次标定会话的独立相序测量。 */
 	const calib_level_ops_t *active_ops;
 } s_mgr;
 
@@ -44,6 +45,7 @@ static uint32_t s_timeout_ticks;
 void calib_mgr_init(struct dev_motor *motor, motor_param_t *param, float dt)
 {
 	memset(&s_mgr, 0, sizeof(s_mgr));
+	s_done_mask = 0u;
 	s_mgr.io.motor = motor;
 	s_mgr.io.param = param;
 	s_mgr.io.dt = dt;
@@ -232,6 +234,7 @@ void calib_mgr_set_l7_progress(uint8_t step, uint8_t step_total)
 /** @brief 强制中止当前标定 */
 void calib_mgr_abort(void)
 {
+	s_mgr.phase_seq_direction = 0;
 	s_mgr.status.fail_reason = CALIB_FAIL_ABORTED; /* 标记为被中止 */
 	if (s_mgr.active_ops && s_mgr.active_ops->abort)
 		s_mgr.active_ops->abort();
@@ -242,6 +245,16 @@ void calib_mgr_abort(void)
 }
 
 /* ---- 标定完成标志管理 ---- */
+void calib_mgr_set_phase_seq_direction(int8_t direction)
+{
+	s_mgr.phase_seq_direction = direction;
+}
+
+int8_t calib_mgr_get_phase_seq_direction(void)
+{
+	return s_mgr.phase_seq_direction;
+}
+
 /** @brief 标记某子模式已完成（标定 DONE 时由 level 模块或 calib_mgr_poll 调用） */
 void calib_mgr_mark_done(uint8_t level, uint8_t submode)
 {

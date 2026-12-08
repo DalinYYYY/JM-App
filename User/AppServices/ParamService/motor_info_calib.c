@@ -112,26 +112,27 @@ int motor_info_calib_submit_direction(uint32_t direction)
 	motor_info_t *p = get_info_checked();
 	if (p == NULL)
 		return -1;
-	return motor_info_write_u32(p, MOTOR_INFO_PID_DIRECTION, direction);
+	uint32_t old_direction = p->blocks.motor_calib.direction;
+	int rc = motor_info_write_u32(p, MOTOR_INFO_PID_DIRECTION, direction);
+	if (rc != 0) return rc;
+	rc = motor_info_write_i32(p, MOTOR_INFO_PID_ENC_DIRECTION, direction == 0u ? 1 : -1);
+	if (rc != 0) p->blocks.motor_calib.direction = old_direction;
+	else motor_loop_position_invalidate(true);
+	return rc;
 }
 
-/* ===== L3.1 编码器零位（一次提交 3 个相关字段）===== */
-/** @brief 提交 L3.1 编码器零位标定结果 */
-int motor_info_calib_submit_enc_zero(float elec_angle_bias, float enc_offset, int32_t enc_direction)
+/** @brief d 轴对齐得到原始机械零位，清电角偏置，保留独立辨识的方向。 */
+int motor_info_calib_submit_enc_zero(float enc_offset)
 {
 	motor_info_t *p = get_info_checked();
 	if (p == NULL)
 		return -1;
-	int rc;
-	rc = motor_info_write_f32(p, MOTOR_INFO_PID_ELEC_ANGLE_BIAS, elec_angle_bias);
-	if (rc != 0)
-		return rc;
-	rc = motor_info_write_f32(p, MOTOR_INFO_PID_ENC_OFFSET, enc_offset);
-	if (rc != 0)
-		return rc;
-	rc = motor_info_write_i32(p, MOTOR_INFO_PID_ENC_DIRECTION, enc_direction);
-	if (rc == 0)
-		motor_loop_position_invalidate(true);
+	float old_offset = p->blocks.motor_calib.enc_offset;
+	int rc = motor_info_write_f32(p, MOTOR_INFO_PID_ENC_OFFSET, enc_offset);
+	if (rc != 0) return rc;
+	rc = motor_info_write_f32(p, MOTOR_INFO_PID_ELEC_ANGLE_BIAS, 0.0f);
+	if (rc != 0) p->blocks.motor_calib.enc_offset = old_offset;
+	else motor_loop_position_invalidate(true);
 	return rc;
 }
 
@@ -139,13 +140,8 @@ int motor_info_calib_submit_enc_zero(float elec_angle_bias, float enc_offset, in
 /** @brief 提交 L3.2 编码器方向标定结果 */
 int motor_info_calib_submit_enc_direction(int32_t enc_direction)
 {
-	motor_info_t *p = get_info_checked();
-	if (p == NULL)
-		return -1;
-	int rc = motor_info_write_i32(p, MOTOR_INFO_PID_ENC_DIRECTION, enc_direction);
-	if (rc == 0)
-		motor_loop_position_invalidate(true);
-	return rc;
+	if (enc_direction != 1 && enc_direction != -1) return MOTOR_INFO_DISPATCH_E_BOUNDS;
+	return motor_info_calib_submit_direction(enc_direction < 0 ? 1u : 0u);
 }
 
 /* ===== L7 置位 is_calibrated ===== */
@@ -231,8 +227,7 @@ int motor_info_calib_submit_deadtime_comp(float v_dt, uint32_t en)
 /** @brief 提交 L2.1 direction（相序方向）标定结果 */
 int motor_info_calib_submit_direction(uint32_t dir)   { (void)dir; return 0; }
 /** @brief 提交 L3.1 编码器零位标定结果 */
-int motor_info_calib_submit_enc_zero(float bias, float off, int32_t dir)
-{ (void)bias; (void)off; (void)dir; return 0; }
+int motor_info_calib_submit_enc_zero(float off)        { (void)off; return 0; }
 /** @brief 提交 L3.2 编码器方向标定结果 */
 int motor_info_calib_submit_enc_direction(int32_t dir) { (void)dir; return 0; }
 /** @brief 标记电机已完成全流程标定(is_calibrated = 1) */

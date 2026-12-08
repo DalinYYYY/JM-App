@@ -95,5 +95,8 @@ const calib_io_t *calib_mgr_get_io(void);
  * @param submode : 已完成子模式，定义见 calib_types.h。
  */
 void calib_mgr_mark_done(uint8_t level, uint8_t submode);
+/* 本轮 L2.1 实测方向，0 表示没有可用于 L3.2 交叉验证的测量。 */
+void calib_mgr_set_phase_seq_direction(int8_t direction);
+int8_t calib_mgr_get_phase_seq_direction(void);
 
 #endif /* __CALIB_MGR_H__ */
