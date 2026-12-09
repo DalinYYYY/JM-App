@@ -139,6 +139,15 @@ void motor_profile_apply_info(void *cfg)
 	/* is_calibrated / motor_type / direction / 减速器 / 编码器 / 功率级 /
 	 * 电流采样 / PID 等不在此覆盖，保留 motor_info_init() 的默认值。*/
 
+	/* 保护阈值下限兜底：防止历史上异常落盘的全零保护阈值导致上电即误报过压/过流/超速。
+	 * under_voltage_V 允许用户显式配 0 关闭欠压保护，故不做零值覆盖。 */
+	if (p->blocks.protect_comm.over_current_A < 0.1f)
+		p->blocks.protect_comm.over_current_A = (MOTOR_PEAK_CURRENT > 20.0f) ? MOTOR_PEAK_CURRENT : 20.0f;
+	if (p->blocks.protect_comm.over_voltage_V < 5.0f)
+		p->blocks.protect_comm.over_voltage_V = 58.0f;
+	if (p->blocks.protect_comm.over_speed_rad_s < 1.0f)
+		p->blocks.protect_comm.over_speed_rad_s = 400.0f;
+
 	/* 标记当前 profile 版本：无论数据来自加载还是恢复默认,
 	 * 经本函数整理后的数据均应视为当前布局版本, 否则 0xEA 固化
 	 * 会在回读校验中因版本不符失败(0xD0[27]=1) */
@@ -151,9 +160,11 @@ void motor_profile_apply_info_default(void *cfg)
 	if (p == NULL)
 		return;
 
-	/* 无条件覆盖：无视 motor_info_init 的非零通用默认值，
-	 * 强制用 profile 的电机型号特定默认值覆盖。
-	 * 仅在首次上电（Flash 无数据 或 profile 版本不匹配）时调用。*/
+	/* 无条件覆盖：无视 motor_info_init 的裁剪全零初始化，
+	 * 强制填充完整的安全默认值，避免回落默认配置后保护阈值为 0 引发上电误报错。 */
+	p->blocks.system.enable_bus_sensor = 1u;
+	p->blocks.system.safety_limit = 1u;
+
 	p->blocks.motor_calib.pole_pairs = (uint32_t)MOTOR_POLE_PAIRS;
 	p->blocks.motor_calib.phase_resistance = MOTOR_R;
 	p->blocks.motor_calib.phase_inductance_d = MOTOR_LD;
@@ -161,27 +172,65 @@ void motor_profile_apply_info_default(void *cfg)
 	p->blocks.motor_calib.flux_linkage = MOTOR_FLUX;
 	p->blocks.motor_calib.torque_constant = MOTOR_KT;
 	p->blocks.motor_calib.rotor_inertia = MOTOR_INERTIA;
+	p->blocks.motor_calib.gear_ratio = 1.0f;
+	p->blocks.motor_calib.gear_efficiency = 0.85f;
+	p->blocks.motor_calib.calibration_current = 0.5f;
+	p->blocks.motor_calib.resistance_calib_max_voltage = 3.0f;
+	p->blocks.motor_calib.current_lim = MOTOR_PEAK_CURRENT;
+	p->blocks.motor_calib.current_control_bandwidth = 500.0f;
+	p->blocks.motor_calib.enc_lines = 16384u;
 	p->blocks.motor_calib.peak_current = MOTOR_PEAK_CURRENT;
 	p->blocks.motor_calib.max_speed = MOTOR_MAX_SPEED;
 	p->blocks.motor_calib.pwm_freq_hz = MOTOR_PROFILE_PWM_FREQ_HZ;
 	p->blocks.motor_calib.dead_time_ns = MOTOR_PROFILE_DEAD_TIME_NS;
 	p->blocks.motor_calib.enc_direction = 1; /* 默认 CW(正向) */
 
-	/* motor_info_init 同样采用裁剪初始化；首次上电必须给控制补偿字段
+	p->blocks.device.can_id = 1u;
+	p->blocks.device.can_baudrate = 1000000u;
+	p->blocks.device.can_timeout_s = 0.5f;
+	p->blocks.device.can_fd_baudrate = 8000000u;
+	p->blocks.device.uart_baudrate = 115200u;
+
+	/* motor_info_init 采用裁剪初始化；首次上电必须给控制补偿字段
 	 * 明确的默认值，否则同步到 motor_param 后所有补偿都会是 0。 */
 	p->blocks.control.decoupling_gain = 1.0f;
+	p->blocks.control.pwm_duty_max = 0.9f;
 	p->blocks.control.decouple_algo = 1U;
 	p->blocks.control.bemf_ff_enable = 1U;
+	p->blocks.control.deadtime_comp_enable = 1U;
 	p->blocks.control.vff = 1.0f;
 
-	/* 保护总使能默认开启；三级故障使能掩码默认全开(低/高32位对)；0 表示明确关闭。 */
+	/* 保护总使能、阈值与三级故障使能掩码(与 motor_info.csv / fault_manager.c 默认值对齐) */
 	p->blocks.protect_comm.protect_enable = 1u;
+	p->blocks.protect_comm.over_current_A = (MOTOR_PEAK_CURRENT > 20.0f) ? MOTOR_PEAK_CURRENT : 20.0f;
+	p->blocks.protect_comm.over_voltage_V = 58.0f;
+	p->blocks.protect_comm.under_voltage_V = 15.0f;
+	p->blocks.protect_comm.over_speed_rad_s = 400.0f;
+	p->blocks.protect_comm.position_following_error_p = 1000;
+	p->blocks.protect_comm.pos_limit_min = -1000000;
+	p->blocks.protect_comm.pos_limit_max = 1000000;
+	p->blocks.protect_comm.ov_mid_v = 56.0f;
+	p->blocks.protect_comm.uv_mid_v = 17.0f;
+	p->blocks.protect_comm.ibus_over_A = 30.0f;
+	p->blocks.protect_comm.ibus_cont_A = 15.0f;
+	p->blocks.protect_comm.ibus_cont_time_s = 10.0f;
+	p->blocks.protect_comm.temp_fet_over_d = 85.0f;
+	p->blocks.protect_comm.temp_motor_over_d = 120.0f;
+	p->blocks.protect_comm.temp_motor_hot_d = 90.0f;
+	p->blocks.protect_comm.temp_under_d = -20.0f;
 	p->blocks.protect_comm.mask_critical1 = 0xFFFFFFFFu;
 	p->blocks.protect_comm.mask_critical2 = 0xFFFFFFFFu;
 	p->blocks.protect_comm.mask_exception1 = 0xFFFFFFFFu;
 	p->blocks.protect_comm.mask_exception2 = 0xFFFFFFFFu;
 	p->blocks.protect_comm.mask_warning1 = 0xFFFFFFFFu;
 	p->blocks.protect_comm.mask_warning2 = 0xFFFFFFFFu;
+
+	/* 高级算法安全默认(softstart_valid/cogging_comp_enable 保持 0) */
+	p->blocks.advanced.mit_max_current = 10.0f;
+	p->blocks.advanced.homing_speed = 10.0f;
+	p->blocks.advanced.softstart_enable = 1u;
+	p->blocks.advanced.softstart_duration = 500u;
+	p->blocks.advanced.cogging_comp_gain = 1.0f;
 
 	/* 同时设置 config_version，标记当前 profile 版本 */
 	p->blocks.system.config_version = MOTOR_PROFILE_CONFIG_VERSION;

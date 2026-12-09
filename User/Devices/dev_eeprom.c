@@ -25,6 +25,8 @@
 
 #if defined(USE_DEV_EEPROM)
 #include "assert_report.h"
+#include "drv_delay.h"
+#include <string.h>
 
 /* 默认设备实例 */
 dev_eeprom_t dev_eeprom;
@@ -32,8 +34,14 @@ dev_eeprom_t dev_eeprom;
 /* 块大小: 8bit 内部地址 = 256B/块, 16bit = 65536B/块(单块) */
 #define DEV_EEPROM_BLOCK_8BIT       (0x0100U)
 #define DEV_EEPROM_BLOCK_16BIT      (0x10000U)
-/* ACK polling 最大重试次数 (写周期典型 5ms, 每次重试即一次快速 NACK 检测) */
-#define DEV_EEPROM_WRITE_RETRY_MAX  (50U)
+/* ACK polling 参数: 首次立即检测(FRAM 无写周期零延时返回);
+ * 失败后间隔 200us 再轮询，100 次约 20~30ms，充分覆盖 AT24C16 5~10ms 写周期 tWR */
+#define DEV_EEPROM_WRITE_RETRY_MAX  (100U)
+#define DEV_EEPROM_WRITE_POLL_US    (200U)
+/* 块读/页写遇瞬态 I2C 异常时的总线恢复重试次数 */
+#define DEV_EEPROM_IO_RETRY_MAX     (3U)
+/* is_ready 单轮 ACK 探测次数 */
+#define DEV_EEPROM_READY_TRIALS     (3U)
 
 /*
  * @brief  构造 I2C 传输描述: 按绝对地址计算块号并合成 8bit 器件地址
@@ -74,7 +82,21 @@ int dev_eeprom_read(struct dev_eeprom *pobj, uint32_t addr, uint8_t *data, uint1
 		uint16_t chunk = (uint16_t)(block_size - (addr % block_size));
 		if (chunk > len) chunk = len;
 
-		if (drv_i2c_recv(drv, data, chunk) != DRV_EOK) return DEV_ERROR;
+		bool chunk_ok = false;
+		for (uint8_t attempt = 0U; attempt < DEV_EEPROM_IO_RETRY_MAX; attempt++)
+		{
+			if (drv_i2c_recv(drv, data, chunk) == DRV_EOK)
+			{
+				chunk_ok = true;
+				break;
+			}
+			if ((attempt + 1U) < DEV_EEPROM_IO_RETRY_MAX)
+			{
+				(void)drv_i2c_recover(drv.hi2c);
+				drv_delay_ms(1U);
+			}
+		}
+		if (!chunk_ok) return DEV_ERROR;
 
 		addr += chunk;
 		data += chunk;
@@ -103,10 +125,10 @@ int dev_eeprom_read_byte(struct dev_eeprom *pobj, uint32_t addr, uint8_t *data)
  */
 static bool dev_eeprom_wait_write(i2cDrv_t drv)
 {
-	uint8_t retry = 0;
-	while (retry++ < DEV_EEPROM_WRITE_RETRY_MAX)
+	for (uint8_t retry = 0U; retry < DEV_EEPROM_WRITE_RETRY_MAX; retry++)
 	{
-		if (drv_i2c_ready(drv, 1) == DRV_EOK) return true;
+		if (drv_i2c_ready(drv, 1U) == DRV_EOK) return true;
+		drv_delay_us(DEV_EEPROM_WRITE_POLL_US);
 	}
 	return false;
 }
@@ -138,9 +160,21 @@ int dev_eeprom_write(struct dev_eeprom *pobj, uint32_t addr, const uint8_t *data
 		if (chunk > len) 
 			chunk = len;
 
-		if (drv_i2c_send(drv, (uint8_t *)data, chunk) != DRV_EOK) 
-			return DEV_ERROR;
-		if (!dev_eeprom_wait_write(drv)) 
+		bool page_ok = false;
+		for (uint8_t attempt = 0U; attempt < DEV_EEPROM_IO_RETRY_MAX; attempt++)
+		{
+			if (drv_i2c_send(drv, (uint8_t *)data, chunk) == DRV_EOK && dev_eeprom_wait_write(drv))
+			{
+				page_ok = true;
+				break;
+			}
+			if ((attempt + 1U) < DEV_EEPROM_IO_RETRY_MAX)
+			{
+				(void)drv_i2c_recover(drv.hi2c);
+				drv_delay_ms(1U);
+			}
+		}
+		if (!page_ok)
 			return DEV_ERROR;
 
 		addr += chunk;
@@ -172,7 +206,12 @@ bool dev_eeprom_is_ready(struct dev_eeprom *pobj)
 {
 	uint16_t word = 0;
 	i2cDrv_t drv = dev_eeprom_build_drv(pobj, 0, &word);
-	return (drv_i2c_ready(drv, 1) == DRV_EOK);
+	if (drv_i2c_ready(drv, DEV_EEPROM_READY_TRIALS) == DRV_EOK)
+		return true;
+	/* 首次失败尝试总线恢复后复测一次(处理热复位遗留 BUSY/SDA 锁低) */
+	(void)drv_i2c_recover(drv.hi2c);
+	drv_delay_ms(1U);
+	return (drv_i2c_ready(drv, DEV_EEPROM_READY_TRIALS) == DRV_EOK);
 }
 
 /*
@@ -197,12 +236,9 @@ int dev_eeprom_erase_all(struct dev_eeprom *pobj)
 	return DEV_EOK;
 }
 
-/* 自检可写区起始地址: 必须避开 [0, 1024) 的 motor_info 参数区
- * (motor_info_storage 从地址 0 起整块存放 1024B 含 CRC, 自检写入会破坏
- * 整块 CRC, 下次上电校验失败 → 参数全部回落默认值)。
- * 1024 = PARAM_AREA_SIZE, 即 8bit 内部地址器件的第 4 块起始, 同时保留
- * "块0跨页 / 跨块边界 / 末尾块" 三种覆盖场景。 */
-#define DEV_EEPROM_TEST_BASE_ADDR   (1024U)
+/* 自检可写区起始地址: 必须避开 motor_info A/B 双槽参数区 [0, 2048)
+ * (槽A=[0,1024), 槽B=[1024,2048); 2KB 芯片无空闲自检区, 调用自检将拒绝)。 */
+#define DEV_EEPROM_TEST_BASE_ADDR   (2048U)
 
 /*
  * @brief  芯片自检: 多块写入回读校验(跨页边界/跨块边界/末尾块)
@@ -263,5 +299,8 @@ void dev_eeprom_init(struct dev_eeprom *pobj, eeprom_id_e dev_id)
 	pobj->write_byte = dev_eeprom_write_byte;
 	pobj->is_ready = dev_eeprom_is_ready;
 	pobj->erase_all = dev_eeprom_erase_all;
+
+	/* 上电先做一次 I2C 总线解锁，清理热复位/调试器复位可能遗留的 SDA 锁低 */
+	(void)drv_i2c_recover(eeprom_list[pobj->id].i2c.hi2c);
 }
 #endif /* USE_DEV_EEPROM */

@@ -3285,6 +3285,7 @@ static jm_err_e app_motor_info_erase(void)
 		return JM_ERR_STORAGE_NOT_INIT;
 	if (dev->erase_all(dev) != DEV_EOK)
 		return JM_ERR_EEPROM_WRITE;
+	motor_info_storage_on_eeprom_erased();
 
 	/* RAM 同步恢复默认: init(清零+块索引) + apply_info(零值fallback+版本标记) */
 	{

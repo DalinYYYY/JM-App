@@ -51,9 +51,10 @@ static void hardware_init(void)
 	dev_dwt_counter_init();
 
 #if defined(USE_DEV_EEPROM)
-	/* 片外 EEPROM(AT24C16) 先于存储服务初始化：
-	 * 存储服务在 motor_info_storage_init 加载时优先读 EEPROM，
-	 * 须在此前就绪并绑定到 g_motor_info_storage.eeprom_dev。 */
+	/* 上电等待外部 3.3V 电源与 EEPROM/FRAM 上电建立时间(t_PU)，
+	 * 避免 STM32 在低电压门槛启动过快导致首次 I2C 探测/读取失败。
+	 * dev_eeprom_init 内部同时执行 I2C1 9脉冲总线解锁。 */
+	dev_dwt_counter_blocking_delay_ms(15U);
 	dev_eeprom_init(&dev_eeprom, EEPROM_ID_1);
 #endif
 

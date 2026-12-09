@@ -41,6 +41,7 @@ u8 drv_flash_write(u32 addr, u64 *data, u16 size);
 #include <stdbool.h>
 #include <stdint.h>
 typedef struct dev_eeprom {
+ uint32_t total_size;
  bool (*is_ready)(struct dev_eeprom *);
  int (*read)(struct dev_eeprom *, uint32_t, uint8_t *, uint32_t);
  int (*write)(struct dev_eeprom *, uint32_t, const uint8_t *, uint32_t);
