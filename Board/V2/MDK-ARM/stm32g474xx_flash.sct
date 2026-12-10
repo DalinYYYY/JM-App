@@ -1,49 +1,27 @@
 /* ============================================================================
- * V1 公共布局：兼容 STM32G474CC(256KB) / CE(512KB)，要求 DBANK=1。
- * 按 CC 的有效地址划区，CE 使用相同地址，暂不使用其额外容量：
- *   Bank1 0x08000000 ~ 0x0801FFFF  代码 + RW 初值
- *   Bank2 0x08040000 ~ 0x0805EFFF  代码
- *         0x0805F000 ~ 0x0805F7FF  motor_info 预留(Flash 备份默认关闭)
- *         0x0805F800 ~ 0x0805FFFF  齿槽表(2KB 单页)
- * CC 的 0x08020000 ~ 0x0803FFFF 为地址空洞，不得放置代码或 RW 初值。
- * 擦写调用链固定在 Bank1，避免 Bank2 擦写时该调用链的取指停顿。
- * Bank2 仍有其他代码，故驱动保留全程关中断；此布局不保证擦写时 ISR 可运行。
+ * STM32G474CE standalone APP, DBANK=1.
+ * Bank 1 0x08000000 .. 0x0803FFFF: vectors, code, constants and RW initializers.
+ * Bank 2 holds board data, including the existing 0x0805F000 and 0x0805F800 pages.
+ * The OTA APP uses the separate Board/Boot/app layout at 0x08008000.
+ * Keep umfTarg=0 so MDK uses this scatter file.
  * ========================================================================== */
-LR_IROM1 0x08000000 0x00020000  {  ; 严格 Bank1 (128KB)
-  ER_IROM1 0x08000000 0x00020000  {  ; load address = execution address
-   *.o (RESET, +First)
-   *(InRoot$$Sections)
-
-   ; ---- Flash 擦写路径固定 Bank1: 擦写 Bank2 时不得从 Bank2 取指 ----
-   drv_flash_g4.o (+RO)
-   dev_flash.o (+RO)
-   cogging_comp.o (+RO)
-   stm32g4xx_hal_flash.o (+RO)
-   stm32g4xx_hal_flash_ex.o (+RO)
-   stm32g4xx_hal.o (+RO)          ; HAL_GetTick / HAL_IncTick (超时判据)
-
-   .ANY (+XO)
-   .ANY (+RO)
+LR_IROM1 0x08000000 0x00040000 {
+  ER_IROM1 0x08000000 0x00040000 {
+    *.o (RESET, +First)
+    *(InRoot$$Sections)
+    .ANY (+XO)
+    .ANY (+RO)
   }
-  RW_IRAM1 0x20000000 0x00018000  {  ; load address = execution address
-   .ANY (+RW +ZI)
+
+  RW_IRAM1 0x20000000 0x00018000 {
+    .ANY (+RW +ZI)
   }
-  ; CCM-SRAM 32KB: motor_observer 大缓冲(宏 MOTOR_OBSERVER_USE_CCM_RAM=1 时,
-  ; 段 .ccm_observer)。须位于 RW_IRAM1 之后(.ANY 按顺序填充, 主 SRAM 优先);
-  ; 宏关闭时缓冲回主 SRAM, 链接提示一条 L6314W 属预期。
-  ; 注意: 本工程须保持 umfTarg=0(不勾选 Use Memory Layout from Target Dialog),
-  ; 否则本文件被忽略、链接改用对话框自动生成布局, CCM region 失效。
-  RW_CCMRAM 0x10000000 0x00008000  {
-   *(.ccm_observer)        ; AC5 段名(显式 zero_init); 若迁 AC6 需改为 *(.bss.ccm_observer)
-   .ANY (+ZI)              ; 兜底: 保持空 region 合法
+
+  ; Keep the motor observer buffers in CCM-SRAM.
+  RW_CCMRAM 0x10000000 0x00008000 {
+    *(.ccm_observer)
+    .ANY (+ZI)
   }
 ;***region***;
 ;***endregion***;
-}
-
-LR_IROM2 0x08040000 0x0001F000  {  ; Bank2 前 124KB: Bank1 装不下的代码溢出区
-  ER_IROM2 0x08040000 0x0001F000 {  ; 0x0805F000 起为数据区(motor_info/齿槽表), 不放代码
-   .ANY (+XO)
-   .ANY (+RO)
-  }
 }

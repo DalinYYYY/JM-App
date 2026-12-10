@@ -111,14 +111,10 @@
  * V1: VBUS + IBUS_SYNTH + NTC1(TEMP_DRIVER) + NTC2(TEMP_MOTOR) = 4 通道 */
 #define PM_CH_MAX (4)
 
-/* ===== 8. Flash 存储: CC(256KB) / CE(512KB) 共用双 Bank 布局(DBANK=1) =====
- * 按 CC 的有效地址限制代码区，CE 使用同一布局(见 .sct)：
- *   Bank1 0x08000000~0x0801FFFF  代码 + RW 初值
- *   Bank2 0x08040000~0x0805EFFF  代码
- *         0x0805F000~0x0805F7FF  motor_info 预留(2KB 单页)
- *         0x0805F800~0x0805FFFF  齿槽表(2KB 单页)
- * 配置参数默认存于片外 EEPROM，Flash 备份保持关闭。
- * CE 的 0x0805F800 不是物理末页，但与 CC 共用该地址且不与代码重叠。 */
+/* ===== 8. STM32G474CE Flash 数据页（DBANK=1，2 KiB/页） =====
+ * 独立版 APP 整体位于 Bank 1，Bank 2 沿用存量板的数据页地址。
+ * OTA 版 APP 固定运行于 0x08008000，数据页取 jm_ota_wire.h 的定义。
+ * 配置参数默认存于片外 EEPROM，Flash 备份默认关闭。 */
 #if defined(JM_OTA_CE)
 #include "jm_ota_wire.h"
 #define MOTORINFO_FLASH_START_ADDR JM_OTA_PARAMETER
@@ -128,7 +124,7 @@
 #define MOTORINFO_FLASH_TOTAL_SIZE 0x00000800U /* 2KB 单页 */
 #define MOTORINFO_FLASH_PAGE_SIZE  2048U       /* 2KB, G4 双 Bank 页大小 */
 
-/* ===== 8.1 齿槽表: CC/CE 共用的 Bank2 预留页 (0x0805F800~0x0805FFFF) ===== */
+/* ===== 8.1 齿槽补偿页：独立版沿用存量地址，OTA 版使用 Flash 末页 ===== */
 #if defined(JM_OTA_CE)
 #define COGGING_FLASH_START_ADDR JM_OTA_COGGING
 #else
