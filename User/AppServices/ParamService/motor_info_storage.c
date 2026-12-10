@@ -18,6 +18,9 @@
  * @note        本文件遵循《嵌入式C代码规范V1.0》及 C-OOP 设备对象开发规范
  */
 #include "motor_info_storage.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#endif
 
 #if defined(USE_DEV_FLASH)
 
@@ -411,6 +414,10 @@ static motor_info_storage_status_t motorinfo_ops_load(struct motor_info_storage 
 
 static motor_info_storage_status_t motorinfo_ops_save(struct motor_info_storage *pobj, const motor_info_t *cfg, uint32_t flags)
 {
+#if defined(JM_OTA_CE)
+	if (jm_ota_app_holding())
+		return MOTOR_INFO_STORAGE_ERR_INIT;
+#endif
 /* 最大重试次数 */
 #define MOTOR_INFO_SAVE_MAX_RETRY 3u
 #if !MOTORINFO_FLASH_BACKUP_ENABLE

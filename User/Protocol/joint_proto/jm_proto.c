@@ -19,6 +19,10 @@
 #include <string.h>
 #include "main.h" /* 故障详情读取的中断保护 */
 #include "jm_proto.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#include "jm_ota_wire.h"
+#endif
 #include "calib_mgr.h"
 #include "fault_manager.h" /* 0xAA/0xAB 故障诊断 + 0xB0 历史清除 */
 #include "motor_info_storage.h" /* g_motor_info_storage: 0xD0[25] 存储状态位图 */
@@ -408,6 +412,14 @@ static jm_err_e handle_dev(jm_proto_t *p, uint8_t cmd)
 #endif
 			o[26] = 0;
 			o[27] = 0;
+#if defined(JM_OTA_CE)
+			if (jm_ota_app_available())
+			{
+				o[24] |= 0x02u; /* feature_flags bit 9: CAN OTA. */
+				o[26] = JM_OTA_BOARD_NUMBER;
+				o[27] = JM_OTA_LAYOUT;
+			}
+#endif
 			reply_set(p, cmd, o, sizeof(o)); /* 始终 28B (向后兼容追加) */
 			return JM_ERR_OK;
 		}
@@ -485,6 +497,13 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 		return JM_ERR_STATE_DENY;
 	}
 	proto->reply_len = 0; /* 默认无应答 */
+
+#if defined(JM_OTA_CE)
+	if (jm_ota_app_holding() && cmd != JM_CMD_READ_DEV_INFO &&
+	    cmd != JM_CMD_READ_STATE && cmd != JM_CMD_HEARTBEAT &&
+	    cmd != JM_CMD_ESTOP && cmd != JM_CMD_DISABLE && cmd != JM_CMD_STOP && cmd != JM_CMD_IDLE)
+		return reply_nack(proto, cmd, JM_ERR_STATE_DENY);
+#endif
 
 	/* 软件复位 0x07: {magic:u32=0x5E7E7E5E} -> ACK, 随后延迟约 200ms 执行复位。
 	 * 回调内已安全停机; 魔数不匹配回 NACK(UNAUTHORIZED)。

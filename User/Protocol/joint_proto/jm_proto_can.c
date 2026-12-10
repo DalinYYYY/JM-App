@@ -18,6 +18,10 @@
  */
 #include <string.h>
 #include "jm_proto_can.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#include "jm_ota_wire.h"
+#endif
 #include "crc16.h" /* 与UART层共用 crc16_calc(CCITT/XMODEM, 初值0) */
 
 /* ---------------- 定点压缩助手 ---------------- */
@@ -250,6 +254,30 @@ static void can_dispatch_and_reply(jm_proto_can_t *c, uint8_t cmd,
                                    const uint8_t *payload, uint16_t plen,
                                    uint8_t reply_enabled)
 {
+#if defined(JM_OTA_CE)
+	if (reply_enabled && cmd == JM_OTA_QUERY)
+	{
+		uint8_t info[JM_OTA_REPLY_BYTES + JM_OTA_INFO_BYTES];
+		uint16_t size = jm_ota_app_query(info, payload, plen);
+		if (size != 0u)
+			can_emit_logical(c, JM_OTA_REPLY, info, size);
+		return;
+	}
+	if (reply_enabled && cmd == JM_OTA_ENTER)
+	{
+		uint8_t result = jm_ota_app_enter(payload, plen, c->motor_id);
+		if (result == JM_OTA_TARGET)
+			return; /* A tagged request to another UID is silent. */
+		if (result == JM_OTA_OK)
+			can_emit_logical(c, cmd, NULL, 0);
+		else
+		{
+			uint8_t nack[] = {cmd, result, 0};
+			can_emit_logical(c, JM_CMD_NACK, nack, sizeof(nack));
+		}
+		return;
+	}
+#endif
 	uint8_t norm[20]; /* MIT归一化缓冲: 5*f32 */
 	/* 标记过的应答可能通过多帧发送，重组后也要过滤。 */
 	if ((cmd == JM_CMD_COGGING_RESULT || cmd == JM_CMD_PHASE_CURRENT_CAPTURE) &&
@@ -377,6 +405,10 @@ void jm_proto_can_feed(jm_proto_can_t *c, const jm_can_frame_t *frame, uint32_t 
 
 	cmd = JM_CAN_GET_CMD(frame->id);
 	dst = JM_CAN_GET_MOTOR_ID(frame->id);
+#if defined(JM_OTA_CE)
+	if (cmd == JM_OTA_REPLY)
+		return;
+#endif
 
 	/* 地址过滤: 只收发给本机或广播(0)的帧 */
 	if (dst != c->motor_id && dst != JM_CAN_BROADCAST_ID)

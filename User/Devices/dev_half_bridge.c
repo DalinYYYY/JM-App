@@ -16,6 +16,9 @@
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  */
 #include "dev_half_bridge.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#endif
 #if defined(USE_DEV_HALF_BRIDGE)
 
 #include "assert_report.h"
@@ -63,6 +66,9 @@ static int dev_half_bridge_start(struct dev_half_bridge *pobj)
 	int status = DEV_EOK;
 
 	/* 三相主输出 + 互补输出 */
+#if defined(JM_OTA_CE)
+	if (!jm_ota_app_holding())
+#endif
 	for (int ph = PHASE_U; ph <= PHASE_W; ph++)
 	{
 		status |= drv_pwm_start(cfg->tim, cfg->channel[ph]);
@@ -71,6 +77,9 @@ static int dev_half_bridge_start(struct dev_half_bridge *pobj)
 
 	/* 触发ADC注入组的通道: 比较值略大于ARR, 借更新事件采样 */
 	status |= drv_pwm_start(cfg->tim, cfg->channel[ADC_TRIG]);
+#if defined(JM_OTA_CE)
+	jm_ota_app_power(false);
+#endif
 	status |= drv_pwm_set_dutycycle(cfg->tim, cfg->channel[ADC_TRIG], HALF_BRIDGE_ADC_TRIG_CCR);
 
 	status |= drv_tim_start_it(cfg->tim); /* 启动定时器(更新中断) */

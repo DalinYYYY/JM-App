@@ -114,12 +114,21 @@
  *         0x0805F800~0x0805FFFF  齿槽表(2KB 单页)
  * 配置参数默认存于片外 EEPROM，Flash 备份保持关闭。
  * CE 的 0x0805F800 不是物理末页，但与 CC 共用该地址且不与代码重叠。 */
+#if defined(JM_OTA_CE)
+#include "jm_ota_wire.h"
+#define MOTORINFO_FLASH_START_ADDR JM_OTA_PARAMETER
+#else
 #define MOTORINFO_FLASH_START_ADDR 0x0805F000U
+#endif
 #define MOTORINFO_FLASH_TOTAL_SIZE 0x00000800U /* 2KB 单页 */
 #define MOTORINFO_FLASH_PAGE_SIZE  2048U       /* 2KB, G4 双 Bank 页大小 */
 
 /* ===== 8.1 齿槽表: CC/CE 共用的 Bank2 预留页 (0x0805F800~0x0805FFFF) ===== */
+#if defined(JM_OTA_CE)
+#define COGGING_FLASH_START_ADDR JM_OTA_COGGING
+#else
 #define COGGING_FLASH_START_ADDR 0x0805F800U
+#endif
 #define COGGING_FLASH_TOTAL_SIZE 0x00000800U /* 2KB 单页直写 */
 #define COGGING_FLASH_PAGE_SIZE  2048U
 

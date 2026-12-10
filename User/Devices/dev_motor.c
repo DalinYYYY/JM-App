@@ -39,12 +39,14 @@
 #endif
 
 /* 使能电机功率级(拉高EN引脚); 无 MOTOR_EN 功能板(SFOC/SFOC_V2)为空操作 */
+#if !defined(JM_OTA_CE)
 static void dev_motor_enable(void)
 {
 #if defined(USE_DEV_MOTOR)
 	drv_gpio_write(motor_enable_list[DEV_MOTOR_1].gpio, (drvPinState_e)1);
 #endif
 }
+#endif
 
 /* 禁用电机功率级(拉低EN引脚); 无 MOTOR_EN 功能板(SFOC/SFOC_V2)为空操作 */
 static void dev_motor_disable(void)
@@ -170,7 +172,9 @@ void dev_motor_init(dev_motor_t *pobj, motor_id_e id, focCurrent_t (*current_cal
 	pobj->ele_radian_callback = ele_radian_callback;
 	foc_init(&pobj->foc, pobj->current_callback, pobj->ele_radian_callback);
 
+#if !defined(JM_OTA_CE)
 	dev_motor_enable();
+#endif
 }
 
 void dev_motor_set_encoder_dir(dev_motor_t *pobj, int8_t dir)

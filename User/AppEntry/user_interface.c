@@ -18,6 +18,9 @@
  */
 
 #include "user_interface.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#endif
 #include "thread_management.h"
 #include "dev_dwt_counter.h"
 #include "dev_power_monitor.h"
@@ -112,6 +115,9 @@ static void hardware_init(void)
 /** @brief 初始化运行数据和硬件，创建线程；虚拟电机模式下启动定时中断。 */
 void user_init(void)
 {
+#if defined(JM_OTA_CE)
+	jm_ota_app_init();
+#endif
 	/* 先初始化运行数据和 MCU UID，后续硬件/协议服务均依赖 usr。 */
 	user_data_init();
 	hardware_init();

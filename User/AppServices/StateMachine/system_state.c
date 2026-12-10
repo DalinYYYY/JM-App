@@ -20,6 +20,9 @@
  */
 
 #include "system_state.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#endif
 #include "calib_mgr.h"
 #include "fault_manager.h"
 #include "motor_mode.h" /* motor_load_sim_reset: 负载模拟模式进入复位 */
@@ -249,6 +252,10 @@ void top_fsm_switch(system_state_t *sys, top_fsm_e new_state)
 			break;
 	}
 
+#if defined(JM_OTA_CE)
+	jm_ota_app_power(new_state == TOP_FSM_READY || new_state == TOP_FSM_RUN ||
+	                 new_state == TOP_FSM_CALIB);
+#endif
 	sys->top_state = new_state;
 }
 
@@ -403,6 +410,11 @@ static bool cogging_flush_busy(void)
  */
 void process_ctrl_cmd(system_state_t *sys, ctrl_mode_e cmd)
 {
+#if defined(JM_OTA_CE)
+	if (jm_ota_app_holding() && cmd != CONTROL_MODE_ESTOP &&
+	    cmd != CONTROL_MODE_DISABLE && cmd != CONTROL_MODE_IDLE)
+		return;
+#endif
 	if (cmd >= CONTROL_MODE_MAX)
 		return;
 

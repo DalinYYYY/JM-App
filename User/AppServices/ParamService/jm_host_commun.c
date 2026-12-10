@@ -17,6 +17,9 @@
  *              - 数据帧不要求上位机逐帧应答; 仅 0xCB 开关回单次 ACK 供上位机确认。
  */
 #include "jm_host_commun.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#endif
 
 /* ---- 公共头文件(UART/CAN 共用遥测打包) ---- */
 #include "runtime_param.h" /* JM_DBG_CH, jm_dbg[] */
@@ -389,6 +392,9 @@ void jm_host_commun_can_process(void)
 
 	/* 刷新诊断统计(供应用读取总线负载/通信质量) */
 	dev_commun_can.poll(&dev_commun_can);
+#if defined(JM_OTA_CE)
+	jm_ota_app_poll(dev_commun_can.started != 0u);
+#endif
 
 	/* CAN 通信超时检测：结果当前仅作预留，未触发降级动作 */
 	if (dev_commun_can.check_loss(&dev_commun_can, HAL_GetTick()))
