@@ -16,7 +16,21 @@ static volatile bool hold_output;
 static bool entering;
 static uint32_t reset_at;
 
-_Static_assert(MOTOR_PROFILE_CONFIG_VERSION == JM_OTA_CONFIG_SCHEMA, "Update the OTA configuration schema");
+#if MOTOR_PROFILE_CONFIG_VERSION != JM_OTA_CONFIG_SCHEMA
+#error "Update the OTA configuration schema"
+#endif
+
+/* Keep the signed package metadata tied to the application that was linked. */
+const jm_ota_app_identity_t jm_ota_app_identity = {
+    .tag = {'J', 'M', 'C', 'E', 'A', 'P', 'P', 1},
+    .app_version = ((uint32_t)APP_VERSION_MAJOR << 24) | ((uint32_t)APP_VERSION_MINOR << 16) |
+                   ((uint32_t)APP_VERSION_PATCH << 8) | APP_VERSION_BUILD,
+    .hardware_version = ((uint32_t)HW_VERSION_MAJOR << 24) | ((uint32_t)HW_VERSION_MINOR << 16) |
+                        ((uint32_t)HW_VERSION_PATCH << 8) | HW_VERSION_BUILD,
+    .config_schema = JM_OTA_CONFIG_SCHEMA,
+    .board = JM_OTA_BOARD_NUMBER,
+    .layout = JM_OTA_LAYOUT,
+};
 
 static void force_off(void)
 {
@@ -103,11 +117,10 @@ uint16_t jm_ota_app_query(uint8_t *out, const uint8_t *payload, uint16_t size)
         payload[0] != 0u || jm_ota_rd32(payload + 3) != 0u) {
         return 0;
     }
-    const uint32_t hardware = (HW_VERSION_MAJOR << 24) | (HW_VERSION_MINOR << 16) |
-                              (HW_VERSION_PATCH << 8) | HW_VERSION_BUILD;
     jm_ota_reply_header(out, JM_OTA_QUERY, 0, jm_ota_rd16(payload + 1), 0,
                         JM_OTA_OK, boot_info.state);
-    jm_ota_info(out + JM_OTA_REPLY_BYTES, &boot_info, (const void *)UID_BASE, 0, hardware);
+    jm_ota_info(out + JM_OTA_REPLY_BYTES, &boot_info, (const void *)UID_BASE, 0,
+                jm_ota_app_identity.hardware_version);
     return JM_OTA_REPLY_BYTES + JM_OTA_INFO_BYTES;
 }
 
@@ -125,11 +138,9 @@ void jm_ota_app_poll(bool can_ready)
     }
 
     const motor_loop_t *loop = motor_loop_get();
-    const uint32_t app_version = (APP_VERSION_MAJOR << 24) | (APP_VERSION_MINOR << 16) |
-                                 (APP_VERSION_PATCH << 8) | APP_VERSION_BUILD;
     if (can_ready && HAL_GetTick() >= 500u && loop->sys.top_state == TOP_FSM_IDLE &&
         loop->sys.fault_code == 0u && (FDCAN1->PSR & (FDCAN_PSR_BO | FDCAN_PSR_EP)) == 0u &&
-        boot_info.trial_version == app_version && g_motor_info_storage.inited &&
+        boot_info.trial_version == jm_ota_app_identity.app_version && g_motor_info_storage.inited &&
         (g_motor_info_storage.last_load_status == MOTOR_INFO_STORAGE_OK ||
          g_motor_info_storage.last_load_status == MOTOR_INFO_STORAGE_NO_DATA)) {
         handoff(JM_OTA_MAIL_CONFIRM, boot_info.node);

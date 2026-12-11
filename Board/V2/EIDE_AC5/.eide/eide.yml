@@ -46,6 +46,7 @@ virtualFolder:
         - path: ../../../User/Protocol/packer_parser/packer_parser.c
         - path: ../../../User/Protocol/joint_proto/jm_proto_uart.c
         - path: ../../../User/Protocol/joint_proto/jm_proto_can.c
+        - path: ../../../User/Protocol/joint_proto/jm_ota_app.c
         - path: ../../../User/Protocol/joint_proto/jm_proto.c
         - path: ../../../User/Protocol/joint_proto/jm_proto_ops.c
       folders: []
@@ -322,3 +323,92 @@ targets:
         speed: "1000000"
         targetName: stm32g474cetx
     uploader: pyOCD
+  V2_AC5_OTA:
+    cppPreprocessAttrs:
+      defineList:
+        - USE_HAL_DRIVER
+        - STM32G474xx
+        - JM_BOARD_V2
+        - JM_OTA_CE
+        - JM_OTA_BOARD_NUMBER=2
+        - USER_VECT_TAB_ADDRESS
+        - VECT_TAB_OFFSET=0x8000U
+      incList:
+        - .
+        - ../Core/Inc
+        - ../Drivers/STM32G4xx_HAL_Driver/Inc
+        - ../Drivers/STM32G4xx_HAL_Driver/Inc/Legacy
+        - ../Middlewares/Third_Party/FreeRTOS/Source/include
+        - ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS
+        - ../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F
+        - ../Drivers/CMSIS/Device/ST/STM32G4xx/Include
+        - ../Drivers/CMSIS/Include
+        - ../Middlewares/ST/ARM/DSP/Inc
+        - ../../../User/AppEntry
+        - ../../../User/AppServices/FaultManager
+        - ../../../User/AppServices/LEDManager
+        - ../../../User/AppServices/ParamService
+        - ../../../User/AppServices/StateMachine
+        - ../../../User/AppServices/ThreadManager
+        - ../../../User/Common
+        - ../../../User/Config
+        - ../../../User/DataHub
+        - ../../../User/Devices
+        - ../../../User/Driver
+        - ../../../User/MotorAlgorithms
+        - ../../../User/MotorCalibration
+        - ../../../User/Protocol
+        - ../../../User/Protocol/packer_parser
+        - ../../../User/Protocol/joint_proto
+        - ../../../User/MotorControl/Modes
+        - ../../../User/MotorControl/ControlProcess
+        - ../../../User/MotorControl/CascadeControl
+        - ../../../User/MotorControl/PidManager
+        - ../MDK-ARM/RTE/_JointMotorApp
+      libList: []
+    excludeList: []
+    settings:
+      debugger: cortex-debug
+    toolchain: AC5
+    toolchainConfigMap:
+      AC5:
+        archExtensions: ""
+        cpuType: Cortex-M4
+        floatingPointHardware: single
+        options:
+          version: 4
+          afterBuildTasks:
+            - name: Sign the CE OTA package
+              abortAfterFailed: true
+              command: python "${ProjectRoot}/pack_ota.py" "${ExecutableName}"
+          asm-compiler: {}
+          beforeBuildTasks:
+            - name: Increment the APP release version
+              abortAfterFailed: true
+              command: python "${ProjectRoot}/../../../User/Tools/scripts/incr_build.py"
+          c/cpp-compiler:
+            CXX_FLAGS: --diag_suppress=1 --diag_suppress=1295
+            C_FLAGS: --diag_suppress=1 --diag_suppress=1295
+            c99-mode: true
+            one-elf-section-per-function: true
+            optimization: level-2
+            optimize-for-time: true
+            warnings: all-warnings
+          global:
+            output-debug-info: enable
+            use-microLIB: true
+          linker:
+            $outputTaskExcludes:
+              - .s19
+            output-format: elf
+        scatterFilePath: ../MDK-ARM/stm32g474xx_ota_flash.sct
+        storageLayout:
+          RAM: []
+          ROM: []
+        useCustomScatterFile: true
+    uploadConfigMap:
+      Custom:
+        bin: ""
+        commandLine: python "${ProjectRoot}/pack_ota.py" "${ExecutableName}" --show
+        eraseChipCommand: ""
+    uploader: Custom

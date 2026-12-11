@@ -34,6 +34,9 @@
 #include <math.h> /* isfinite: 0xA3 缓启动配置值校验 */
 
 #include "jm_proto_ops.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#endif
 #include "runtime_param.h"      /* usr, motor_state_t, motor_param_t, M1 */
 #if JM_DEBUG_DWT_ISR_TRACE
 #include "dev_dwt_counter.h"
@@ -2298,8 +2301,13 @@ static jm_err_e app_param_write_bulk(uint16_t start_id, uint16_t count,
 /** @brief 读取硬件版本、固件版本和 96 位 MCU UID。 */
 static jm_err_e app_get_dev_info(uint32_t *hw_ver, uint32_t *fw_ver, uint8_t uid[12])
 {
+#if defined(JM_OTA_CE)
+	*hw_ver = jm_ota_app_identity.hardware_version;
+	*fw_ver = jm_ota_app_identity.app_version;
+#else
 	*hw_ver = JM_VER_PACK(HW_VERSION_MAJOR, HW_VERSION_MINOR, HW_VERSION_PATCH, HW_VERSION_BUILD);
 	*fw_ver = JM_VER_PACK(APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_VERSION_PATCH, APP_VERSION_BUILD);
+#endif
 	memcpy(uid, usr.sys.info.device_uid, sizeof(usr.sys.info.device_uid));
 	return JM_ERR_OK;
 }

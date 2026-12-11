@@ -5,6 +5,17 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+typedef struct {
+    uint8_t tag[8];
+    uint32_t app_version;
+    uint32_t hardware_version;
+    uint16_t config_schema;
+    uint8_t board;
+    uint8_t layout;
+} jm_ota_app_identity_t;
+
+extern const jm_ota_app_identity_t jm_ota_app_identity;
+
 void jm_ota_app_init(void);
 bool jm_ota_app_available(void);
 bool jm_ota_app_holding(void);

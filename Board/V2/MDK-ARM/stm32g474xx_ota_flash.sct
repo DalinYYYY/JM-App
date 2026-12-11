@@ -1,0 +1,19 @@
+/* STM32G474CE V2 OTA APP. Keep this single Flash load range in slot A. */
+LR_IROM1 0x08008000 0x00037800 {
+  ER_IROM1 0x08008000 0x00037800 {
+    *.o (RESET, +First)
+    *(InRoot$$Sections)
+    .ANY (+XO)
+    .ANY (+RO)
+  }
+
+  ; Leave 0x20017F80 .. 0x20017FFF for the Boot/APP mailbox.
+  RW_IRAM1 0x20000000 0x00017F80 {
+    .ANY (+RW +ZI)
+  }
+
+  RW_CCMRAM 0x10000000 0x00008000 {
+    *(.ccm_observer)
+    .ANY (+ZI)
+  }
+}
