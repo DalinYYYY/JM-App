@@ -215,23 +215,22 @@ static uint32_t dev_mt6835_get_raw(struct dev_mt6835 *pobj)
 	if (status != DRV_EOK)
 	{
 		pobj->read_error_count++;
+		if (pobj->consec_error_count < 0xFFFFu)
+			pobj->consec_error_count++;
 		return pobj->raw; /* 传输失败保留上一有效角度 */
 	}
 
+	pobj->consec_error_count = 0u;
 	/* 21bit 角度拼接 (手册权威公式) */
 	uint32_t raw = ((uint32_t)rx[2] << 13)
 	             | ((uint32_t)rx[3] << 5)
 	             | ((uint32_t)rx[4] >> 3);
 	pobj->raw = raw & MT6835_ANGLE_MASK;
-
-	if (pobj->running_dir < 0) /* 反向: -1/1 约定, <0 表示反向 */
-	{
-		pobj->raw = MT6835_ANGLE_MASK - pobj->raw;
-	}
+	/* raw 始终保留芯片原始计数；零位标定和 get_raw_deg 不含方向补偿。 */
 	return pobj->raw;
 }
 
-/* 由 21bit 原始值算机械角度, 去偏移并归一化到 [0,360) */
+/* 由 21bit 原始值算机械角度: 去偏移 → 方向补偿 → 归一化到 [0,360) */
 static float dev_mt6835_get_machAngle(struct dev_mt6835 *pobj)
 {
 	float angle_org = (float)pobj->raw * MT6835_RAW_TO_DEG;
@@ -239,7 +238,21 @@ static float dev_mt6835_get_machAngle(struct dev_mt6835 *pobj)
 
 	pobj->mech_angle_org = angle_org;
 	pobj->mech_angle_remove_off = angle;
-	pobj->mechanical_angle = (angle >= 0.0F) ? angle : (angle + 360.0F);
+	/* enc_offset 的配置范围为 [-360,360]，一次折返即可归一化。
+	 * 先减原始零位，再反转相对角度，保证两个方向的对齐位置都为 0。
+	 * 若先反转 raw 再减 offset，反向时会额外引入 -2*offset 的机械角误差。 */
+	if (angle < 0.0F)
+		angle += 360.0F;
+	if (angle >= 360.0F)
+		angle -= 360.0F;
+
+	if (pobj->running_dir < 0)
+	{
+		angle = 360.0F - angle;
+		if (angle >= 360.0F)
+			angle -= 360.0F;
+	}
+	pobj->mechanical_angle = angle;
 	return pobj->mechanical_angle;
 }
 

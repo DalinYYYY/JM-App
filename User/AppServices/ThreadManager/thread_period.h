@@ -15,6 +15,11 @@
  */
 #ifndef _THREAD_PERIOD_H_
 #define _THREAD_PERIOD_H_
+/**
+ * @brief 周期刷新电源、温度和慢速故障检测。
+ * @param argument : RTOS 线程入口参数；当前实现未使用。
+ * @note 常驻线程入口，不返回；周期和优先级由 thread_config.h 配置。
+ */
 void period_thread(void const * argument);
 
 

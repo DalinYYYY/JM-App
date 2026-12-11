@@ -94,13 +94,17 @@ extern "C"
 #endif
 
 	/* ===== motor_info EEPROM 存储地址定义 =====
-	 * 片外 AT24C16(2KB) 与 Flash 双备份，上电优先从 EEPROM 加载。
-	 * 布局(v2)：EEPROM 地址 0 起整块存 motor_info(1024B)，无独立 magic。
-	 * magic 内嵌于 ParamHeader.reserved[0](入 CRC 覆盖区)，加载时据此区分
-	 * 空片(全 0xFF)与已写入数据。旧"独立 magic+4B 偏移"布局数据在新布局
-	 * 下校验不过，上电自动走默认重建路径(等效格式化)。*/
+	 * 片外 MB85RC16/AT24C16(2KB) A/B 双槽事务存储：
+	 *   槽 A: [0x0000, 0x0400) 1024B
+	 *   槽 B: [0x0400, 0x0800) 1024B
+	 * 每次固化轮换写入非活动槽，写入并回读校验通过后才切槽，断电/写失败时旧槽完好。
+	 * magic 内嵌于 ParamHeader.reserved[0]，槽序号内嵌于 ParamHeader.reserved[1](均入 CRC 覆盖区)；
+	 * 兼容旧单槽数据(reserved[1]==0)。容量不足 2KB 时自动退化为单槽 [0, 1024)。*/
 	#ifndef MOTORINFO_EEPROM_START_ADDR
-	#define MOTORINFO_EEPROM_START_ADDR 0x0000U /* EEPROM 起始地址 */
+	#define MOTORINFO_EEPROM_START_ADDR 0x0000U /* EEPROM 槽 A 起始地址 */
+	#endif
+	#ifndef MOTORINFO_EEPROM_SLOT_B_ADDR
+	#define MOTORINFO_EEPROM_SLOT_B_ADDR (MOTORINFO_EEPROM_START_ADDR + PARAM_AREA_SIZE) /* EEPROM 槽 B 起始地址 */
 	#endif
 	#ifndef MOTORINFO_EEPROM_MAGIC
 	#define MOTORINFO_EEPROM_MAGIC 0x4D4F5443u /* "MOTC" 内嵌于 header.reserved[0] */
@@ -143,7 +147,8 @@ extern "C"
 		/* 详细 EEPROM 错误码(供 0xEA 应答区分 EEPROM 写/校验失败) */
 		MOTOR_INFO_STORAGE_ERR_EEPROM_WRITE = -7,  /* EEPROM 写入失败 */
 		MOTOR_INFO_STORAGE_ERR_EEPROM_VERIFY = -8, /* EEPROM 回读校验失败 */
-		/* 强制枚举底层为 int32: AC5 按值域(-8~3)选 int8, 而本枚举还承载
+		MOTOR_INFO_STORAGE_ERR_EEPROM_READ = -9,   /* EEPROM 未就绪或总线读取失败 */
+		/* 强制枚举底层为 int32: AC5 按值域(-9~3)选 int8, 而本枚举还承载
 		 * motor_info_validate 透传的 param_id(1~222), >127 时 int8 截断为负值
 		 * 落入 0x08 兜底(219→-37)。此成员不参与任何逻辑判断 */
 		MOTOR_INFO_STORAGE_FORCE_INT32 = 0x7FFFFFFF
@@ -164,7 +169,6 @@ extern "C"
 		motor_info_storage_status_t (*load)(struct motor_info_storage *pobj, motor_info_t *cfg); /* 从 Flash 加载 */
 		motor_info_storage_status_t (*save)(struct motor_info_storage *pobj, const motor_info_t *cfg,
 		                                    uint32_t flags);                                     /* 保存: flags 见 MOTORINFO_SAVE_FLAG_* */
-		void (*deinit)(struct motor_info_storage *pobj);                                         /* 反初始化 */
 	} motor_info_storage_ops_t;
 
 	/**
@@ -179,18 +183,20 @@ extern "C"
 		dev_flash_t flash_dev;
 
 #if defined(USE_DEV_EEPROM)
-		/* 组合子设备（可选）：片外 EEPROM(AT24C16) 双备份。
-		 * 由外部(如 user_interface.c)在 motor_info_storage_init 之前赋值，
-		 * 上电优先从 EEPROM 加载，save 时 Flash+EEPROM 双写。 */
+		/* 组合子设备（可选）：片外 EEPROM/FRAM(MB85RC16/AT24C16) A/B 双槽主存储。
+		 * 由外部(如 user_interface.c)在 motor_info_storage_init 之前赋值。 */
 		dev_eeprom_t *eeprom_dev;
+		int8_t eeprom_active_slot;  /* -1=无有效槽, 0=槽A(0x0000), 1=槽B(0x0400) */
+		uint32_t eeprom_active_seq; /* 当前有效槽的递增序号(对应 header.reserved[1]) */
 #endif
 
 		/* 全局唯一 motor_info 实例（外部经 get 方法取句柄） */
 		motor_info_t motor_info;
 
 		/* 状态标志 */
-		bool inited;            /* Flash 存储服务初始化完成 */
-		bool motor_info_loaded; /* motor_info 已加载默认+Flash+profile */
+		bool inited;                                  /* 存储服务初始化完成 */
+		bool motor_info_loaded;                       /* motor_info 已加载默认+存储+profile */
+		motor_info_storage_status_t last_load_status; /* 最近一次上电加载结果(供调试排查) */
 
 		/* 方法表指针（指向共享 static const ops，构造时装配） */
 		const motor_info_storage_ops_t *ops;
@@ -218,14 +224,6 @@ extern "C"
  */
 	motor_info_storage_status_t motor_info_storage_init(void);
 
-	/**
- * @brief  反初始化 motor_info 存储设备对象（包装 ops->deinit）
- * @details 清零内部状态标志，下一次 init 可重新加载。
- *          不释放资源（无动态内存），不擦除 Flash。
- * @note   调用后 get/load/save 不得再调用（行为未定义）。
- */
-	void motor_info_storage_deinit(void);
-
 	/* ===== 对外包装函数（包装 ops 方法，集中处理 pobj/ops 检查） ===== */
 
 	/**
@@ -237,19 +235,8 @@ extern "C"
  */
 	motor_info_t *motor_info_storage_get(void);
 
-	/**
- * @brief  从 Flash 加载 motor_info 配置（包装 ops->load，覆盖传入 cfg）
- * @param  cfg  目标参数区指针（成功时整块覆盖 1024B）
- * @return MOTOR_INFO_STORAGE_OK            加载成功且校验通过;
- *         MOTOR_INFO_STORAGE_NO_DATA       Flash 无有效数据(首次上电);
- *         MOTOR_INFO_STORAGE_CRC_FAIL      CRC 校验失败;
- *         MOTOR_INFO_STORAGE_RANGE_FAIL    字段范围校验失败;
- *         MOTOR_INFO_STORAGE_ERR_ARG       cfg 为空;
- *         MOTOR_INFO_STORAGE_ERR_FLASH     Flash 读取失败;
- *         MOTOR_INFO_STORAGE_ERR_INIT      服务未初始化.
- * @note   不阻塞（Flash 读取无擦写）。可在主线程/通信线程调用。
- */
-	motor_info_storage_status_t motor_info_storage_load(motor_info_t *cfg);
+	/** @brief 累计电机 RUN/CALIB 工作时间；不主动写入存储。 */
+	void motor_info_storage_poll_runtime(uint32_t now_ms, bool running);
 
 	/**
  * @brief  将 motor_info 配置保存到 EEPROM/Flash（包装 ops->save）
@@ -266,6 +253,11 @@ extern "C"
  *         严禁在 ISR / 电流环 / 控制环调用。仅写 EEPROM 时延时可忽略。
  */
 	motor_info_storage_status_t motor_info_storage_save(const motor_info_t *cfg, uint32_t flags);
+
+#if defined(USE_DEV_EEPROM)
+	/** @brief 显式全片擦除(0xED)后重置 A/B 双槽活动状态，使下次固化从槽 A 起步。 */
+	void motor_info_storage_on_eeprom_erased(void);
+#endif
 
 #ifdef __cplusplus
 }

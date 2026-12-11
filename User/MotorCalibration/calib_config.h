@@ -1,3 +1,7 @@
+/**
+ * @file calib_config.h
+ * @brief 标定方法开关、时序和判据的编译期配置。
+ */
 #ifndef __CALIB_CONFIG_H__
 #define __CALIB_CONFIG_H__
 
@@ -12,6 +16,16 @@
 
 #define CALIB_TICKS_PER_SEC 10000.0f
 
+/* 临时 R/L 假标定：1=回填 motor_profile.h 的 MOTOR_R/LD/LQ，不施加辨识激励；
+ * 0=恢复原有实测辨识。完成状态仅表示默认值回填成功，不代表实测通过。
+ * 同时禁止 L5.3 用压降拟合的斜率覆盖 R；固化仍由原有 0xEA 命令完成。 */
+#ifndef CALIB_CFG_L2_RL_USE_PROFILE
+#define CALIB_CFG_L2_RL_USE_PROFILE 1
+#endif
+#if (CALIB_CFG_L2_RL_USE_PROFILE != 0) && (CALIB_CFG_L2_RL_USE_PROFILE != 1)
+#error "CALIB_CFG_L2_RL_USE_PROFILE must be 0 or 1"
+#endif
+
 /* 电机分档识别阈值（与电机型号无关的通用阈值）*/
 #define CALIB_LOW_R_THRESHOLD 0.5f
 
@@ -21,38 +35,59 @@
 /* 标定施加电压幅值上限(√(ud²+uq²))，与电机型号无关 */
 #define CALIB_CFG_MAX_VOLTAGE_MAG_V 7.0f
 
-/* 全局超时(s)，与电机型号无关。
- * 注: L5.1 齿槽扫描(正反各~3.2圈)全程约 40s, 兜底上限放宽至 120s;
- *     其余标定级均在 30s 内完成, 卡死场景仅延迟报错不影响功能 */
+/* 常规标定全局兜底 120s；L5.1 爬行/静态由管理器分别使用 300s/900s。
+ * 静态另有逐点超时，持续卡转和限流会提前停止。 */
 #define CALIB_CFG_GLOBAL_TIMEOUT_S     120.0f
 #define CALIB_CFG_GLOBAL_TIMEOUT_TICKS (uint32_t)(CALIB_CFG_GLOBAL_TIMEOUT_S * CALIB_TICKS_PER_SEC)
 
 /* ===================== L1 驱动硬件底层参数（与电机无关）===================== */
 #define CALIB_CFG_L1_ADC_OFFSET_SAMPLES 1000
-#define CALIB_CFG_L1_VBUS_SAMPLE_COUNT  500
 
 /* ===================== L2 采样次数（与电机无关）===================== */
 #define CALIB_CFG_L2_R_SAMPLE_COUNT    500
-#define CALIB_CFG_L2_LD_SAMPLE_COUNT   30
-#define CALIB_CFG_L2_LD_SKIP_TICKS     2u
-#define CALIB_CFG_L2_LQ_SAMPLE_COUNT   30
-#define CALIB_CFG_L2_LQ_SKIP_TICKS     2u
-#define CALIB_CFG_L2_FLUX_SAMPLE_COUNT 200
+#define CALIB_CFG_L2_FLUX_SAMPLE_COUNT 5000 /* 10kHz 下至少 0.5s，避免仅取 20ms 局部波形 */
+
+/* 普通阻值电机 Ld/Lq：固定角度对齐后，高频正弦整周期同步采样。
+ * 12 拍/周期在 10kHz 下为 833Hz；幅值辨识不使用采样链的相位延迟估计。 */
+#define CALIB_CFG_L2_L_PERIOD_TICKS       12u
+#define CALIB_CFG_L2_L_WARMUP_CYCLES      32u
+#define CALIB_CFG_L2_L_BLOCK_CYCLES       64u
+#define CALIB_CFG_L2_L_BLOCK_COUNT        4u
+#define CALIB_CFG_L2_LD_SAMPLE_COUNT      (CALIB_CFG_L2_L_PERIOD_TICKS * CALIB_CFG_L2_L_BLOCK_CYCLES * CALIB_CFG_L2_L_BLOCK_COUNT)
+#define CALIB_CFG_L2_LQ_SAMPLE_COUNT      CALIB_CFG_L2_LD_SAMPLE_COUNT
+#define CALIB_CFG_L2_L_RAMP_S             0.2f
+#define CALIB_CFG_L2_L_ALIGN_MIN_S        0.5f
+#define CALIB_CFG_L2_L_ALIGN_MAX_S        2.0f
+#define CALIB_CFG_L2_L_STILL_S            0.2f
+#define CALIB_CFG_L2_L_MOTION_WINDOW_S    0.01f
+#define CALIB_CFG_L2_L_STILL_DEG          0.05f
+#define CALIB_CFG_L2_L_MAX_TRAVEL_ELE_RAD 0.06f
+#define CALIB_CFG_L2_L_MIN_AC_CURRENT_A   0.02f
+#define CALIB_CFG_L2_L_NOISE_RATIO_MAX    0.05f
+#define CALIB_CFG_L2_L_BLOCK_SPREAD_MAX   0.20f
 
 /* ===================== L2 死区压降估计（与电机无关的保守值）===================== */
 #define CALIB_CFG_L2_R_V_DT_ESTIMATE_V 0.5f
 
 /* ===================== L2 flux 稳速判断（与电机无关）===================== */
-#define CALIB_CFG_L2_FLUX_SPEED_STABLE_WINDOW 50u
+#define CALIB_CFG_L2_FLUX_SPEED_STABLE_WINDOW 1000u /* 10kHz 下连续稳速 100ms */
 #define CALIB_CFG_L2_FLUX_SPEED_STABLE_RATIO  0.05f
 #define CALIB_CFG_L2_FLUX_OMEGA_E_MIN_RAD_S   5.0f
 #define CALIB_CFG_L2_FLUX_SPIN_TIME_S         2.0f
+#define CALIB_CFG_L2_FLUX_MAX_TIME_S          8.0f
+#define CALIB_CFG_L2_FLUX_MIN_ELE_CYCLES      2.0f
+#define CALIB_CFG_L2_FLUX_STD_RATIO_MAX       0.10f
+#define CALIB_CFG_L2_FLUX_D_AXIS_RATIO_MAX    0.25f /* 大 d 轴反电势提示电角度/零位不一致 */
+#define CALIB_CFG_L2_FLUX_SALIENCY_ERR_MAX    0.01f /* |Ld-Lq|*Ipeak / flux 的保守误差界 */
+#define CALIB_CFG_L2_FLUX_CURLOOP_BW_HZ      500.0f
+#define CALIB_CFG_L2_FLUX_SPEEDLOOP_BW_HZ    10.0f
+#define CALIB_CFG_L2_FLUX_SPEED_RAMP_S       0.75f
+#define CALIB_CFG_L2_FLUX_CURRENT_RAMP_S     0.05f
 
 /* ===================== 交流注入采样次数（与电机无关）===================== */
 /* 平均周期数: 噪声按 √N 压缩。5 周期(旧值)对 Ld 小信号方差抑制不足,
  * 提升到 20 周期(约 0.13s @153Hz), 方差再降 2 倍 */
 #define CALIB_CFG_AC_INJECT_CYCLES       20u
-#define CALIB_CFG_AC_INJECT_SAMPLE_COUNT 200
 
 /* ===================== L2 相序/极对数时间（与电机无关）===================== */
 #define CALIB_CFG_L2_PHASE_SEQ_ALIGN_S      1.0f
@@ -62,23 +97,48 @@
 #define CALIB_CFG_L2_POLE_PAIRS_ELE_FREQ_HZ 2.0f
 
 /* ===================== L5.1 齿槽转矩扫描（与电机无关）===================== */
-/* 原理: 强制电角度匀速递增开环同步拖动(calib_hw_enter 会话), 恒 uq 电压下
- * iq(θm) 即齿槽+摩擦力矩曲线; 正反双程 bin 累加取平均自动抵消库仑摩擦。 */
-#define CALIB_CFG_L5_COG_SPEED_RAD_S  1.0f    /* 拖动机械角速度(恒速) */
-#define CALIB_CFG_L5_COG_HOLD_CURRENT 0.15f   /* 拖动保持电流估计(A, 克服摩擦+齿槽峰值) */
-#define CALIB_CFG_L5_COG_VOLTAGE_MUL  2.0f    /* 拖动电压裕度系数(uq=R·I·本系数+ωe·ψ) */
-#define CALIB_CFG_L5_COG_ROUND_SCAN   2.0f    /* 每方向采集圈数 */
-#define CALIB_CFG_L5_COG_ROUND_SKIP   1.2f    /* 起步/换向过渡圈数(不累计) */
-#define CALIB_CFG_L5_COG_SLIP_RATIO   0.25f   /* 失步判定: |ω实际|<命令×本系数
-                                                 * (开环拖动在齿槽峰处速度自然跌落,
-                                                 *  阈值过严会误判, 0.5 实测误报) */
-#define CALIB_CFG_L5_COG_SLIP_TICKS   6000u   /* 失步持续时间(6000 tick=0.6s) */
+/* 三种方法均以真实转子角闭合 dq 电流环；表统一对应机械角 bin 中心。 */
+/* 静态逐点法暂不使用，默认裁剪；置 1 或编译参数 -D...=1 恢复 method=2。 */
+#ifndef CALIB_CFG_L5_COG_STATIC_ENABLE
+#define CALIB_CFG_L5_COG_STATIC_ENABLE 0
+#endif
+#if (CALIB_CFG_L5_COG_STATIC_ENABLE != 0) && (CALIB_CFG_L5_COG_STATIC_ENABLE != 1)
+#error "CALIB_CFG_L5_COG_STATIC_ENABLE must be 0 or 1"
+#endif
+#define CALIB_CFG_L5_COG_SPEED_RAD_S  0.5f    /* method=3 降低空间谐波对应的时间频率 */
+#define CALIB_CFG_L5_COG_CRAWL_RAD_S  0.25f   /* method=1 位置轨迹速度 */
+#define CALIB_CFG_L5_COG_ACCEL_RAD_S2 2.0f
+#define CALIB_CFG_L5_COG_CURRENT_BW_HZ 500.0f
+#define CALIB_CFG_L5_COG_VELOCITY_BW_HZ 15.0f
+#define CALIB_CFG_L5_COG_CRAWL_VELOCITY_BW_HZ 15.0f /* 本地角增量测速，增加越过齿槽峰时的阻尼 */
+#define CALIB_CFG_L5_COG_CRAWL_POSITION_BW_HZ 1.0f /* 位置带宽不超过临时速度环的 1/5 */
+#define CALIB_CFG_L5_COG_LOCAL_VEL_TAU_S 0.005f /* 两种动态法的同帧角增量测速，避免依赖运行期 PLL */
+#define CALIB_CFG_L5_COG_OUTER_DT_S   0.0005f /* 速度/位置环 2kHz */
+#define CALIB_CFG_L5_COG_ROUND_SCAN   3.0f    /* 每方向采集圈数 */
+#define CALIB_CFG_L5_COG_ROUND_SKIP   0.5f    /* 起步/换向过渡圈数(不累计) */
+#define CALIB_CFG_L5_COG_STABLE_S     0.1f
+#define CALIB_CFG_L5_COG_STABLE_RATIO 0.35f
+#define CALIB_CFG_L5_COG_CRAWL_STABLE_RATIO 0.80f /* V1低速反馈抖动时，位置爬行允许更宽速度窗 */
+#define CALIB_CFG_L5_COG_SPEED_FILTER_TAU_S 0.02f /* 稳速判据低通时间常数，抑制 V1 速度反馈尖峰 */
+#define CALIB_CFG_L5_COG_START_TIMEOUT_S 10.0f /* 0.5 rad/s 过渡半圈约 6.3s */
+#define CALIB_CFG_L5_COG_CRAWL_START_TIMEOUT_S 15.0f /* 位置爬行起步/换向稳速时间更宽 */
+#define CALIB_CFG_L5_COG_COAST_SPEED_RAD_S 0.15f /* 速度闭环撤 PWM 判据，避免噪声卡在收尾 */
+#define CALIB_CFG_L5_COG_CRAWL_COAST_SPEED_RAD_S 0.05f /* 位置爬行收尾仍保持低速门限 */
+#define CALIB_CFG_L5_COG_POINT_SETTLE_S 0.05f
+#define CALIB_CFG_L5_COG_POINT_SAMPLE_S 0.1f
+#define CALIB_CFG_L5_COG_POINT_SPEED_RAD_S 0.01f
+#define CALIB_CFG_L5_COG_POINT_ERR_BINS 0.25f
+#define CALIB_CFG_L5_COG_POINT_TIMEOUT_S 2.0f
+#define CALIB_CFG_L5_COG_CRAWL_TIMEOUT_S 300.0f
+#define CALIB_CFG_L5_COG_STATIC_TIMEOUT_S 900.0f
 #define CALIB_CFG_L5_COG_TABLE_MA_MAX 2000.0f /* 表幅值上限(mA), 超出判标定异常 */
 
 /* ===================== L3 编码器校准时间（与电机无关）===================== */
 #define CALIB_CFG_L3_ALIGN_TIME_S 2.0f
 #define CALIB_CFG_L3_SAMPLE_COUNT 100
 #define CALIB_CFG_L3_DIR_TIME_S   1.0f
+/* 仅 L3.1 低阻电机：按 R 增加等效电流，不放大原死区电压裕量。 */
+#define CALIB_CFG_L3_ZERO_CURRENT_BOOST_A 1.0f /* 另限峰值电流的 5% */
 
 /* ===================== 极对数通用范围（与电机型号无关）===================== */
 #define CALIB_CFG_R_MIN_OHM_SAFE 0.01f

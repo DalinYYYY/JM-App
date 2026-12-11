@@ -3,7 +3,7 @@
  * @brief       FOC 算法实现（Clarke / Park / 逆 Park / SVPWM）
  *
  * @details     全部函数运行在电流环 ISR 内，按执行时间优先实现：
- *              - sin/cos 按电角度缓存，同拍 park 与 inverse_park 只算一次
+ *              - sin/cos 按电角度缓存，采样角与补偿后的电压角分别刷新
  *                （见 foc_update_sincos）
  *              - SVPWM 中间量只用局部变量，仅回写外部消费的 ta/tb/tc
  *              - 三角系数编译期折叠，除法仅在过调制时执行
@@ -37,11 +37,11 @@
 #include <math.h>
 #endif
 
-/*
+/**
  * @brief 等幅值(2/3) Clarke 变换：Ia/Ib/Ic → Iα/Iβ
  * @param pobj foc结构体指针对象
  * @note  Iα = (2/3)·(Ia - (Ib+Ic)/2)，Iβ = (Ib-Ic)/√3
- *        不假设三相平衡，直接用三相值计算（平衡时 Iα 自然退化为 Ia）。
+ * 不假设三相平衡，直接用三相值计算（平衡时 Iα 自然退化为 Ia）。
  */
 static void clarke_transfer(struct foc *pobj)
 {
@@ -51,16 +51,16 @@ static void clarke_transfer(struct foc *pobj)
 	pobj->i_alphaBeta.beta = ONE_BY_SQRT3 * (pobj->current.ib - pobj->current.ic);
 }
 
-/*
+/**
  * @brief 按电角度刷新 sin/cos 缓存（同一角度则复用，省下一对三角函数）
  * @param pobj foc结构体指针对象
  * @param theta 当前电角度（弧度）
- * @note  电流环内 park 与 inverse_park 同拍同角度，后者命中缓存；
- *        标定路径（calib_hw_apply_voltage）不调 park 而强制改角度后单独调
- *        inverse_park，此时比较失配会正常重算，不会用到过期 sin/cos。
- *        theta 为 NaN 时比较恒假，走重算分支。
+ * @note  park 与 inverse_park 角度相同时复用；电压超前补偿后按新角度刷新。
+ * 标定路径（calib_hw_apply_voltage）不调 park 而强制改角度后单独调
+ * inverse_park，此时比较失配会正常重算，不会用到过期 sin/cos。
+ * theta 为 NaN 时比较恒假，走重算分支。
  * @warning 缓存不变式：foc_sin/foc_cos 必须始终对应 Theta。
- *          新增写 Theta 的代码须同步刷新这两个值（初值见 foc_init）。
+ * 新增写 Theta 的代码须同步刷新这两个值（初值见 foc_init）。
  */
 static inline void foc_update_sincos(struct foc *pobj, float theta)
 {
@@ -79,7 +79,7 @@ static inline void foc_update_sincos(struct foc *pobj, float theta)
 	pobj->Theta = theta;
 }
 
-/*
+/**
  * @brief Park 变换：Iα/Iβ → Id/Iq
  * @param pobj foc结构体指针对象
  * @note  Id = Iα·cosθ + Iβ·sinθ，Iq = -Iα·sinθ + Iβ·cosθ
@@ -112,14 +112,13 @@ static void park_transfer(struct foc *pobj)
 	pobj->calib_prev_iq = iq;
 }
 
-/*
+/**
  * @brief Park 逆变换：Ud/Uq → Uα/Uβ
  * @param pobj foc结构体指针对象
  * @note  Uα = Ud·cosθ - Uq·sinθ，Uβ = Ud·sinθ + Uq·cosθ
  */
-static void inverse_park_transfer(struct foc *pobj)
+void foc_inverse_park_at_angle(foc_t *pobj, float theta)
 {
-	float theta = pobj->ele_radian_callback();
 	float s, c, ud, uq;
 
 	foc_update_sincos(pobj, theta);
@@ -132,6 +131,18 @@ static void inverse_park_transfer(struct foc *pobj)
 	pobj->u_alphaBeta.beta = ud * s + uq * c;
 }
 
+/** @brief 默认逆 Park 使用回调角度，供标定及未补偿的调用方使用。 */
+static void inverse_park_transfer(struct foc *pobj)
+{
+	foc_inverse_park_at_angle(pobj, pobj->ele_radian_callback());
+}
+
+/**
+ * @brief 保存 d/q 电压指令，供逆 Park 和 SVPWM 使用。
+ * @param pobj : FOC 对象，调用方保证非空。
+ * @param ud : d 轴电压指令，归一化尺度由调用方保持与母线一致。
+ * @param uq : q 轴电压指令，与 ud 使用同一尺度。
+ */
 static void set_udq(struct foc *pobj, float ud, float uq)
 {
 	pobj->u_dq.d = ud;
@@ -141,7 +152,7 @@ static void set_udq(struct foc *pobj, float ud, float uq)
 /* 采样周期归一化为 1：ta/tb/tc 即占空比，乘 PWM 周期值得到 CCR */
 #define SVPWM_TS 1.0f
 
-/*
+/**
  * @brief 过调制钳位：两邻矢量作用时间之和超出采样周期时等比缩放
  * @param t_a [in,out] 第一个矢量作用时间
  * @param t_b [in,out] 第二个矢量作用时间
@@ -158,12 +169,12 @@ static inline void clamp_vector_time(float *t_a, float *t_b)
 	}
 }
 
-/*
+/**
  * @brief SVPWM 算法：Uα/Uβ → 三相占空比 ta/tb/tc
  * @param pobj foc结构体指针对象
  * @note  中间量（t0~t6 / 扇区判断量 / 扇区号）全工程仅本文件使用，
- *        故只用局部变量、不回写结构体，避免无用 RAM 访问；
- *        外部只消费 ta/tb/tc（current_loop / motor_observer / calib_hw / motor_loop）。
+ * 故只用局部变量、不回写结构体，避免无用 RAM 访问；
+ * 外部只消费 ta/tb/tc（current_loop / motor_observer / calib_hw / motor_loop）。
  */
 static void foc_svpwm(struct foc *pobj)
 {

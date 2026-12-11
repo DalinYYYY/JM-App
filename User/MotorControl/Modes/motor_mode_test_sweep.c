@@ -2,14 +2,16 @@
  * @file motor_mode_test_sweep.c
  * @brief 逐点正弦扫频：线性/对数/1Hz步进频点、32位NCO和测量段标记
  */
+#include "jm_cmd_def.h" /* JM_ENABLE_BODE_SWEEP 编译裁剪开关 */
+#if (JM_ENABLE_BODE_SWEEP == 1)
+
 #include "motor_mode.h"
 
 #include <math.h>
-#include <string.h>
+#include <stddef.h>
 
 #include "motor_observer.h" /* motor_observer_trace_set_rate */
 
-#define MOTOR_SWEEP_MAX_POINTS       1024u
 #define MOTOR_SWEEP_SETTLE_CYCLES     3u
 #define MOTOR_SWEEP_MEASURE_CYCLES    8u
 #define MOTOR_SWEEP_MEASURE_MAX_S     2.0f
@@ -20,6 +22,7 @@
 #define MOTOR_SWEEP_TRACE_POINT_START 0x10u
 #define MOTOR_SWEEP_TRACE_POINT_END   0x20u
 
+/** @brief 将 mHz 频率换算为控制拍数，四舍五入且至少一拍。 */
 static uint32_t sweep_period_ticks(float control_hz, uint32_t freq_mhz)
 {
 	float freq = (float)freq_mhz * 0.001f;
@@ -30,6 +33,7 @@ static uint32_t sweep_period_ticks(float control_hz, uint32_t freq_mhz)
 	return (ticks == 0u) ? 1u : ticks;
 }
 
+/** @brief 按频率选择一至八个整测量周期，限制单点采样耗时。 */
 static uint32_t sweep_measure_cycles(uint32_t freq_mhz)
 {
 	/* 自适应测量周期: 低频单周期(缩短单点耗时), 频率升高逐渐过渡到8周期。
@@ -44,18 +48,18 @@ static uint32_t sweep_measure_cycles(uint32_t freq_mhz)
 	return cycles;
 }
 
+/** @brief 装载指定扫频点的相位和时序，并调整该点 TRACE 采样率。 */
 static void sweep_load_point(motor_ctrl_t *ctrl, uint16_t point)
 {
 	float control_hz = 1.0f / ctrl->dt;
-	uint32_t period = sweep_period_ticks(control_hz,
-		ctrl->sweep_freq_mhz_table[point]);
+	const motor_sweep_point_t *plan = &ctrl->sweep_points[point];
+	uint32_t period = sweep_period_ticks(control_hz, plan->freq_mhz);
 	uint32_t rate;
 	ctrl->sweep_point = point;
 	ctrl->sweep_phase_acc = 0u;
-	ctrl->sweep_phase_inc = ctrl->sweep_phase_inc_table[point];
+	ctrl->sweep_phase_inc = plan->phase_inc;
 	ctrl->sweep_settle_ticks = MOTOR_SWEEP_SETTLE_CYCLES * period;
-	ctrl->sweep_measure_ticks = sweep_measure_cycles(
-		ctrl->sweep_freq_mhz_table[point]) * period;
+	ctrl->sweep_measure_ticks = sweep_measure_cycles(plan->freq_mhz) * period;
 	ctrl->sweep_state_ticks = 0u;
 	ctrl->sweep_state = MOTOR_SWEEP_STATE_SETTLE;
 	/* 逐频点钳制 TRACE 采样率: 低频点按 16*f 降到下限, 使写入速率匹配
@@ -64,7 +68,7 @@ static void sweep_load_point(motor_ctrl_t *ctrl, uint16_t point)
 	 * 即使排空速率被遥测/链路抖动拉低 20% 仍无溢出。SETTLE 段不写
 	 * 样本, 采样率切换期间缓冲内容不变, 包头 rate 由 observer 按频点
 	 * 记录值打包, 不受切换瞬间的全局值影响。 */
-	rate = ctrl->sweep_freq_mhz_table[point] * 16u / 1000u;
+	rate = plan->freq_mhz * 16u / 1000u;
 	if (rate < ctrl->sweep_trace_rate_min)
 		rate = ctrl->sweep_trace_rate_min;
 	if (rate > ctrl->sweep_trace_rate_start)
@@ -72,6 +76,7 @@ static void sweep_load_point(motor_ctrl_t *ctrl, uint16_t point)
 	(void)motor_observer_trace_set_rate(rate, control_hz);
 }
 
+/** @brief 按扫频模式量纲将无符号协议幅值解码为物理量。 */
 static float sweep_amp_from_raw(uint8_t test_mode, uint16_t amp_raw)
 {
 	/* 速度/位置参考类模式(3~5)量纲 0.01; 力矩/电流类(0/1/2/6)量纲 0.001 */
@@ -79,30 +84,34 @@ static float sweep_amp_from_raw(uint8_t test_mode, uint16_t amp_raw)
 		((float)amp_raw * 0.001f);
 }
 
+/** @brief 按扫频模式量纲将有符号协议偏置解码为物理量。 */
 static float sweep_bias_from_raw(uint8_t test_mode, int16_t bias_raw)
 {
 	return (test_mode >= 3u && test_mode <= 5u) ? ((float)bias_raw * 0.01f) :
 		((float)bias_raw * 0.001f);
 }
 
+/** @brief 按扫频模式检查幅值是否处于电流、力矩或速度数值上限内。 */
 static int sweep_amp_valid(const motor_ctrl_t *ctrl, uint8_t test_mode,
 	float amp)
 {
 	if (ctrl->param == NULL || amp <= 0.0f)
 		return 0;
 	if (test_mode == 0u)
-		return amp <= ctrl->param->motor_base.peak_torque;
+		return amp <= motor_mode_output_peak_torque(ctrl->param);
 	if (test_mode == 1u || test_mode == 2u || test_mode == 6u)
 		return amp <= ctrl->param->motor_base.peak_current;
 	/* mode 3~5(速度/位置参考)统一按最大转速数值限幅:
 	 * 位置正弦幅值(rad)换算速度峰值 2*pi*f*A 才受真实约束,
 	 * 数值上限只是粗防呆, 行程安全由用户保证 */
 	if (test_mode >= 3u && test_mode <= 5u)
-		return amp <= ctrl->param->motor_base.max_speed;
+		return amp <= motor_mode_output_max_speed(ctrl->param);
 	return 0;
 }
 
+/** @brief 扫频配置在通信线程调用，逐拍参考生成由 motor_ctrl_dispatch 调用。 */
 int motor_sweep_configure(motor_ctrl_t *ctrl, const motor_sweep_config_t *cfg,
+	motor_sweep_point_t *points,
 	uint32_t trace_rate_min, uint32_t trace_rate_start,
 	uint16_t *point_count, uint32_t *duration_x100)
 {
@@ -116,7 +125,7 @@ int motor_sweep_configure(motor_ctrl_t *ctrl, const motor_sweep_config_t *cfg,
 	uint16_t i;
 	uint64_t total_ticks = 0u;
 
-	if (ctrl == NULL || cfg == NULL || point_count == NULL ||
+	if (ctrl == NULL || cfg == NULL || points == NULL || point_count == NULL ||
 		duration_x100 == NULL || ctrl->param == NULL || ctrl->dt <= 0.0f)
 		return -1;
 	if (cfg->test_mode > 6u || cfg->sweep_mode > 2u || cfg->flags != 0u ||
@@ -130,10 +139,10 @@ int motor_sweep_configure(motor_ctrl_t *ctrl, const motor_sweep_config_t *cfg,
 	f_end = (float)cfg->f_end_x10 * 0.1f;
 	amp = sweep_amp_from_raw(cfg->test_mode, cfg->amp_raw);
 	bias = sweep_bias_from_raw(cfg->test_mode, cfg->bias_raw);
-	limit = (cfg->test_mode == 0u) ? ctrl->param->motor_base.peak_torque :
+	limit = (cfg->test_mode == 0u) ? motor_mode_output_peak_torque(ctrl->param) :
 		((cfg->test_mode <= 2u || cfg->test_mode == 6u) ?
 		ctrl->param->motor_base.peak_current :
-		ctrl->param->motor_base.max_speed);
+		motor_mode_output_max_speed(ctrl->param));
 	if (f_end > control_hz * 0.1f ||
 		!sweep_amp_valid(ctrl, cfg->test_mode, amp) ||
 		fabsf(bias) + amp > limit)
@@ -161,8 +170,6 @@ int motor_sweep_configure(motor_ctrl_t *ctrl, const motor_sweep_config_t *cfg,
 	if (count == 0u || count > MOTOR_SWEEP_MAX_POINTS)
 		return -1;
 
-	memset(ctrl->sweep_phase_inc_table, 0, sizeof(ctrl->sweep_phase_inc_table));
-	memset(ctrl->sweep_freq_mhz_table, 0, sizeof(ctrl->sweep_freq_mhz_table));
 	for (i = 0u; i < count; i++)
 	{
 		float f;
@@ -190,8 +197,8 @@ int motor_sweep_configure(motor_ctrl_t *ctrl, const motor_sweep_config_t *cfg,
 			1000.0 / 4294967296.0 + 0.5);
 		if (actual_mhz == 0u)
 			return -1;
-		ctrl->sweep_phase_inc_table[i] = phase_inc;
-		ctrl->sweep_freq_mhz_table[i] = actual_mhz;
+		points[i].phase_inc = phase_inc;
+		points[i].freq_mhz = actual_mhz;
 		period = sweep_period_ticks(control_hz, actual_mhz);
 		measure_cycles = sweep_measure_cycles(actual_mhz);
 		total_ticks += (uint64_t)(MOTOR_SWEEP_SETTLE_CYCLES + measure_cycles) *
@@ -204,6 +211,7 @@ int motor_sweep_configure(motor_ctrl_t *ctrl, const motor_sweep_config_t *cfg,
 	ctrl->sweep_mode = cfg->sweep_mode;
 	ctrl->sweep_session_id = cfg->session_id;
 	ctrl->sweep_point_count = count;
+	ctrl->sweep_points = points;
 	ctrl->sweep_amp = amp;
 	ctrl->sweep_bias = bias;
 	ctrl->sweep_total_ticks = (total_ticks > 0xFFFFFFFFu) ?
@@ -213,14 +221,15 @@ int motor_sweep_configure(motor_ctrl_t *ctrl, const motor_sweep_config_t *cfg,
 	ctrl->sweep_finish_pending = 0u;
 	ctrl->sweep_trace_rate_min = trace_rate_min;
 	ctrl->sweep_trace_rate_start = trace_rate_start;
-	ctrl->sweep_active = 1u;
 	sweep_load_point(ctrl, 0u);
+	ctrl->sweep_active = 1u;
 	*point_count = count;
 	*duration_x100 = (uint32_t)((double)total_ticks * 100.0 /
 		(double)control_hz + 0.5);
 	return 0;
 }
 
+/** @brief 终止当前扫频，复位扫频采样和状态标志。 */
 void motor_sweep_abort(motor_ctrl_t *ctrl)
 {
 	if (ctrl == NULL || ctrl->sweep_active == 0u)
@@ -237,17 +246,20 @@ void motor_sweep_abort(motor_ctrl_t *ctrl)
 	ctrl->ref.pos = 0.0f;
 }
 
+/** @brief 查询是否处于扫频稳定段或测量段。 */
 int motor_sweep_is_active(const motor_ctrl_t *ctrl)
 {
 	return (ctrl != NULL && ctrl->sweep_active != 0u) ? 1 : 0;
 }
 
+/** @brief 查询扫频是否已完成或被中止。 */
 int motor_sweep_is_complete(const motor_ctrl_t *ctrl)
 {
 	return (ctrl != NULL && (ctrl->sweep_state == MOTOR_SWEEP_STATE_DONE ||
 		ctrl->sweep_state == MOTOR_SWEEP_STATE_ABORTED)) ? 1 : 0;
 }
 
+/** @brief 推进逐点正弦扫频并标记稳定、测量和结束阶段。 */
 void motor_mode_test_sweep_run(motor_ctrl_t *ctrl)
 {
 	motor_ref_t *ref = &ctrl->ref;
@@ -307,8 +319,6 @@ void motor_mode_test_sweep_run(motor_ctrl_t *ctrl)
 	{
 		ctrl->sweep_trace_sample_enable = 1u;
 		ctrl->sweep_trace_point = ctrl->sweep_point;
-		ctrl->sweep_trace_phase_inc = ctrl->sweep_phase_inc;
-		ctrl->sweep_trace_freq_mhz = ctrl->sweep_freq_mhz_table[ctrl->sweep_point];
 		ctrl->sweep_trace_flags = MOTOR_SWEEP_TRACE_SWEEP;
 		if (ctrl->sweep_state_ticks == 0u)
 			ctrl->sweep_trace_flags |= MOTOR_SWEEP_TRACE_POINT_START;
@@ -336,3 +346,5 @@ void motor_mode_test_sweep_run(motor_ctrl_t *ctrl)
 		}
 	}
 }
+
+#endif /* JM_ENABLE_BODE_SWEEP */

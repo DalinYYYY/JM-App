@@ -17,12 +17,17 @@
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  */
 #include <string.h>
+#include "main.h" /* 故障详情读取的中断保护 */
 #include "jm_proto.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#include "jm_ota_wire.h"
+#endif
 #include "calib_mgr.h"
 #include "fault_manager.h" /* 0xAA/0xAB 故障诊断 + 0xB0 历史清除 */
 #include "motor_info_storage.h" /* g_motor_info_storage: 0xD0[25] 存储状态位图 */
 
-/* 组织应答: reply[0]=cmd, 其后拷贝 body(可空), 设置 reply_len */
+/** @brief 组织应答: reply[0]=cmd, 其后拷贝 body(可空), 设置 reply_len */
 static void reply_set(jm_proto_t *p, uint8_t cmd, const uint8_t *body, uint16_t body_len)
 {
 	if (body_len > JM_PAYLOAD_MAX)
@@ -47,8 +52,10 @@ static void reply_set(jm_proto_t *p, uint8_t cmd, const uint8_t *body, uint16_t 
 		} \
 	} while (0)
 
-/* 组织 NACK 应答: [0xFE][失败的cmd][err_code][seq] (4B 格式)
- * seq: 异步命令的序列号, 同步命令填 0 */
+/**
+ * @brief 组织 NACK 应答: [0xFE][失败的cmd][err_code][seq] (4B 格式)
+ * seq: 异步命令的序列号, 同步命令填 0
+ */
 static jm_err_e reply_nack(jm_proto_t *p, uint8_t cmd, jm_err_e err)
 {
 	uint8_t body[3] = {cmd, (uint8_t)err, 0u}; /* seq=0 (同步命令) */
@@ -56,14 +63,14 @@ static jm_err_e reply_nack(jm_proto_t *p, uint8_t cmd, jm_err_e err)
 	return err;
 }
 
-/* 组织最简 ACK: [cmd][状态/0] */
+/** @brief 组织最简 ACK: [cmd][状态/0] */
 static jm_err_e reply_ack(jm_proto_t *p, uint8_t cmd, uint8_t status)
 {
 	reply_set(p, cmd, &status, 1);
 	return JM_ERR_OK;
 }
 
-/* 把实时反馈打包成应答载荷(串口全精度 f32) */
+/** @brief 把实时反馈打包成应答载荷(串口全精度 f32) */
 static uint16_t pack_feedback(const jm_feedback_t *fb, uint8_t *o)
 {
 	uint16_t n = 0;
@@ -82,6 +89,7 @@ static uint16_t pack_feedback(const jm_feedback_t *fb, uint8_t *o)
 	return n; /* 22 字节 */
 }
 
+/** @brief 初始化协议实例 */
 void jm_proto_init(jm_proto_t *proto, const jm_proto_ops_t *ops, uint8_t motor_id)
 {
 	if (proto == NULL)
@@ -91,50 +99,10 @@ void jm_proto_init(jm_proto_t *proto, const jm_proto_ops_t *ops, uint8_t motor_i
 	memset(proto, 0, sizeof(*proto));
 	proto->ops = ops;
 	proto->motor_id = motor_id;
-	/* async_seq 初始为 0(同步命令); 首次 alloc 返回 1 */
-}
-
-/* ===================== 异步命令序列号机制 ===================== */
-jm_err_e jm_proto_reply_nack_async(jm_proto_t *p, uint8_t cmd, jm_err_e err, uint8_t seq)
-{
-	uint8_t body[3] = {cmd, (uint8_t)err, seq}; /* [orig_cmd][err_code][seq] */
-	reply_set(p, JM_CMD_NACK, body, sizeof(body));
-	return err;
-}
-
-jm_err_e jm_proto_reply_pending(jm_proto_t *p, uint8_t cmd, uint8_t seq)
-{
-	/* PENDING 即时应答 = NACK with err_code=PENDING + seq */
-	return jm_proto_reply_nack_async(p, cmd, JM_ERR_PENDING, seq);
-}
-
-jm_err_e jm_proto_reply_ack_async(jm_proto_t *p, uint8_t cmd, uint8_t status, uint8_t seq)
-{
-	/* 异步最终 ACK 载荷: [seq][status] (2B), 加上 reply[0]=cmd 共 3B
-	 * 与同步 ACK(2B: [cmd][status]) 区别: 多 1 字节 seq, 上位机据此匹配 PENDING */
-	uint8_t body[2] = {seq, status};
-	reply_set(p, cmd, body, sizeof(body));
-	return JM_ERR_OK;
-}
-
-uint8_t jm_proto_async_alloc_seq(jm_proto_t *proto)
-{
-	uint8_t seq;
-	if (proto == NULL)
-	{
-		return 0;
-	}
-	/* 1~255 循环递增; 0 保留给同步命令 */
-	seq = (uint8_t)(proto->async_seq + 1u);
-	if (seq == 0u)
-	{
-		seq = 1u;
-	}
-	proto->async_seq = seq;
-	return seq;
 }
 
 /* ---- 反馈查询类 0xC0~0xC8 ---- */
+/** @brief 读取标准反馈并按读命令序列化应答。 */
 static jm_err_e handle_read(jm_proto_t *p, uint8_t cmd)
 {
 	jm_feedback_t fb;
@@ -179,8 +147,7 @@ static jm_err_e handle_read(jm_proto_t *p, uint8_t cmd)
 		case JM_CMD_READ_BUS:
 			jm_wr_f32(&o[0], fb.vbus);
 			jm_wr_f32(&o[4], fb.ibus);
-			jm_wr_f32(&o[8], fb.vbus * fb.ibus);
-			n = 12;
+			n = 8; /* Classic CAN single frame; host computes signed Vbus * Ibus. */
 			break;
 		case JM_CMD_READ_TEMPERATURE:
 			jm_wr_f32(&o[0], fb.temp_fet);
@@ -205,6 +172,7 @@ static jm_err_e handle_read(jm_proto_t *p, uint8_t cmd)
 }
 
 /* ---- 参数读写类 0xE0~0xE5 ---- */
+/** @brief 校验参数命令载荷，调用单项或批量参数读写业务回调。 */
 static jm_err_e handle_param(jm_proto_t *p, uint8_t cmd, const uint8_t *pl, uint16_t len)
 {
 	const jm_proto_ops_t *ops = p->ops;
@@ -404,6 +372,7 @@ static jm_err_e handle_param(jm_proto_t *p, uint8_t cmd, const uint8_t *pl, uint
  * 协议层始终返回 28B 扩展格式; 老上位机读前 20B 即可, 后 8B 自动忽略。
  * JM_FEATURE_FLAGS_LO 在 jm_cmd_def.h 中根据 USE_CAN_FD_MODE 编译期决定,
  * 若板级未启用 FD, bit0(CAN_FD)=0, 上位机据此关闭 FD 模式适配。 */
+/** @brief 按设备信息、名称或心跳命令组织兼容应答。 */
 static jm_err_e handle_dev(jm_proto_t *p, uint8_t cmd)
 {
 	const jm_proto_ops_t *ops = p->ops;
@@ -443,6 +412,14 @@ static jm_err_e handle_dev(jm_proto_t *p, uint8_t cmd)
 #endif
 			o[26] = 0;
 			o[27] = 0;
+#if defined(JM_OTA_CE)
+			if (jm_ota_app_available())
+			{
+				o[24] |= 0x02u; /* feature_flags bit 9: CAN OTA. */
+				o[26] = JM_OTA_BOARD_NUMBER;
+				o[27] = JM_OTA_LAYOUT;
+			}
+#endif
 			reply_set(p, cmd, o, sizeof(o)); /* 始终 28B (向后兼容追加) */
 			return JM_ERR_OK;
 		}
@@ -475,6 +452,7 @@ static jm_err_e handle_dev(jm_proto_t *p, uint8_t cmd)
 }
 
 /* ---- 调试通道 0xC9: 通用 float[] 观测点, 无专用回调时回通用 ACK ---- */
+/** @brief 读取调试浮点通道并限制应答载荷长度。 */
 static jm_err_e handle_read_debug(jm_proto_t *p, uint8_t cmd)
 {
 	/* 无专用返回时按 CSV #88 约定回通用 ACK */
@@ -483,7 +461,7 @@ static jm_err_e handle_read_debug(jm_proto_t *p, uint8_t cmd)
 		return reply_ack(p, cmd, 0);
 	}
 	{
-		float dbg[16]; /* 容量 16; 若 JM_DBG_CH 增大需同步扩容 */
+		float dbg[32]; /* 与 JM_DBG_CH 同步；128B仍在协议载荷上限内。 */
 		uint8_t o[sizeof(dbg)];
 		uint8_t cnt = 0;
 		uint8_t cap = (uint8_t)(sizeof(dbg) / sizeof(float));
@@ -511,6 +489,7 @@ static jm_err_e handle_read_debug(jm_proto_t *p, uint8_t cmd)
 }
 
 /* ---- 主分发: 串口/CAN 解出 cmd+payload 后统一进这里 ---- */
+/** @brief 传输无关的命令分发(串口/CAN 解出 cmd+payload 后都调它) */
 jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payload, uint16_t len)
 {
 	if (proto == NULL)
@@ -518,6 +497,13 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 		return JM_ERR_STATE_DENY;
 	}
 	proto->reply_len = 0; /* 默认无应答 */
+
+#if defined(JM_OTA_CE)
+	if (jm_ota_app_holding() && cmd != JM_CMD_READ_DEV_INFO &&
+	    cmd != JM_CMD_READ_STATE && cmd != JM_CMD_HEARTBEAT &&
+	    cmd != JM_CMD_ESTOP && cmd != JM_CMD_DISABLE && cmd != JM_CMD_STOP && cmd != JM_CMD_IDLE)
+		return reply_nack(proto, cmd, JM_ERR_STATE_DENY);
+#endif
 
 	/* 软件复位 0x07: {magic:u32=0x5E7E7E5E} -> ACK, 随后延迟约 200ms 执行复位。
 	 * 回调内已安全停机; 魔数不匹配回 NACK(UNAUTHORIZED)。
@@ -580,15 +566,58 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 			return reply_nack(proto, cmd, JM_ERR_LENGTH);
 		return handle_read_debug(proto, cmd);
 	}
-	/* TEST_SWEEP_FREQ 0x76: 专用 ACK 与严格长度分支，避免通用 set_mode
-	 * 只能返回单字节状态而丢失 session/点数/时长。 */
-	if (cmd == JM_CMD_TEST_SWEEP_FREQ)
+	if (cmd == JM_CMD_POSITION_CONFIG)
+	{
+		uint8_t out[8];
+		jm_err_e e;
+		if (proto->ops == NULL || proto->ops->position_config == NULL)
+			return reply_nack(proto, cmd, JM_ERR_NOT_SUPPORTED);
+		e = proto->ops->position_config(payload, len, out);
+		if (e != JM_ERR_OK)
+			return reply_nack(proto, cmd, e);
+		reply_set(proto, cmd, out, sizeof(out));
+		return JM_ERR_OK;
+	}
+	if (cmd == JM_CMD_COGGING_RESULT)
+	{
+		uint8_t out[211];
+		uint16_t out_len = 0u;
+		jm_err_e e;
+		if (proto->ops == NULL || proto->ops->cogging_result == NULL)
+			return reply_nack(proto, cmd, JM_ERR_NOT_SUPPORTED);
+		e = proto->ops->cogging_result(payload, len, out, &out_len);
+		if (e != JM_ERR_OK) return reply_nack(proto, cmd, e);
+		if (out_len > sizeof(out)) return reply_nack(proto, cmd, JM_ERR_LENGTH);
+		reply_set(proto, cmd, out, out_len);
+		return JM_ERR_OK;
+	}
+	/* 轮廓参数配置 0x5F：设定与运动分离，经典 CAN 请求/应答均单帧。 */
+	if (cmd == JM_CMD_PROFILE_CONFIG)
 	{
 		uint8_t out[8];
 		uint16_t out_len = 0u;
 		jm_err_e e;
+		if (proto->ops == NULL || proto->ops->profile_config == NULL)
+			return reply_nack(proto, cmd, JM_ERR_NOT_SUPPORTED);
+		e = proto->ops->profile_config(payload, len, out, &out_len);
+		if (e != JM_ERR_OK)
+			return reply_nack(proto, cmd, e);
+		if (out_len > sizeof(out))
+			return reply_nack(proto, cmd, JM_ERR_LENGTH);
+		reply_set(proto, cmd, out, out_len);
+		return JM_ERR_OK;
+	}
+	/* TEST_SWEEP_FREQ 0x76: 专用 ACK 与严格长度分支，避免通用 set_mode
+	 * 只能返回单字节状态而丢失 session/点数/时长。 */
+	if (cmd == JM_CMD_TEST_SWEEP_FREQ)
+	{
 		uint8_t enable = (len > 0u) ? (payload[0] & JM_SWEEP_CONTROL_ENABLE) : 0u;
 		uint8_t length_ok = 0u;
+#if (JM_ENABLE_BODE_SWEEP == 1)
+		uint8_t out[8];
+		uint16_t out_len = 0u;
+		jm_err_e e;
+#endif
 
 		if (len == JM_SWEEP_PAYLOAD_LEN)
 			length_ok = 1u;
@@ -630,6 +659,19 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 		reply_set(proto, cmd, out, out_len);
 		return JM_ERR_OK;
 	}
+	if (cmd == JM_CMD_PHASE_CURRENT_CAPTURE)
+	{
+		uint8_t out[JM_PAYLOAD_MAX];
+		uint16_t out_len = 0u;
+		jm_err_e e;
+		if (proto->ops == NULL || proto->ops->phase_current_capture == NULL)
+			return reply_nack(proto, cmd, JM_ERR_NOT_SUPPORTED);
+		e = proto->ops->phase_current_capture(payload, len, out, &out_len);
+		if (e != JM_ERR_OK)
+			return reply_nack(proto, cmd, e);
+		reply_set(proto, cmd, out, out_len);
+		return JM_ERR_OK;
+	}
 	/* B5~B7 旧版采集命令不再支持, B8 单步调试仍由 set_mode 处理。 */
 	if (cmd == JM_CMD_START_LOG || cmd == JM_CMD_STOP_LOG ||
 		cmd == JM_CMD_HIGH_SPEED_DAQ)
@@ -646,13 +688,12 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 	{
 		return handle_param(proto, cmd, payload, len);
 	}
-	/* 广播同步 0xF2: 不应答 */
-	if (cmd == JM_CMD_BROADCAST_SYNC)
+	/* SYNC and its legacy alias: no ACK, including addressed requests. */
+	if (cmd == JM_CMD_SYNC || cmd == JM_CMD_BROADCAST_SYNC)
 	{
-		if (proto->ops && proto->ops->set_mode)
-		{
-			proto->ops->set_mode(cmd, payload, len);
-		}
+		if (len > 1u) return JM_ERR_LENGTH;
+		if (proto->ops && proto->ops->cyclic_sync)
+			proto->ops->cyclic_sync(payload, len, 0u);
 		return JM_ERR_OK;
 	}
 	/* 设置 CAN_ID 0xF0: {new_id:u8} -> ACK{new_id:u8,restart_required:u8}。
@@ -737,7 +778,7 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 	}
 
 	/* 标定进度查询 0x97: 直接返回 8 字节详细状态 ACK, 不走 ops->set_mode。
-	 * 字段: state/fail_reason/progress/level/submode/step/step_total/reserved。
+	 * 字段: state/fail_reason/progress/level/submode/step/step_total/detail（原 reserved）。
 	 * 无论 state 为何(空闲/进行/完成/失败)都回 ACK, 由上位机解读。*/
 	if (cmd == JM_CMD_CALIB_QUERY)
 	{
@@ -754,7 +795,7 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 			st.submode,
 			st.step,
 			st.step_total,
-			0u /* reserved */
+			st.detail
 		};
 		reply_set(proto, cmd, body, sizeof(body));
 		return JM_ERR_OK;
@@ -903,13 +944,13 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 		return JM_ERR_OK;
 	}
 
-	/* 故障详情 0xAB: type(1)+idx(1); 应答 20B
+	/* 故障详情 0xAB: type(1)+idx(1); 应答 24B，前 20B 保持原格式
 	 * code(u16) + status(u8) + rsv(u8) + count(u32)
-	 * + first_ms(u32) + last_ms(u32) + value(f32)
+	 * + first_ms(u32) + last_ms(u32) + value(f32) + first_value(f32)
 	 * type: 0=活动记录(优先级序) 1=历史记录(时间倒序); 越界回 NACK(NOT_FOUND) */
 	if (cmd == JM_CMD_FAULT_DETAIL)
 	{
-		uint8_t out[20];
+		uint8_t out[24];
 		if (len != 2u)
 		{
 			return reply_nack(proto, cmd, JM_ERR_LENGTH);
@@ -922,34 +963,51 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 			{
 				return reply_nack(proto, cmd, JM_ERR_NOT_FOUND);
 			}
+			/* 查询顺序在临界区外遍历，短临界区内读取同一事件的字段。 */
+			uint32_t primask = __get_PRIMASK();
+			__disable_irq();
+			fault_rec_t snapshot = *rec;
+			__set_PRIMASK(primask);
+			if (snapshot.status != FAULT_STATUS_ACTIVE)
+			{
+				return reply_nack(proto, cmd, JM_ERR_NOT_FOUND);
+			}
 			jm_wr_u16(&out[0], code);
-			out[2] = rec->status;
+			out[2] = snapshot.status;
 			out[3] = 0u;
-			jm_wr_u32(&out[4], rec->count);
-			jm_wr_u32(&out[8], rec->first_ms);
-			jm_wr_u32(&out[12], rec->last_ms);
-			memcpy(&out[16], &rec->value, 4);
+			jm_wr_u32(&out[4], snapshot.count);
+			jm_wr_u32(&out[8], snapshot.first_ms);
+			jm_wr_u32(&out[12], snapshot.last_ms);
+			jm_wr_f32(&out[16], snapshot.value);
+			jm_wr_f32(&out[20], snapshot.first_value);
 		}
 		else if (payload[0] == 1u)
 		{
+			fault_hist_t snapshot;
+			uint32_t primask = __get_PRIMASK();
+			__disable_irq();
 			const fault_hist_t *h = fault_mgr_get_history(payload[1]);
+			if (h != NULL)
+				snapshot = *h;
+			__set_PRIMASK(primask);
 			if (h == NULL)
 			{
 				return reply_nack(proto, cmd, JM_ERR_NOT_FOUND);
 			}
-			jm_wr_u16(&out[0], h->code);
+			jm_wr_u16(&out[0], snapshot.code);
 			out[2] = FAULT_STATUS_CLEARED; /* 历史记录无活动语义 */
 			out[3] = 0u;
-			jm_wr_u32(&out[4], h->count);
-			jm_wr_u32(&out[8], h->first_ms);
-			jm_wr_u32(&out[12], h->last_ms);
-			memcpy(&out[16], &h->value, 4);
+			jm_wr_u32(&out[4], snapshot.count);
+			jm_wr_u32(&out[8], snapshot.first_ms);
+			jm_wr_u32(&out[12], snapshot.last_ms);
+			jm_wr_f32(&out[16], snapshot.value);
+			jm_wr_f32(&out[20], snapshot.first_value);
 		}
 		else
 		{
 			return reply_nack(proto, cmd, JM_ERR_OUT_OF_RANGE);
 		}
-		reply_set(proto, cmd, out, 20);
+		reply_set(proto, cmd, out, sizeof(out));
 		return JM_ERR_OK;
 	}
 
@@ -958,7 +1016,6 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 	{
 		return reply_nack(proto, cmd, JM_ERR_NOT_SUPPORTED);
 	}
-
 
 	/* PID 参数实时写 0xA5: 仅 DEBUG source 下允许, 直接写 profile, ISR 下一拍生效。
 	 * 载荷: ring(1) + param_type(1) + value(4)  = 6 字节
@@ -1018,7 +1075,7 @@ jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payloa
 	 * 这些命令码已定义但当前固件未实现 handler, 统一回 NACK(NOT_SUPPORTED, seq=0)。
 	 * 区别于 UNSUPPORTED(0x01, 命令码区间不识别): NOT_SUPPORTED 表示命令码已知但未实现,
 	 * 上位机据此区分"老固件不识别新命令"与"新固件预留未实现"。*/
-	if (cmd == JM_CMD_SYNC || cmd == JM_CMD_PRESET_AND_TRIGGER || cmd == JM_CMD_TRIGGER ||
+	if (cmd == JM_CMD_PRESET_AND_TRIGGER || cmd == JM_CMD_TRIGGER ||
 	    cmd == JM_CMD_OTA_START || cmd == JM_CMD_OTA_DATA ||
 	    cmd == JM_CMD_OTA_END || cmd == JM_CMD_OTA_RESUME)
 	{

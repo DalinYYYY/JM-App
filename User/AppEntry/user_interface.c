@@ -18,6 +18,9 @@
  */
 
 #include "user_interface.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#endif
 #include "thread_management.h"
 #include "dev_dwt_counter.h"
 #include "dev_power_monitor.h"
@@ -44,15 +47,17 @@
 #include "tim.h"
 #endif
 
+/** @brief 按依赖顺序初始化存储、电源监控、故障管理及电机控制对象。 */
 static void hardware_init(void)
 {
 	/* 初始化DWT定时器 */
 	dev_dwt_counter_init();
 
 #if defined(USE_DEV_EEPROM)
-	/* 片外 EEPROM(AT24C16) 先于存储服务初始化：
-	 * 存储服务在 motor_info_storage_init 加载时优先读 EEPROM，
-	 * 须在此前就绪并绑定到 g_motor_info_storage.eeprom_dev。 */
+	/* 上电等待外部 3.3V 电源与 EEPROM/FRAM 上电建立时间(t_PU)，
+	 * 避免 STM32 在低电压门槛启动过快导致首次 I2C 探测/读取失败。
+	 * dev_eeprom_init 内部同时执行 I2C1 9脉冲总线解锁。 */
+	dev_dwt_counter_blocking_delay_ms(15U);
 	dev_eeprom_init(&dev_eeprom, EEPROM_ID_1);
 #endif
 
@@ -107,8 +112,12 @@ static void hardware_init(void)
 	usr.p_dev_commun_uart = &dev_commun_uart;
 }
 
+/** @brief 初始化运行数据和硬件，创建线程；虚拟电机模式下启动定时中断。 */
 void user_init(void)
 {
+#if defined(JM_OTA_CE)
+	jm_ota_app_init();
+#endif
 	/* 先初始化运行数据和 MCU UID，后续硬件/协议服务均依赖 usr。 */
 	user_data_init();
 	hardware_init();
@@ -122,25 +131,34 @@ void user_init(void)
 #endif
 }
 
+/** @brief 保留定时回调接口；当前实现不执行控制动作。 */
 void user_control(void)
 {
 
 	//    motor_ctrl_loop();
 }
 
+/** @brief 在虚拟电机定时中断中执行控制与观测，并记录中断耗时。 */
 void motor_virtual_loop(void)
 {
 	// 在使用虚拟电机时，三环控制在中断里执行，主循环无需调用
 #if (MOTOR_LOOP_ENABLE_DEV_DRIVER == 0u)
-	dev_dwt_counter_stop(SYS_TIMER_RECORD_IRQ_CYCLE); /* 测量电流环周期 */
-	dev_dwt_counter_start(SYS_TIMER_RECORD_IRQ_CYCLE);
-
-	dev_dwt_counter_start(SYS_TIMER_RECORD_IRQ_TOTAL); /* 测量 ISR 总耗时 */
+#if JM_DWT_PROBE_MODE == JM_DWT_PROBE_TOTAL
+	const uint32_t irq_start = drv_dwt_timer_get_ticks();
+#else
+	DEV_DWT_IRQ_STOP(SYS_TIMER_RECORD_IRQ_CYCLE); /* 测量电流环周期 */
+	DEV_DWT_IRQ_START(SYS_TIMER_RECORD_IRQ_CYCLE);
+	DEV_DWT_IRQ_START(SYS_TIMER_RECORD_IRQ_TOTAL); /* 测量 ISR 总耗时 */
+#endif
 
 	// 三环控制入口（电流10kHz / 速度2kHz / 位置1kHz 分频）
 	motor_loop_isr();
 	motor_observer_on_control_isr(motor_loop_get());
 
-	dev_dwt_counter_stop(SYS_TIMER_RECORD_IRQ_TOTAL);
+#if JM_DWT_PROBE_MODE == JM_DWT_PROBE_TOTAL
+	dev_dwt_counter_record_irq(irq_start, drv_dwt_timer_get_ticks());
+#else
+	DEV_DWT_IRQ_STOP(SYS_TIMER_RECORD_IRQ_TOTAL);
+#endif
 #endif
 }

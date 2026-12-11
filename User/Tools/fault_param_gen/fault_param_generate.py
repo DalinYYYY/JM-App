@@ -90,6 +90,7 @@ ACTION_ENUM = {
     'RECAL':      'FAULT_ACTION_RECAL',       # 提示重新标定
     'LOG':        'FAULT_ACTION_LOG',         # 仅记录
     'RESET':      'FAULT_ACTION_RESET',       # 系统复位
+    'STOP_RAMP':  'FAULT_ACTION_STOP_RAMP',   # 按缓启动停机后锁存故障
 }
 
 # 动作数值(与 fault_action_e 枚举顺序一致, 供元数据表打包)
@@ -97,7 +98,7 @@ ACTION_VALUE = {k: i for i, k in enumerate(ACTION_ENUM.keys())}
 
 # 级别-动作一致性矩阵: 各级别允许的动作 (超出仅告警不阻断)
 LEVEL_ALLOWED_ACTIONS = {
-    '故障级': {'STOP_POWER', 'STOP_BRAKE', 'RESET', 'DENY'},
+    '故障级': {'STOP_POWER', 'STOP_BRAKE', 'STOP_RAMP', 'RESET', 'DENY'},
     '异常级': {'STOP_IDLE', 'STOP_BRAKE', 'DERATE', 'CLAMP_POS', 'DENY', 'RECAL', 'LOG'},
     '警告级': {'LOG', 'DERATE'},
 }
@@ -308,7 +309,7 @@ typedef enum
 
 /* ===================== 故障级别 (中4位, 恢复策略) =====================
  * 故障级: 立即停机, 需断电排查/人工清障
- * 异常级: 按处理动作降功率或停机, 故障消除后手动清除
+ * 异常级: 按码表动作处理, 停机类在故障消除后手动清除
  * 警告级: 正常运行仅记录, 自动清除或手动清除
  * 注: 即时响应对应"处理动作"字段(独立于级别), 级别决定恢复与展示语义 */
 typedef enum
@@ -330,6 +331,7 @@ typedef enum
 \tFAULT_ACTION_RECAL = 6,      /* 提示重新标定 */
 \tFAULT_ACTION_LOG = 7,        /* 仅记录 */
 \tFAULT_ACTION_RESET = 8,      /* 系统复位 */
+\tFAULT_ACTION_STOP_RAMP = 9,  /* 缓启动停机，完成后进入故障态 */
 }} fault_action_e;
 
 /* ===================== 故障记录状态 ===================== */

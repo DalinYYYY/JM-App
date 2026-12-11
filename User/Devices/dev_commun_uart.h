@@ -85,6 +85,7 @@ extern "C"
 		usartNumber_e uart;
 		uint8_t motor_id;
 		uint8_t started;
+		uint8_t rx_dma[DEV_JM_UART_RX_BUF_SIZE];
 		uint8_t rx_tmp[DEV_JM_UART_RX_BUF_SIZE];
 		int last_error;
 		uint32_t init_count;
@@ -97,6 +98,7 @@ extern "C"
 		uint32_t tx_count;
 		uint32_t tx_fail_count;
 		uint32_t idle_irq_count;
+		uint32_t rx_recovery_count;
 
 		/* public */
 		const jm_proto_ops_t *ops;

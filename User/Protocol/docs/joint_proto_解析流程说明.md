@@ -237,7 +237,7 @@ flowchart TB
     SW -->|0xC1| F2["4B: top_fsm/run_state/ctrl_mode/enable"]
     SW -->|0xC2| F3["12B: ia/ib/ic (3×f32)"]
     SW -->|0xC3| F4["8B: id/iq (2×f32)"]
-    SW -->|0xC4| F5["12B: vbus/ibus/power"]
+    SW -->|0xC4| F5["8B: vbus/ibus；上位机计算功率"]
     SW -->|0xC5| F6["8B: temp_fet/temp_motor"]
     SW -->|0xC6| F7["8B: pos/vel"]
     SW -->|0xC7| F8["8B: multiturn(u32)+single(f32)"]

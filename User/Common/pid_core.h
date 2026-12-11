@@ -87,4 +87,13 @@ float pid_core_calculate_with_ff(pid_state_t *state,
 								 float feedforward,
 								 float dt);
 
+/**
+ * @brief 带外部积分许可的 PID，用于下游执行器限幅后的条件积分。
+ * @param integrate false 时保持积分，仍使用已有积分并正常计算 P/D、滤波和历史状态。
+ * @note 原计算接口等同于 integrate=true；下游重算须先恢复本拍计算前的状态。
+ */
+float pid_core_calculate_with_ff_conditional(
+	pid_state_t *state, const pid_param_t *param,
+	float target, float actual, float feedforward, float dt, bool integrate);
+
 #endif /* __PID_CORE_H__ */

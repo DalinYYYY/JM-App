@@ -4,6 +4,7 @@
  */
 #include "motor_mode.h"
 
+/** @brief 以本拍反馈位置生成位置保持参考。 */
 void motor_mode_hold_run(motor_ctrl_t *ctrl)
 {
 	motor_ref_t *ref = &ctrl->ref;

@@ -119,13 +119,30 @@ extern "C"
 	 */
 	void jm_proto_can_feed(jm_proto_can_t *c, const jm_can_frame_t *frame, uint32_t now_tick);
 
-	/** @brief 广播命令白名单判断(仅允许不会修改持久化配置的安全命令)。 */
+	/**
+	 * @brief 判断同步、急停和 CAN-DI 等广播命令是否在白名单内。
+	 * @param cmd : 待判断命令码。
+	 * @return : 1=当前广播白名单允许，0=应丢弃广播请求。
+	 */
 	uint8_t jm_proto_can_broadcast_allowed(uint8_t cmd);
 
-	/** @brief 判断收到的帧是否为其他同ID节点发出的Motor->Host响应。 */
-	uint8_t jm_proto_can_is_peer_response(uint32_t id, uint8_t len);
+	/**
+	 * @brief 判断收到的帧是否为其他同ID节点发出的Motor->Host响应。
+	 * @param id : CAN 仲裁 ID，包含命令码和多帧标志。
+	 * @param data : 帧载荷；部分长度判据不读取该指针。
+	 * @param len : 有效载荷字节数。
+	 * @return : 1=按命令、操作码或长度识别为上行响应；0=可能为主机请求。
+	 * @note 这是避免同 ID 节点应答环的过滤判据，不是独立方向位或完整协议校验。
+	 */
+	uint8_t jm_proto_can_is_peer_response(uint32_t id, const uint8_t *data, uint8_t len);
 
-	/** @brief 从完整96-bit UID生成CAN-DI56和碰撞辅助字节。 */
+	/**
+	 * @brief 从完整96-bit UID生成CAN-DI56和碰撞辅助字节。
+	 * @param uid : 12 字节 MCU UID 输入。
+	 * @param di56 : 7 字节发现标识输出。
+	 * @param guard : 碰撞辅助字节输出。
+	 * @note 任意指针为空时无操作；压缩标识不能代替完整 UID 的唯一性比较。
+	 */
 	void jm_proto_can_di_build(const uint8_t uid[12], uint8_t di56[7], uint8_t *guard);
 
 	/**
@@ -139,13 +156,6 @@ extern "C"
 	uint8_t jm_proto_can_set_fd_mode(jm_proto_can_t *c, uint8_t enable);
 
 	/**
-	 * @brief  查询当前运行期 FD 模式
-	 * @param  c  实例
-	 * @return 0=经典模式, 1=FD模式
-	 */
-	uint8_t jm_proto_can_get_fd_mode(const jm_proto_can_t *c);
-
-	/**
 	 * @brief  主动下发一帧逻辑命令(电机->上位机, 如周期上报)
 	 *         body为"逻辑载荷"(全精度), 本层按cmd决定是否压缩, >8字节自动分包。
 	 * @param  c     实例
@@ -156,11 +166,23 @@ extern "C"
 	void jm_proto_can_send(jm_proto_can_t *c, uint8_t cmd, const uint8_t *body, uint16_t len);
 
 	/* ---------------- 定点压缩助手(供测试/上位机参考实现) ---------------- */
-	/** @brief 把5个float的MIT指令压缩进8字节(pos16 vel12 kp12 kd12 tff12) */
-	void jm_mit_pack(uint8_t out[8], float pos, float vel, float kp, float kd, float tff);
-	/** @brief 从8字节解出5个float的MIT指令 */
+		/**
+	 * @brief 从8字节解出5个float的MIT指令
+	 * @param in : 完整 8 字节 MIT 指令，调用方保证非空。
+	 * @param pos : 可选输出位置，单位输出轴 rad。
+	 * @param vel : 可选输出速度，单位输出轴 rad/s。
+	 * @param kp : 可选输出刚度，单位 Nm/rad。
+	 * @param kd : 可选输出阻尼，单位 Nm/(rad/s)。
+	 * @param tff : 可选输出前馈力矩，单位输出轴 Nm。
+	 * @note 输出指针允许 NULL；按 JM_MIT_* 范围解码定点值，长度由调用方校验。
+	 */
 	void jm_mit_unpack(const uint8_t in[8], float *pos, float *vel, float *kp, float *kd, float *tff);
-	/** @brief 反馈帧压缩进8字节: pos16 vel16 tq16 temp8 err8 */
+	/**
+	 * @brief 反馈帧压缩进8字节: pos16 vel16 tq16 temp8 err8
+	 * @param out : 输出缓冲，至少 8 字节，须非空。
+	 * @param fb : 反馈快照，须非空；按 JM_MIT_* 与温度范围压缩。
+	 * @return : 固定为 8 字节。
+	 */
 	uint8_t jm_fb_pack(uint8_t out[8], const jm_feedback_t *fb);
 
 #ifdef __cplusplus

@@ -276,12 +276,12 @@
               <OCR_RVCT4>
                 <Type>1</Type>
                 <StartAddress>0x8000000</StartAddress>
-                <Size>0x4e000</Size>
+                <Size>0x40000</Size>
               </OCR_RVCT4>
               <OCR_RVCT5>
                 <Type>1</Type>
-                <StartAddress>0x8050000</StartAddress>
-                <Size>0x30000</Size>
+                <StartAddress>0x0</StartAddress>
+                <Size>0x0</Size>
               </OCR_RVCT5>
               <OCR_RVCT6>
                 <Type>0</Type>
@@ -313,7 +313,7 @@
           </ArmAdsMisc>
           <Cads>
             <interw>1</interw>
-            <Optim>2</Optim>
+            <Optim>3</Optim>
             <oTime>0</oTime>
             <SplitLS>0</SplitLS>
             <OneElfS>1</OneElfS>
@@ -539,9 +539,19 @@
               <FilePath>..\..\..\User\MotorControl\ControlProcess\ctrl_transition_mgr.c</FilePath>
             </File>
             <File>
+              <FileName>ctrl_transition_profile.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\User\MotorControl\ControlProcess\ctrl_transition_profile.c</FilePath>
+            </File>
+            <File>
               <FileName>motor_control.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\..\User\MotorControl\ControlProcess\motor_control.c</FilePath>
+            </File>
+            <File>
+              <FileName>motor_cyclic.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\User\MotorControl\ControlProcess\motor_cyclic.c</FilePath>
             </File>
             <File>
               <FileName>motor_mode_idle.c</FileName>
@@ -589,6 +599,11 @@
               <FilePath>..\..\..\User\MotorControl\Modes\motor_mode_position.c</FilePath>
             </File>
             <File>
+              <FileName>motor_mode_jog.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\User\MotorControl\Modes\motor_mode_jog.c</FilePath>
+            </File>
+            <File>
               <FileName>motor_mode_profile_velocity.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\..\User\MotorControl\Modes\motor_mode_profile_velocity.c</FilePath>
@@ -597,6 +612,11 @@
               <FileName>motor_mode_profile_torque.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\..\User\MotorControl\Modes\motor_mode_profile_torque.c</FilePath>
+            </File>
+            <File>
+              <FileName>motor_mode_cyclic.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\User\MotorControl\Modes\motor_mode_cyclic.c</FilePath>
             </File>
             <File>
               <FileName>motor_mode_test_sweep.c</FileName>
@@ -642,6 +662,11 @@
               <FileName>motor_loop.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\..\User\MotorControl\CascadeControl\motor_loop.c</FilePath>
+            </File>
+            <File>
+              <FileName>motor_position.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\User\MotorControl\ControlProcess\motor_position.c</FilePath>
             </File>
             <File>
               <FileName>motor_observer.c</FileName>

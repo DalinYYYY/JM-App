@@ -1,9 +1,13 @@
+/**
+ * @file motor_pid_profile.c
+ * @brief PID 参数配置、运行状态及协议批量事务接口。
+ */
 #include "motor_pid_profile.h"
 #include <string.h>
 #include <math.h>
 
+/* 运行期 PID 配置表：控制 ISR 只读；加载和协议修改须与控制读取互斥。 */
 motor_pid_profile_t s_motor_pid_profiles[MOTOR_PID_PROFILE_MAX];
-static const motor_param_t *s_motor_param;
 
 /**
  * @brief 默认PID参数配置
@@ -71,10 +75,9 @@ static const motor_pid_profile_t s_default_profiles[MOTOR_PID_PROFILE_MAX] = {
 									 .name = "test"     }
 };
 
+/** @brief 初始化PID参数管理器 */
 void motor_pid_profile_init(const motor_param_t *motor_param)
 {
-	s_motor_param = motor_param;
-
 	// 加载默认参数
 	for (int i = 0; i < MOTOR_PID_PROFILE_MAX; i++)
 	{
@@ -85,6 +88,7 @@ void motor_pid_profile_init(const motor_param_t *motor_param)
 	motor_pid_profile_load_from_motor_param(motor_param);
 }
 
+/** @brief 获取指定ID的PID参数配置文件 */
 const pid_param_t *motor_pid_profile_get(motor_pid_profile_id_e id)
 {
 	if (id >= MOTOR_PID_PROFILE_MAX)
@@ -93,18 +97,7 @@ const pid_param_t *motor_pid_profile_get(motor_pid_profile_id_e id)
 	return &s_motor_pid_profiles[id].param;
 }
 
-int motor_pid_profile_set(motor_pid_profile_id_e id, const pid_param_t *param)
-{
-	if (id >= MOTOR_PID_PROFILE_MAX || param == NULL)
-		return -1;
-
-	if (motor_pid_profile_validate(param, 0.0f) != 0)
-		return -1;
-
-	memcpy(&s_motor_pid_profiles[id].param, param, sizeof(pid_param_t));
-	return 0;
-}
-
+/** @brief 检查 PID 增益、滤波及输出限幅是否满足合法范围。 */
 int motor_pid_profile_validate(const pid_param_t *param, float output_limit_max)
 {
 	if (param == NULL || !isfinite(param->kp) || !isfinite(param->ki) ||
@@ -126,6 +119,7 @@ int motor_pid_profile_validate(const pid_param_t *param, float output_limit_max)
 	return 0;
 }
 
+/** @brief 按协议字段类型解码一个 PID 配置值并更新候选结构。 */
 static int profile_apply_field(pid_param_t *p, uint8_t type, const uint8_t *v)
 {
 	float fv;
@@ -145,6 +139,7 @@ static int profile_apply_field(pid_param_t *p, uint8_t type, const uint8_t *v)
 	return 0;
 }
 
+/** @brief A5 param_type=0 的原子批量写，entries 为 count:u8 + (type:u8,value4)*。 */
 int motor_pid_profile_apply_batch(uint8_t id, const uint8_t *entries,
 	                                  uint16_t entries_len, float output_limit_max)
 {
@@ -168,6 +163,7 @@ int motor_pid_profile_apply_batch(uint8_t id, const uint8_t *entries,
 	return 0;
 }
 
+/** @brief 从电机参数加载PID配置 */
 void motor_pid_profile_load_from_motor_param(const motor_param_t *p)
 {
 	// 电流环参数
@@ -193,44 +189,19 @@ void motor_pid_profile_load_from_motor_param(const motor_param_t *p)
 	s_motor_pid_profiles[MOTOR_PID_PROFILE_POSITION].param.output_limit = (p)->motor_base.max_speed;
 }
 
-void motor_pid_profile_save_to_motor_param(motor_param_t *p)
-{
-	// 电流环参数
-	(p)->current_loop.current_kp_d = s_motor_pid_profiles[MOTOR_PID_PROFILE_CURRENT_D].param.kp;
-	(p)->current_loop.current_ki_d = s_motor_pid_profiles[MOTOR_PID_PROFILE_CURRENT_D].param.ki;
-	(p)->current_loop.current_integral_limit = s_motor_pid_profiles[MOTOR_PID_PROFILE_CURRENT_D].param.integral_limit;
-
-	(p)->current_loop.current_kp_q = s_motor_pid_profiles[MOTOR_PID_PROFILE_CURRENT_Q].param.kp;
-	(p)->current_loop.current_ki_q = s_motor_pid_profiles[MOTOR_PID_PROFILE_CURRENT_Q].param.ki;
-
-	// 速度环参数
-	(p)->position_loop.speed_kp = s_motor_pid_profiles[MOTOR_PID_PROFILE_VELOCITY].param.kp;
-	(p)->position_loop.speed_ki = s_motor_pid_profiles[MOTOR_PID_PROFILE_VELOCITY].param.ki;
-	(p)->position_loop.speed_integral_limit = s_motor_pid_profiles[MOTOR_PID_PROFILE_VELOCITY].param.integral_limit;
-
-	// 位置环参数
-	(p)->position_loop.position_kp = s_motor_pid_profiles[MOTOR_PID_PROFILE_POSITION].param.kp;
-	(p)->position_loop.position_integral_limit = s_motor_pid_profiles[MOTOR_PID_PROFILE_POSITION].param.integral_limit;
-}
-
-void motor_pid_profile_restore_default(motor_pid_profile_id_e id)
-{
-	if (id >= MOTOR_PID_PROFILE_MAX)
-		return;
-
-	memcpy(&s_motor_pid_profiles[id], &s_default_profiles[id], sizeof(motor_pid_profile_t));
-}
-
+/** @brief 初始化PID运行时状态 */
 void motor_pid_profile_init_state(pid_state_t *state)
 {
 	pid_core_init(state);
 }
 
+/** @brief 复位PID运行时状态 */
 void motor_pid_profile_reset_state(pid_state_t *state)
 {
 	pid_core_reset(state);
 }
 
+/** @brief 无扰预装载PID积分项 */
 void motor_pid_profile_preload(pid_state_t *state, motor_pid_profile_id_e id, float output_now, float actual)
 {
 	const pid_param_t *param = motor_pid_profile_get(id);
@@ -252,6 +223,7 @@ void motor_pid_profile_preload(pid_state_t *state, motor_pid_profile_id_e id, fl
 	state->prev_actual = actual;
 }
 
+/** @brief 使用指定配置文件执行PID计算 */
 float motor_pid_profile_calculate(pid_state_t *state, motor_pid_profile_id_e id, float target, float actual, float dt)
 {
 	const pid_param_t *param = motor_pid_profile_get(id);
@@ -261,6 +233,7 @@ float motor_pid_profile_calculate(pid_state_t *state, motor_pid_profile_id_e id,
 	return pid_core_calculate(state, param, target, actual, dt);
 }
 
+/** @brief 使用指定配置文件执行带前馈的PID计算 */
 float motor_pid_profile_calculate_with_ff(pid_state_t *state, motor_pid_profile_id_e id, float target, float actual, float feedforward, float dt)
 {
 	const pid_param_t *param = motor_pid_profile_get(id);
@@ -270,21 +243,7 @@ float motor_pid_profile_calculate_with_ff(pid_state_t *state, motor_pid_profile_
 	return pid_core_calculate_with_ff(state, param, target, actual, feedforward, dt);
 }
 
-/* ==================== 0xA5/0xA6 单字段读写 API ==================== */
-
-int motor_pid_profile_set_param(uint8_t id, uint8_t param_type, const uint8_t *value4)
-{
-	if (id >= MOTOR_PID_PROFILE_MAX || value4 == NULL)
-		return -1;
-
-	pid_param_t shadow = s_motor_pid_profiles[id].param;
-	if (profile_apply_field(&shadow, param_type, value4) != 0 ||
-		motor_pid_profile_validate(&shadow, 0.0f) != 0)
-		return -1;
-	memcpy(&s_motor_pid_profiles[id].param, &shadow, sizeof(shadow));
-	return 0;
-}
-
+/** @brief 按参数类型读取单个 PID 参数 (0xA6 调用) */
 int motor_pid_profile_get_param(uint8_t id, uint8_t param_type, uint8_t *out_value4)
 {
 	if (id >= MOTOR_PID_PROFILE_MAX || out_value4 == NULL)

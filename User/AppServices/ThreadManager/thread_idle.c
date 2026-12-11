@@ -1,14 +1,20 @@
+/**
+ * @file thread_idle.c
+ * @brief 空闲服务线程与延后持久化工作调度。
+ */
 
 #include "drv_rtos.h"
 
 #include "thread_idle.h"
 #include "thread_config.h"
 #include "runtime_param.h"
+#include "motor_profile.h"
 #include "cogging_comp.h" /* 标定表异步落盘(线程上下文) + 落盘状态 */
 #if defined(USE_DEV_FLASH)
 #include "motor_info_storage.h" /* 落盘结果回写 motor_info 使能位 */
 #endif
 
+/** @brief 在空闲服务线程处理延后写入等后台工作并累计运行次数。 */
 void idle_thread(void const *argument)
 {
 	drv_rtos_delay_ms(INTO_THREAD_DELAY);
@@ -41,17 +47,26 @@ void idle_thread(void const *argument)
 			uint8_t st = cogging_comp_get_write_state();
 			if (st == 2u || st == 3u)
 			{
+				uint8_t reviewed = cogging_comp_review_write();
 				uint8_t en = (st == 2u) ? 1u : 0u;
-				usr.motor_param[M1].position_loop.cogging_comp_enable = en;
-#if defined(USE_DEV_FLASH)
+				/* A failed candidate must not change the old runtime settings. */
+				if (!reviewed || st == 2u)
 				{
-					motor_info_t *info = motor_info_storage_get();
-					if (info != NULL)
-						info->blocks.advanced.cogging_comp_enable = en;
-				}
+					usr.motor_param[M1].position_loop.cogging_comp_enable = en;
+					if (reviewed) usr.motor_param[M1].position_loop.cogging_comp_gain = 1.0f;
+#if defined(USE_DEV_FLASH)
+					{
+						motor_info_t *info = motor_info_storage_get();
+						if (info != NULL) {
+							info->blocks.advanced.cogging_comp_enable = en;
+							if (reviewed) info->blocks.advanced.cogging_comp_gain = 1.0f;
+						}
+					}
 #endif
+				}
 				cogging_comp_clear_write_state();
 			}
+			motor_profile_sync_cogging_diagnostics(&usr.motor_param[M1]);
 		}
 	}
 }

@@ -1,0 +1,27 @@
+/* ============================================================================
+ * STM32G474CE standalone APP, DBANK=1.
+ * Bank 1 0x08000000 .. 0x0803FFFF: vectors, code, constants and RW initializers.
+ * Bank 2 holds board data, including the existing 0x0805F000 and 0x0805F800 pages.
+ * The OTA APP uses the separate Board/Boot/app layout at 0x08008000.
+ * Keep umfTarg=0 so MDK uses this scatter file.
+ * ========================================================================== */
+LR_IROM1 0x08000000 0x00040000 {
+  ER_IROM1 0x08000000 0x00040000 {
+    *.o (RESET, +First)
+    *(InRoot$$Sections)
+    .ANY (+XO)
+    .ANY (+RO)
+  }
+
+  RW_IRAM1 0x20000000 0x00018000 {
+    .ANY (+RW +ZI)
+  }
+
+  ; Keep the motor observer buffers in CCM-SRAM.
+  RW_CCMRAM 0x10000000 0x00008000 {
+    *(.ccm_observer)
+    .ANY (+ZI)
+  }
+;***region***;
+;***endregion***;
+}

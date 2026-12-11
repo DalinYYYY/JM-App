@@ -4,8 +4,8 @@
  *
  * @details     调用顺序（电流环内每拍）：
  *                clarke → park → PI(算 ud/uq) → set_udq → inverse_park → pfsvpwm
- *              park 与 inverse_park 共享按电角度缓存的 sin/cos，同拍只算一次；
- *              若单独调用 inverse_park（如标定强制角度），其内部会自行重算，
+ *              park 与 inverse_park 按电角度缓存 sin/cos；补偿后的电压角不同则刷新；
+ *              若单独调用 inverse_park（如标定强制角度），其内部会自行刷新，
  *              不依赖 park 先执行。
  *
  * @author      yangsl (yangsl@robot.com)
@@ -127,6 +127,19 @@ typedef struct foc
 	float calib_prev_iq; /* iq 的 LPF 状态（两种模式都更新）*/
 } foc_t;
 
+/**
+ * @brief 清零 FOC 状态，绑定电流、电角度回调及坐标变换方法。
+ * @param pobj : FOC 对象，调用方保证非空。
+ * @param current_cb : 返回三相电流 A 的回调，运行时必须有效。
+ * @param ele_radian_cb : 返回电角度 rad 的回调，运行时必须有效。
+ */
 void foc_init(foc_t *pobj, focCurrent_t (*current_cb)(void), float (*ele_radian_cb)(void));
+
+/**
+ * @brief 使用指定的电压生效角(rad)执行逆 Park，不改变电流采样角回调。
+ * @note 电流 Park 使用采样角；只有电压逆 Park 可以添加 PWM 管线超前补偿。
+ *       标定等默认 inverse_park 路径仍使用原角度回调。
+ */
+void foc_inverse_park_at_angle(foc_t *pobj, float theta);
 
 #endif // _BLDC_FOC_H

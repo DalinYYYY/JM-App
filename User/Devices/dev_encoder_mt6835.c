@@ -7,6 +7,7 @@
 #if defined(USE_DEV_MT6835)
 
 #include <string.h>
+#include <math.h>
 #include "assert_report.h"
 
 dev_mt6835_t s_mt6835[MT6835_ID_MAX];
@@ -53,30 +54,19 @@ static int8_t encoder_mt6835_get_dir(struct dev_encoder *enc)
 static float encoder_mt6835_get_raw_deg(struct dev_encoder *enc)
 {
     dev_mt6835_t *chip = (dev_mt6835_t *)enc->ctx;
-    /* MT6835 21bit 原始角度转 deg */
-    return (float)chip->get_mechanical_angle_raw(chip) / MT6835_ANGLE_RESOLUTION * 360.0F;
+    uint32_t before = chip->read_error_count;
+    uint32_t raw = chip->get_mechanical_angle_raw(chip);
+    /* 标定必须观察本次读数；SPI 失败时芯片接口保留上次原始角。 */
+    if (chip->read_error_count != before) return NAN;
+    return (float)raw / MT6835_ANGLE_RESOLUTION * 360.0F;
 }
 
 static uint16_t encoder_mt6835_get_err_cnt(struct dev_encoder *enc)
 {
-    /* MT6835 驱动维护累计 SPI 失败计数(不清零), 适配层差分为"连续失败拍数":
-     * 每拍查询一次, read_error_count 增长=失败拍+1, 不变=连续计数清零。
-     * 语义对齐 MT6701 的 err_cnt(连续坏帧), 供故障检测 0x5105 判定。 */
-    static uint32_t s_last_err_cnt = 0;
-    static uint16_t s_consec_fail = 0;
-    dev_mt6835_t *chip = (dev_mt6835_t *)enc->ctx;
-
-    if (chip->read_error_count != s_last_err_cnt)
-    {
-        s_last_err_cnt = chip->read_error_count;
-        if (s_consec_fail < 0xFFFFu)
-            s_consec_fail++;
-    }
-    else
-    {
-        s_consec_fail = 0u;
-    }
-    return s_consec_fail;
+    /* 连续 SPI 角度读取失败次数由 dev_mt6835_get_raw 维护(成功帧清零)，
+     * 查询接口保持只读、可重入且支持多实例，语义对齐 MT6701 err_cnt。 */
+    const dev_mt6835_t *chip = (const dev_mt6835_t *)enc->ctx;
+    return chip->consec_error_count;
 }
 
 static uint8_t encoder_mt6835_get_health(struct dev_encoder *enc)

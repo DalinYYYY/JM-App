@@ -1,0 +1,1381 @@
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/><title>嵌入式 C 代码规范 -V1.0</title><style>
+/* cspell:disable-file */
+/* webkit printing magic: print all background colors */
+html {
+	-webkit-print-color-adjust: exact;
+}
+* {
+	box-sizing: border-box;
+	-webkit-print-color-adjust: exact;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+}
+@media only screen {
+	body {
+		margin: 2em auto;
+		max-width: 900px;
+		color: rgb(55, 53, 47);
+	}
+}
+
+body {
+	line-height: 1.5;
+	white-space: pre-wrap;
+}
+
+a,
+a.visited {
+	color: inherit;
+	text-decoration: underline;
+}
+
+.pdf-relative-link-path {
+	font-size: 80%;
+	color: #444;
+}
+
+h1,
+h2,
+h3 {
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+	font-weight: 600;
+	margin-bottom: 0;
+}
+
+/* Override strong tags inside headings to maintain consistent weight */
+h1 strong,
+h2 strong,
+h3 strong {
+	font-weight: 600;
+}
+
+.page-title {
+	font-size: 2.5rem;
+	font-weight: 700;
+	margin-top: 0;
+	margin-bottom: 0.75em;
+}
+
+h1 {
+	font-size: 1.875rem;
+	margin-top: 1.875rem;
+}
+
+h2 {
+	font-size: 1.5rem;
+	margin-top: 1.5rem;
+}
+
+h3 {
+	font-size: 1.25rem;
+	margin-top: 1.25rem;
+}
+
+.source {
+	border: 1px solid #ddd;
+	border-radius: 3px;
+	padding: 1.5em;
+	word-break: break-all;
+}
+
+.callout {
+	border-radius: 10px;
+	padding: 1rem;
+}
+
+figure {
+	margin: 1.25em 0;
+	page-break-inside: avoid;
+}
+
+figcaption {
+	opacity: 0.5;
+	font-size: 85%;
+	margin-top: 0.5em;
+}
+
+mark {
+	background-color: transparent;
+}
+
+.indented {
+	padding-left: 1.5em;
+}
+
+hr {
+	background: transparent;
+	display: block;
+	width: 100%;
+	height: 1px;
+	visibility: visible;
+	border: none;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+img {
+	max-width: 100%;
+}
+
+@media only print {
+	img {
+		max-height: 100vh;
+		object-fit: contain;
+	}
+
+	table.collection-content {
+		width: 100%;
+		table-layout: fixed;
+	}
+
+	table.collection-content th,
+	table.collection-content td {
+		overflow-wrap: anywhere;
+	}
+
+	table.collection-content td > .user,
+	table.collection-content td > time {
+		white-space: pre-wrap;
+	}
+}
+
+@page {
+	margin: 1in;
+}
+
+.collection-content-wrapper {
+	overflow-x: auto;
+}
+
+@media only print {
+	.collection-content-wrapper {
+		overflow-x: visible;
+	}
+}
+
+.collection-content {
+	font-size: 0.875rem;
+}
+
+.collection-content td {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.column-list {
+	display: flex;
+	gap: 46px;
+}
+
+.column {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.column > *:first-child {
+	margin-top: 0;
+}
+
+.table_of_contents-item {
+	display: block;
+	font-size: 0.875rem;
+	line-height: 1.3;
+	padding: 0.125rem;
+}
+
+.table_of_contents-indent-1 {
+	margin-left: 1.5rem;
+}
+
+.table_of_contents-indent-2 {
+	margin-left: 3rem;
+}
+
+.table_of_contents-indent-3 {
+	margin-left: 4.5rem;
+}
+
+.table_of_contents-link {
+	text-decoration: none;
+	opacity: 0.7;
+	border-bottom: 1px solid rgba(55, 53, 47, 0.18);
+}
+
+table,
+th,
+td {
+	border: 1px solid rgba(55, 53, 47, 0.09);
+}
+
+table {
+	border-collapse: collapse;
+	border-left: none;
+	border-right: none;
+}
+
+th,
+td {
+	font-weight: normal;
+	padding: 0.25em 0.5em;
+	line-height: 1.5;
+	min-height: 1.5em;
+	text-align: left;
+}
+
+th {
+	color: rgba(55, 53, 47, 0.6);
+}
+
+ol,
+ul {
+	margin: 0;
+	margin-block-start: 0.6em;
+	margin-block-end: 0.6em;
+}
+
+li > ol:first-child,
+li > ul:first-child {
+	margin-block-start: 0.6em;
+}
+
+ul > li {
+	list-style: disc;
+}
+
+ul.to-do-list {
+	padding-inline-start: 0;
+}
+
+ul.to-do-list > li {
+	list-style: none;
+}
+
+.to-do-children-checked {
+	text-decoration: line-through;
+	opacity: 0.375;
+}
+
+ul.toggle > li {
+	list-style: none;
+}
+
+ul {
+	padding-inline-start: 1.7em;
+}
+
+ul > li {
+	padding-left: 0.1em;
+}
+
+ol {
+	padding-inline-start: 1.6em;
+}
+
+ol.numbered-list.numbered-list-digits-2 {
+	padding-inline-start: 2em;
+}
+
+ol.numbered-list.numbered-list-digits-3plus {
+	padding-inline-start: 2.4em;
+}
+
+ol > li {
+	padding-left: 0.2em;
+}
+
+.mono ol {
+	padding-inline-start: 2em;
+}
+
+.mono ol > li {
+	text-indent: -0.4em;
+}
+
+.toggle {
+	padding-inline-start: 0em;
+	list-style-type: none;
+}
+
+/* Indent toggle children */
+.toggle > li > details {
+	padding-left: 1.7em;
+}
+
+.toggle > li > details > summary {
+	margin-left: -1.1em;
+}
+
+.selected-value {
+	display: inline-block;
+	padding: 0 0.5em;
+	background: rgba(206, 205, 202, 0.5);
+	border-radius: 3px;
+	margin-right: 0.5em;
+	margin-top: 0.3em;
+	margin-bottom: 0.3em;
+	white-space: nowrap;
+}
+
+.collection-title {
+	display: inline-block;
+	margin-right: 1em;
+}
+
+.page-description {
+	margin-bottom: 2em;
+}
+
+.simple-table {
+	margin-top: 1em;
+	font-size: 0.875rem;
+	empty-cells: show;
+}
+.simple-table td {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table th {
+	height: 29px;
+	min-width: 120px;
+}
+
+.simple-table-header-color {
+	background: rgb(247, 246, 243);
+	color: black;
+}
+.simple-table-header {
+	font-weight: 500;
+}
+
+time {
+	opacity: 0.5;
+}
+
+.icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	max-width: 1.2em;
+	max-height: 1.2em;
+	text-decoration: none;
+	vertical-align: text-bottom;
+	margin-right: 0.5em;
+}
+
+img.icon {
+	border-radius: 3px;
+}
+
+.callout img.notion-static-icon {
+	width: 1em;
+	height: 1em;
+}
+
+.callout p {
+	margin: 0;
+}
+
+.callout h1,
+.callout h2,
+.callout h3 {
+	margin: 0 0 0.6rem;
+}
+
+.user-icon {
+	width: 1.5em;
+	height: 1.5em;
+	border-radius: 100%;
+	margin-right: 0.5rem;
+}
+
+.user-icon-inner {
+	font-size: 0.8em;
+}
+
+.text-icon {
+	border: 1px solid #000;
+	text-align: center;
+}
+
+.page-cover-image {
+	display: block;
+	object-fit: cover;
+	width: 100%;
+	max-height: 30vh;
+}
+
+.page-header-icon {
+	font-size: 3rem;
+	margin-bottom: 1rem;
+}
+
+.page-header-icon-with-cover {
+	margin-top: -0.72em;
+	margin-left: 0.07em;
+}
+
+.page-header-icon img {
+	border-radius: 3px;
+}
+
+.link-to-page {
+	margin: 1em 0;
+	padding: 0;
+	border: none;
+	font-weight: 500;
+}
+
+p > .user {
+	opacity: 0.5;
+}
+
+td > .user,
+td > time {
+	white-space: nowrap;
+}
+
+input[type="checkbox"] {
+	transform: scale(1.5);
+	margin-right: 0.6em;
+	vertical-align: middle;
+}
+
+p {
+	margin-top: 0.5em;
+	margin-bottom: 0.5em;
+}
+
+.image {
+	border: none;
+	margin: 1.5em 0;
+	padding: 0;
+	border-radius: 0;
+	text-align: center;
+}
+
+.code,
+code {
+	background: rgba(135, 131, 120, 0.15);
+	border-radius: 3px;
+	padding: 0.2em 0.4em;
+	border-radius: 3px;
+	font-size: 85%;
+	tab-size: 2;
+}
+
+code {
+	color: #eb5757;
+}
+
+.code {
+	padding: 1.5em 1em;
+}
+
+.code-wrap {
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.code > code {
+	background: none;
+	padding: 0;
+	font-size: 100%;
+	color: inherit;
+}
+
+blockquote {
+	font-size: 1em;
+	margin: 1em 0;
+	padding-left: 1em;
+	border-left: 3px solid rgb(55, 53, 47);
+}
+
+blockquote.quote-large {
+	font-size: 1.25em;
+}
+
+.bookmark {
+	text-decoration: none;
+	max-height: 8em;
+	padding: 0;
+	display: flex;
+	width: 100%;
+	align-items: stretch;
+}
+
+.bookmark-title {
+	font-size: 0.85em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	height: 1.75em;
+	white-space: nowrap;
+}
+
+.bookmark-text {
+	display: flex;
+	flex-direction: column;
+}
+
+.bookmark-info {
+	flex: 4 1 180px;
+	padding: 12px 14px 14px;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+}
+
+.bookmark-image {
+	width: 33%;
+	flex: 1 1 180px;
+	display: block;
+	position: relative;
+	object-fit: cover;
+	border-radius: 1px;
+}
+
+.bookmark-description {
+	color: rgba(55, 53, 47, 0.6);
+	font-size: 0.75em;
+	overflow: hidden;
+	max-height: 4.5em;
+	word-break: break-word;
+}
+
+.bookmark-href {
+	font-size: 0.75em;
+	margin-top: 0.25em;
+}
+
+.sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol"; }
+.code { font-family: "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace; }
+.serif { font-family: Lyon-Text, Georgia, ui-serif, serif; }
+.mono { font-family: iawriter-mono, Nitti, Menlo, Courier, monospace; }
+.pdf .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK JP'; }
+.pdf:lang(zh-CN) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK SC'; }
+.pdf:lang(zh-TW) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK TC'; }
+.pdf:lang(ko-KR) .sans { font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Helvetica, "Apple Color Emoji", "Noto Sans Arabic", "Noto Sans Hebrew", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol", 'Twemoji', 'Noto Color Emoji', 'Noto Sans CJK KR'; }
+.pdf .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .code { font-family: Source Code Pro, "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.pdf .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK JP'; }
+.pdf:lang(zh-CN) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK SC'; }
+.pdf:lang(zh-TW) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK TC'; }
+.pdf:lang(ko-KR) .serif { font-family: PT Serif, Lyon-Text, Georgia, ui-serif, serif, 'Twemoji', 'Noto Color Emoji', 'Noto Serif CJK KR'; }
+.pdf .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK JP'; }
+.pdf:lang(zh-CN) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK SC'; }
+.pdf:lang(zh-TW) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK TC'; }
+.pdf:lang(ko-KR) .mono { font-family: PT Mono, iawriter-mono, Nitti, Menlo, Courier, monospace, 'Twemoji', 'Noto Color Emoji', 'Noto Sans Mono CJK KR'; }
+.highlight-default {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.highlight-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.highlight-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.highlight-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.highlight-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.highlight-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.highlight-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.highlight-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.highlight-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.highlight-default_background {
+	color: rgba(44, 44, 43, 1);
+}
+.highlight-gray_background {
+	background: rgba(42, 28, 0, 0.07);
+}
+.highlight-brown_background {
+	background: rgba(139, 46, 0, 0.086);
+}
+.highlight-orange_background {
+	background: rgba(224, 101, 1, 0.129);
+}
+.highlight-yellow_background {
+	background: rgba(211, 168, 0, 0.137);
+}
+.highlight-teal_background {
+	background: rgba(0, 100, 45, 0.09);
+}
+.highlight-blue_background {
+	background: rgba(0, 124, 215, 0.094);
+}
+.highlight-purple_background {
+	background: rgba(102, 0, 178, 0.078);
+}
+.highlight-pink_background {
+	background: rgba(197, 0, 93, 0.086);
+}
+.highlight-red_background {
+	background: rgba(223, 22, 0, 0.094);
+}
+.block-color-default {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray {
+	color: rgba(125, 122, 117, 1);
+	fill: rgba(125, 122, 117, 1);
+}
+.block-color-brown {
+	color: rgba(159, 118, 90, 1);
+	fill: rgba(159, 118, 90, 1);
+}
+.block-color-orange {
+	color: rgba(210, 123, 45, 1);
+	fill: rgba(210, 123, 45, 1);
+}
+.block-color-yellow {
+	color: rgba(203, 148, 52, 1);
+	fill: rgba(203, 148, 52, 1);
+}
+.block-color-teal {
+	color: rgba(80, 148, 110, 1);
+	fill: rgba(80, 148, 110, 1);
+}
+.block-color-blue {
+	color: rgba(56, 125, 201, 1);
+	fill: rgba(56, 125, 201, 1);
+}
+.block-color-purple {
+	color: rgba(154, 107, 180, 1);
+	fill: rgba(154, 107, 180, 1);
+}
+.block-color-pink {
+	color: rgba(193, 76, 138, 1);
+	fill: rgba(193, 76, 138, 1);
+}
+.block-color-red {
+	color: rgba(207, 81, 72, 1);
+	fill: rgba(207, 81, 72, 1);
+}
+.block-color-default_background {
+	color: inherit;
+	fill: inherit;
+}
+.block-color-gray_background {
+	background: rgba(240, 239, 237, 1);
+}
+.block-color-brown_background {
+	background: rgba(245, 237, 233, 1);
+}
+.block-color-orange_background {
+	background: rgba(251, 235, 222, 1);
+}
+.block-color-yellow_background {
+	background: rgba(249, 243, 220, 1);
+}
+.block-color-teal_background {
+	background: rgba(232, 241, 236, 1);
+}
+.block-color-blue_background {
+	background: rgba(229, 242, 252, 1);
+}
+.block-color-purple_background {
+	background: rgba(243, 235, 249, 1);
+}
+.block-color-pink_background {
+	background: rgba(250, 233, 241, 1);
+}
+.block-color-red_background {
+	background: rgba(252, 233, 231, 1);
+}
+.select-value-color-default { background-color: rgba(42, 28, 0, 0.07); }
+.select-value-color-gray { background-color: rgba(28, 19, 1, 0.11); }
+.select-value-color-brown { background-color: rgba(127, 51, 0, 0.156); }
+.select-value-color-orange { background-color: rgba(196, 88, 0, 0.203); }
+.select-value-color-yellow { background-color: rgba(209, 156, 0, 0.282); }
+.select-value-color-green { background-color: rgba(0, 96, 38, 0.156); }
+.select-value-color-blue { background-color: rgba(0, 118, 217, 0.203); }
+.select-value-color-purple { background-color: rgba(92, 0, 163, 0.141); }
+.select-value-color-pink { background-color: rgba(183, 0, 78, 0.152); }
+.select-value-color-red { background-color: rgba(206, 24, 0, 0.164); }
+
+.checkbox {
+	display: inline-flex;
+	vertical-align: text-bottom;
+	width: 16;
+	height: 16;
+	background-size: 16px;
+	margin-left: 2px;
+	margin-right: 5px;
+}
+
+.checkbox-on {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20width%3D%2216%22%20height%3D%2216%22%20fill%3D%22%2358A9D7%22%2F%3E%0A%3Cpath%20d%3D%22M6.71429%2012.2852L14%204.9995L12.7143%203.71436L6.71429%209.71378L3.28571%206.2831L2%207.57092L6.71429%2012.2852Z%22%20fill%3D%22white%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+
+.checkbox-off {
+	background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Crect%20x%3D%220.75%22%20y%3D%220.75%22%20width%3D%2214.5%22%20height%3D%2214.5%22%20fill%3D%22white%22%20stroke%3D%22%2336352F%22%20stroke-width%3D%221.5%22%2F%3E%0A%3C%2Fsvg%3E");
+}
+	
+</style></head><body><article id="37b02a2c-c49e-80d3-896b-c70b3fb3948f" class="page sans"><header><div class="page-header-icon undefined"><img class="icon notion-static-icon" src="https://app.notion.com/icons/book-closed_orange.svg"/></div><h1 class="page-title" dir="auto">嵌入式 C 代码规范 -V1.0</h1><p class="page-description" dir="auto"></p></header><div class="page-body"><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-8043-8e50-fdd5525ff2f2" class=""><strong>文档版本</strong>：V1.0</p></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-809e-b0c9-d0e529834a5c" class=""><strong>发布日期</strong>：2026年6月10日</p></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-800e-a5c5-caf10b8c2706" class=""><strong>适用范围</strong>：所有嵌入式系统开发，特别适用于电机控制、工业自动化、汽车电子等对可靠性和实时性要求高的领域</p></div><div style="display:contents" dir="ltr"><figure class="block-color-gray_background callout" style="white-space:pre-wrap;display:flex" id="37b02a2c-c49e-803c-89f7-d046975471e4"><div style="font-size:1.5em"><span class="icon">💡</span></div><div style="width:100%"><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-80be-bf35-eb9c700f93bf" class=""><strong>参考依据</strong>：Linux 内核编码规范、嵌入式系统行业标准MISRA C、VESC 官方编码指南</p></div></div></figure></div><div style="display:contents" dir="ltr"><table id="37b02a2c-c49e-800d-8f6a-cea353392c21" class="simple-table"><thead class="simple-table-header"><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80a8-907b-ecc676ac3997"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"><strong>对比维度</strong></th><th id="znQs" class="simple-table-header-color simple-table-header" style="width:232px"><strong>具体内容</strong></th><th id="xkJc" class="simple-table-header-color simple-table-header" style="width:291px"><strong>本规范</strong></th></tr></div></thead><tbody><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8059-a233-dbabfcca337b"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"><strong>代码格式</strong></th><td id="znQs" class="" style="width:232px">Tab 宽度</td><td id="xkJc" class="" style="width:291px"><strong>4 字符</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8048-9ec5-c31ffc399515"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">函数左大括号位置</td><td id="xkJc" class="" style="width:291px"><strong>单独一行</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-808c-9b33-c4fc0d7014d1"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">控制语句左大括号位置</td><td id="xkJc" class="" style="width:291px"><strong>行尾</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8075-bfe0-f71b96b667e4"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">单行语句大括号</td><td id="xkJc" class="" style="width:291px"><strong>建议始终使用</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-800d-9cf4-dc8cf2a72642"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">switch 语句 case 标签</td><td id="xkJc" class="" style="width:291px"><strong>缩进一级</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-804f-b16f-d2883495e18c"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">行长度限制</td><td id="xkJc" class="" style="width:291px"><strong>推荐 80-120 字符</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-807f-b768-d203a4bdc2d7"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">指针声明</td><td id="xkJc" class="" style="width:291px"><code><strong>*</strong></code><strong>靠近变量名</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-808d-aeac-d9170015a40a"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"><strong>命名规范</strong></th><td id="znQs" class="" style="width:232px">通用风格</td><td id="xkJc" class="" style="width:291px"><strong>强制 snake_case</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8028-a8c7-ffcdafa00149"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">全局变量前缀</td><td id="xkJc" class="" style="width:291px"><strong>强制</strong><code><strong>g_</strong></code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-807c-aed9-d4714f4a170d"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">静态变量前缀</td><td id="xkJc" class="" style="width:291px"><strong>强制</strong><code><strong>s_</strong></code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8079-8a84-d1c9a2ecd87d"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">函数命名</td><td id="xkJc" class="" style="width:291px"><strong>模块前缀 + 动词 + 名词</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80e5-9e61-ded0c4972859"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">结构体 typedef</td><td id="xkJc" class="" style="width:291px"><strong>强制，加</strong><code><strong>_t</strong></code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8093-8b05-d615fb49b622"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">枚举 typedef</td><td id="xkJc" class="" style="width:291px"><strong>强制，加</strong><code><strong>_e</strong></code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80cd-8af1-d1d4d726ac16"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">布尔变量前缀</td><td id="xkJc" class="" style="width:291px"><strong>强制</strong><code><strong>is_</strong></code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8062-828c-e3831a8d6e61"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">函数指针后缀</td><td id="xkJc" class="" style="width:291px">推荐<code>_fn</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8064-9b8d-c01b8c77bb9e"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"><strong>函数设计</strong></th><td id="znQs" class="" style="width:232px">函数长度</td><td id="xkJc" class="" style="width:291px"><strong>理想≤50 行</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8041-a1c6-cf3cd12fe2ea"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">参数数量</td><td id="xkJc" class="" style="width:291px"><strong>尽量≤5 个</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80b5-b77f-fde806d0de76"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">缩进层次</td><td id="xkJc" class="" style="width:291px"><strong>≤3 级</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-800d-a464-d6fbf59234a9"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"><strong>错误处理</strong></th><td id="znQs" class="" style="width:232px">返回值规范</td><td id="xkJc" class="" style="width:291px"><strong>成功 0，失败负错误码</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8002-b2da-da1d5f57a803"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">goto 使用</td><td id="xkJc" class="" style="width:291px"><mark class="highlight-red"><strong>不使用 goto</strong></mark></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8041-9e90-fc024245e3d1"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">返回值检查</td><td id="xkJc" class="" style="width:291px"><strong>必须检查所有</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80c4-a998-fd3721ca197a"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"><strong>类型定义</strong></th><td id="znQs" class="" style="width:232px">整数类型</td><td id="xkJc" class="" style="width:291px"><strong>强制 C99 标准类型</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80e7-a2b2-fded693df249"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">char 使用</td><td id="xkJc" class="" style="width:291px"><strong>仅用于字符</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8021-a0ab-df5da6473b71"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"><strong>浮点运算</strong></th><td id="znQs" class="" style="width:232px">浮点类型</td><td id="xkJc" class="" style="width:291px"><strong>强制 float</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8073-ae63-e505bb82fd8f"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">数学函数</td><td id="xkJc" class="" style="width:291px"><strong>必须使用 sinf () 等</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8065-9829-ed7dbdea188b"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">浮点常量</td><td id="xkJc" class="" style="width:291px"><strong>必须使用 3.14f</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80c8-9f9c-c1974e59ae1d"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"><strong>内存管理</strong></th><td id="znQs" class="" style="width:232px">动态内存</td><td id="xkJc" class="" style="width:291px"><strong>尽量避免</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-806a-a418-f000de48f433"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">栈使用</td><td id="xkJc" class="" style="width:291px"><strong>禁止栈上大数组</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-809f-a87a-d3be6c114959"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"><strong>中断处理</strong></th><td id="znQs" class="" style="width:232px">ISR 长度</td><td id="xkJc" class="" style="width:291px"><strong>尽可能短</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-801d-b97f-dfffd06dde9c"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">ISR 中浮点运算</td><td id="xkJc" class="" style="width:291px"><strong>禁止</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80d4-85c5-d3535f8e508a"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"><strong>安全编码</strong></th><td id="znQs" class="" style="width:232px">数组边界检查</td><td id="xkJc" class="" style="width:291px"><strong>必须</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80ca-ace7-c7e2e82d8922"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">空指针检查</td><td id="xkJc" class="" style="width:291px"><strong>必须</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80be-be7c-fb3f27f3da2f"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">不安全函数</td><td id="xkJc" class="" style="width:291px"><strong>禁止</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-808c-a665-d796d4240700"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">用户输入验证</td><td id="xkJc" class="" style="width:291px"><strong>必须</strong></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80db-b7cd-cbfef335368d"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"><strong>注释风格</strong></th><td id="znQs" class="" style="width:232px">注释类型</td><td id="xkJc" class="" style="width:291px"><strong>优先</strong><code><strong>/* */</strong></code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80f7-b234-d99b79704efb"><th id="d?Nb" class="simple-table-header-color simple-table-header" style="width:128px"></th><td id="znQs" class="" style="width:232px">函数注释</td><td id="xkJc" class="" style="width:291px"><strong>Doxygen 风格</strong></td></tr></div></tbody></table></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-8015-8184-c69f34e2ddda"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-80e2-be3e-e89ffc481198" class="">1. 前言</h2></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-807d-b9b8-e4c8625250cd" class="">本规范严格遵循 Linux 内核编码风格的核心原则，针对嵌入式开发场景进行了优化调整（Tab 宽度改为 4 字符）。</p></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-8061-9d52-c50491f86cce" class="">所有参与本项目的开发人员必须严格遵守本规范。修改已有代码时，<strong>一致性优先于本规范</strong>，即必须与周围代码风格保持完全一致。</p></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-80eb-a4f8-d008dfc058d3"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-8059-9792-c95af12c8bd8" class="">2. 基本原则</h2></div><div style="display:contents" dir="auto"><ol type="1" id="37b02a2c-c49e-80b7-8ff1-c58d46ed4556" class="numbered-list" start="1"><li><mark class="highlight-red"><strong>可读性第一</strong></mark><mark class="highlight-red">：代码是写给人看的，其次才是给机器执行的</mark></li></ol></div><div style="display:contents" dir="auto"><ol type="1" id="37b02a2c-c49e-80cb-a9e0-cc38d1aef479" class="numbered-list" start="2"><li><mark class="highlight-red"><strong>一致性绝对优先</strong></mark><mark class="highlight-red">：无论本规范如何规定，修改已有代码时必须与周围代码风格保持完全一致</mark></li></ol></div><div style="display:contents" dir="auto"><ol type="1" id="37b02a2c-c49e-80ce-8e99-d2f34efdb9a5" class="numbered-list" start="3"><li><strong>KISS 原则</strong>：保持简单，避免过度设计</li></ol></div><div style="display:contents" dir="auto"><ol type="1" id="37b02a2c-c49e-8095-a14c-ce31611fb8bf" class="numbered-list" start="4"><li><strong>最小化全局状态</strong>：尽量减少全局变量的使用</li></ol></div><div style="display:contents" dir="auto"><ol type="1" id="37b02a2c-c49e-8072-a31d-e5b09f9cd47d" class="numbered-list" start="5"><li><strong>防御性编程</strong>：假设输入可能错误，进行必要的边界检查</li></ol></div><div style="display:contents" dir="auto"><ol type="1" id="37b02a2c-c49e-8072-aa38-cf0b83674b37" class="numbered-list" start="6"><li><strong>零警告原则</strong>：代码必须在最高警告级别下编译通过，不允许有任何警告</li></ol></div><div style="display:contents" dir="auto"><ol type="1" id="37b02a2c-c49e-801c-99ae-e79ebe1f7568" class="numbered-list" start="7"><li><strong>可移植性优先</strong>：尽量使用标准 C 语言特性，避免编译器特定扩展</li></ol></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-8040-9641-cee1b118b800"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-807e-bfc7-dd02bfbf593c" class="">3. 代码格式规范</h2></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-8064-9c4e-e4fa87ddf25c" class="">3.1 缩进与制表符</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8037-9c27-eef01e5f686f" class="bulleted-list"><li style="list-style-type:disc"><strong>强制使用制表符(Tab)进行缩进</strong>，绝对禁止使用空格缩进或空格与 Tab 混合</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80c7-8446-ff6a98af5cd0" class="bulleted-list"><li style="list-style-type:disc"><strong>Tab 宽度必须设置为 4 个字符</strong></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8003-9f07-cbdc248b2e73" class="bulleted-list"><li style="list-style-type:disc">永远不要在 Tab 前面放置空格</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8010-9491-c83149b00f06" class="bulleted-list"><li style="list-style-type:disc">不要使用空格来对齐变量声明或赋值</li></ul></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-8077-832f-c569a393ba73" class="">3.2 大括号规则（Linux 内核强制）</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8098-aaab-e50ff88c24e4" class="bulleted-list"><li style="list-style-type:disc"><strong>函数定义的左大括号</strong> <code>{</code> <strong>必须单独占一行</strong></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80e6-997b-fc19a4b7308a" class="bulleted-list"><li style="list-style-type:disc"><strong>控制语句(if/for/while/switch)的左大括号</strong> <code>{</code> <strong>建议单独占一行</strong></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80f4-b0f4-fe9cefbc6621" class="bulleted-list"><li style="list-style-type:disc">单行语句可以不使用大括号（但建议始终使用）</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8003-bc93-f6f8c2250d98" class="bulleted-list"><li style="list-style-type:disc"><code>else</code> 关键字必须写在前后两个大括号的同一行</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80d8-81cf-d1298c25e502" class="bulleted-list"><li style="list-style-type:disc">右大括号单独占一行</li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-80aa-aea5-f2bd9ba7b707" class=""><strong>正确示例</strong>：</p></div><div style="display:contents" dir="auto"><script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js" integrity="sha512-7Z9J3l1+EYfeaPKcGXu3MS/7T+w19WtKQY/n+xzmw4hZhJ9tyYmcUS+4QqAlzhicE5LAfMQSF3iFTK9bQdTxXg==" crossorigin="anonymous" referrerPolicy="no-referrer"></script><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" integrity="sha512-tN7Ec6zAFaVSG3TpNAKtk4DOHNpSwKHxxrsiw4GHKESGPs5njn/0sMCUMl2svV4wo4BK/rCP7juYz+zx+l6oeQ==" crossorigin="anonymous" referrerPolicy="no-referrer"/><script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js" integrity="sha512-8VrjxGFLIkS0mgEmO3p46A5OkqATHhrNVwyv2V7yUeZrk1jmSDuI3SOEpC9XHEHUWEOsfzzcJeBlUkee9lKGrw==" crossorigin="anonymous" referrerPolicy="no-referrer"></script><pre id="37b02a2c-c49e-80a6-88cf-e6f4ae2fff80" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">// 函数左大括号单独一行
+int motor_set_speed(float rpm)
+{
+    // 控制语句左大括号在行尾
+    if (rpm &gt; MAX_RPM)
+        return -EINVAL;
+    else if (rpm &lt; -MAX_RPM)
+        return -EINVAL;
+
+    // 建议始终使用大括号
+    for (int i = 0; i &lt; 3; i++) 
+    {
+        phase_current[i] = 0.0f;
+    }
+
+    return 0;
+}</code></pre></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-8033-8398-e592429b1e40" class=""><strong>错误示例</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-8052-9751-e0391c743a40" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">// 错误：函数左大括号在行尾
+int motor_set_speed(float rpm) {
+    // 错误：case 标签与 switch 对齐
+    switch (state) {
+    case STATE_IDLE:
+        ...
+    }
+}</code></pre></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-80e6-ae97-c112201779df" class="">3.3 行长度与空行</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80ca-b716-c0e7ac5dc409" class="bulleted-list"><li style="list-style-type:disc">每行代码严格保持在 <strong>80 个字符以内</strong>（Linux 内核强制）</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80d3-beee-e587160c410c" class="bulleted-list"><li style="list-style-type:disc">超过 80 个字符时必须合理换行</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8032-a8e1-c7582166d058" class="bulleted-list"><li style="list-style-type:disc">源文件末尾必须有且只有一个空行</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80d8-b976-f35026ec75a6" class="bulleted-list"><li style="list-style-type:disc">禁止连续出现多个空行（最多一个空行）</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8043-864b-f14734f9ceb5" class="bulleted-list"><li style="list-style-type:disc">函数之间必须有一个空行</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80e2-8857-cfecdb444048" class="bulleted-list"><li style="list-style-type:disc">函数内逻辑块之间可以有一个空行分隔</li></ul></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-80c6-914a-fdc5222bde65" class="">3.4 空格使用规则</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-808c-85bf-d808deac70e8" class="bulleted-list"><li style="list-style-type:disc">关键字后必须加一个空格：<code>if, switch, case, for, do, while, return</code></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8080-9589-e45e9c1a79c2" class="bulleted-list"><li style="list-style-type:disc">函数名与左括号之间 <strong>不能</strong> 有空格</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-809b-9594-d56486df4483" class="bulleted-list"><li style="list-style-type:disc">二元和三元运算符两侧各加一个空格：<code>= + - &lt; &gt; * / % | &amp; ^ &lt;= &gt;= == != ? :</code></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80b6-8f31-f44a9a20c04e" class="bulleted-list"><li style="list-style-type:disc">一元运算符后 <strong>不能</strong> 有空格：<code>&amp; * + - ~ ! sizeof</code></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80e6-9f58-c8fde72d2937" class="bulleted-list"><li style="list-style-type:disc">结构体成员操作符 <code>.</code> 和 <code>-&gt;</code> 前后 <strong>不能</strong> 有空格</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8027-b70f-f1e428be18c0" class="bulleted-list"><li style="list-style-type:disc">逗号后面必须加一个空格</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-803c-8843-e24497b126bd" class="bulleted-list"><li style="list-style-type:disc">行尾绝对禁止留空白字符</li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-80c8-aa5d-c3a9be3f8335" class=""><strong>正确示例</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-8070-8a1a-d008cd029aaa" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">if (a &gt; b) 
+{
+    c = a + b;
+    d = e * f;
+    g = h[i];
+    obj-&gt;member = 10;
+}</code></pre></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-8042-a8e8-c034edea67e5" class="">3.5 指针声明</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80a9-9808-fadb5569739a" class="bulleted-list"><li style="list-style-type:disc">必须靠近变量名，而不是类型名</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80bd-a13b-de8cfd57d706" class="bulleted-list"><li style="list-style-type:disc">多个指针变量声明时，每个变量前都要有</li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-80e0-94af-cb686ffc2fb4" class=""><strong>正确示例</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-8035-969a-fd32ce15c084" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">uint8_t *tx_buffer;
+uint8_t *rx_buffer, *temp_buffer;
+float *get_phase_currents(void);</code></pre></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-80ea-9263-f69cc0164a98" class="">3.6 换行规则</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8036-8be3-dfec048327b6" class="bulleted-list"><li style="list-style-type:disc">函数参数过长时，每个参数单独一行，与左括号对齐</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8020-8095-c0c6c0d0ad81" class="bulleted-list"><li style="list-style-type:disc">表达式过长时，在运算符前换行</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8050-a739-efa724e6e66c" class="bulleted-list"><li style="list-style-type:disc">字符串不要随意换行，以免影响 grep 搜索</li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-806d-a79f-c5510c9ea9e7" class=""><strong>正确示例</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-8019-8513-cb0a351631c7" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">int mc_set_current_limit(float max_current,
+                         float min_current,
+                         float ramp_rate)
+{
+    // 函数体
+}
+
+if (motor_state == MOTOR_STATE_RUNNING &amp;&amp;
+    current &gt; MAX_CURRENT &amp;&amp;
+    temperature &gt; MAX_TEMPERATURE) 
+{
+    mc_set_error(ERROR_OVER_CURRENT);
+}</code></pre></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-80a9-9730-f440c0c797b2"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-8037-83de-c2d15b53994d" class="">4. 命名规范</h2></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-80e7-bacc-ffc877f329f0" class="">4.1 通用规则</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-805c-860c-e09d07155d7f" class="bulleted-list"><li style="list-style-type:disc">全部使用<strong>英文</strong>，禁止使用拼音</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80a5-943e-ea15159baadc" class="bulleted-list"><li style="list-style-type:disc">统一使用<strong>snake_case</strong>（小写+下划线）风格，<strong>绝对禁止使用驼峰命名法</strong></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80c5-8fe6-f293f7ab0bfe" class="bulleted-list"><li style="list-style-type:disc">名称应具有描述性，避免无意义的缩写</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80a6-b891-d50c4d2f9dd2" class="bulleted-list"><li style="list-style-type:disc">单字符名称仅允许用于循环计数器(i, j, k)和临时变量(tmp)</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80f9-bc7d-cc06196d19fb" class="bulleted-list"><li style="list-style-type:disc">避免使用保留字和标准库函数名</li></ul></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-804f-b6b3-efef4c888902" class="">4.2 具体命名规则</h3></div><div style="display:contents" dir="ltr"><table id="37b02a2c-c49e-80d5-8d95-d84f576c47be" class="simple-table"><thead class="simple-table-header"><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80d2-9a1c-e0fe3316f210"><th id="@X~n" class="simple-table-header-color simple-table-header" style="width:138px">元素类型</th><th id="No&gt;M" class="simple-table-header-color simple-table-header" style="width:306.890625px">命名规则</th><th id="\HaW" class="simple-table-header-color simple-table-header" style="width:393px">Linux 内核示例</th></tr></div></thead><tbody><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-807b-b2d0-f2609b86b03f"><td id="@X~n" class="" style="width:138px"><strong>函数</strong></td><td id="No&gt;M" class="" style="width:306.890625px">全小写+下划线（模块前缀+动词+名词）</td><td id="\HaW" class="" style="width:393px"><code>drv_gpio_set_value()</code>, <code>drv_uart_write_dma()</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80cc-8089-e91e65cbf6f0"><td id="@X~n" class="" style="width:138px"><strong>局部变量</strong></td><td id="No&gt;M" class="" style="width:306.890625px">名词，描述内容</td><td id="\HaW" class="" style="width:393px"><code>current_speed</code>, <code>adc_value</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8079-a543-cfcfd2d3d86b"><td id="@X~n" class="" style="width:138px"><strong>全局变量</strong></td><td id="No&gt;M" class="" style="width:306.890625px">加<code>g_</code>前缀</td><td id="\HaW" class="" style="width:393px"><code>g_system_state</code>, <code>g_motor_config</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8052-a7c8-cd7374e2e785"><td id="@X~n" class="" style="width:138px"><strong>静态变量</strong></td><td id="No&gt;M" class="" style="width:306.890625px">加<code>s_</code>前缀</td><td id="\HaW" class="" style="width:393px"><code>s_rx_buffer</code>, <code>s_timer_count</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80df-a1ee-e58e19b30e04"><td id="@X~n" class="" style="width:138px"><strong>宏/常量</strong></td><td id="No&gt;M" class="" style="width:306.890625px">全大写+下划线</td><td id="\HaW" class="" style="width:393px"><code>MAX_SPEED_RPM</code>, <code>UART_BAUD_RATE</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-808a-9dce-d54ab08777ca"><td id="@X~n" class="" style="width:138px"><strong>枚举类型</strong></td><td id="No&gt;M" class="" style="width:306.890625px">加<code>_e</code>后缀</td><td id="\HaW" class="" style="width:393px"><code>motor_state_e</code>, <code>comm_protocol_e</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80bd-ba88-cad90b4b7a6c"><td id="@X~n" class="" style="width:138px"><strong>枚举值</strong></td><td id="No&gt;M" class="" style="width:306.890625px">全大写+下划线</td><td id="\HaW" class="" style="width:393px"><code>MOTOR_STATE_IDLE</code>, <code>COMM_PROTOCOL_CAN</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8008-b5c5-d985a535b36e"><td id="@X~n" class="" style="width:138px"><strong>结构体类型</strong></td><td id="No&gt;M" class="" style="width:306.890625px">加<code>_t</code>后缀</td><td id="\HaW" class="" style="width:393px"><code>motor_config_t</code>, <code>can_packet_t</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80b6-b826-ee564baa8e4b"><td id="@X~n" class="" style="width:138px"><strong>联合体类型</strong></td><td id="No&gt;M" class="" style="width:306.890625px">加<code>_t</code>后缀</td><td id="\HaW" class="" style="width:393px"><code>data_converter_t</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-807d-98b2-d0e323cc7c59"><td id="@X~n" class="" style="width:138px"><strong>头文件保护宏</strong></td><td id="No&gt;M" class="" style="width:306.890625px"><code>__文件名_H__</code></td><td id="\HaW" class="" style="width:393px"><code>__MOTOR_CONTROL_H__</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80a3-b2b4-f0a350fe7b57"><td id="@X~n" class="" style="width:138px"><strong>源文件/头文件</strong></td><td id="No&gt;M" class="" style="width:306.890625px">全小写+下划线（前缀+模块名）</td><td id="\HaW" class="" style="width:393px"><code>motor_control.c</code>, <code>drv_usart_driver.h</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-8055-829b-ca7fe2bf8ee2"><td id="@X~n" class="" style="width:138px"><strong>布尔变量</strong></td><td id="No&gt;M" class="" style="width:306.890625px">使用<code>is_</code>前缀</td><td id="\HaW" class="" style="width:393px"><code>is_running</code>, <code>is_calibrated</code></td></tr></div><div style="display:contents" dir="ltr"><tr id="37b02a2c-c49e-80b0-b08a-f9270415a6d8"><td id="@X~n" class="" style="width:138px"><strong>函数指针</strong></td><td id="No&gt;M" class="" style="width:306.890625px">加<code>_fn</code>后缀</td><td id="\HaW" class="" style="width:393px"><code>send_data_fn</code>, <code>irq_handler_fn</code></td></tr></div></tbody></table></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-8089-9a0c-d074c142b1e5" class="">4.3 模块前缀规则</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8062-b3fc-c98676fbe61d" class="bulleted-list"><li style="list-style-type:disc">每个模块必须有一个唯一的前缀</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-807a-bd13-e1f5dd094f02" class="bulleted-list"><li style="list-style-type:disc">模块内所有对外函数和全局变量都必须使用该前缀</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8092-80a3-ee61d1945fd6" class="bulleted-list"><li style="list-style-type:disc">模块内私有函数可以不加前缀，但必须声明为<code>static</code></li></ul></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-80ae-a34d-f7bc9d0a9d19"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-800e-8128-e22fd8114816" class="">5. 函数设计规范</h2></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-807b-94fd-e8f413987f7f" class="">5.1 函数长度与复杂度</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8022-9bd5-e8a6e86abf3b" class="bulleted-list"><li style="list-style-type:disc">函数应简短，只完成一个明确的功能</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8076-aaba-e158fbec9e91" class="bulleted-list"><li style="list-style-type:disc">理想长度不超过一屏（约 50 行）</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8066-ba97-f099d100ec35" class="bulleted-list"><li style="list-style-type:disc">本地变量数量不超过 10 个</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80b0-b106-e040cbe8ee55" class="bulleted-list"><li style="list-style-type:disc">缩进层次不超过 3 级，超过时应拆分为多个函数</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8045-82ae-c011263e3584" class="bulleted-list"><li style="list-style-type:disc">圈复杂度不超过 10</li></ul></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-802a-96e2-d43847511b02" class="">5.2 函数参数与返回值</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80f7-909c-dc9fcd114d5a" class="bulleted-list"><li style="list-style-type:disc">函数原型必须包含完整的参数名和类型</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-802c-b8bd-c520d5897a95" class="bulleted-list"><li style="list-style-type:disc">参数数量尽量不超过 5 个，超过时应使用结构体传递</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80bc-9816-c4ab1e005636" class="bulleted-list"><li style="list-style-type:disc">输入参数在前，输出参数在后</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-808f-88ac-e34f7948374d" class="bulleted-list"><li style="list-style-type:disc">输出参数使用指针传递</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80a0-ac81-d3d962d56cab" class="bulleted-list"><li style="list-style-type:disc">函数返回值统一规范：<div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-804a-8eba-c86159ee83d5" class="bulleted-list"><li style="list-style-type:circle">成功返回<code>0</code></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80e6-993f-e2c52a7a848a" class="bulleted-list"><li style="list-style-type:circle">失败返回<strong>负的标准错误码</strong>（如<code>EINVAL</code>, <code>ENOMEM</code>, <code>EIO</code>）</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-802b-8403-f50fbb60cd4e" class="bulleted-list"><li style="list-style-type:circle">布尔函数返回<code>true</code>或<code>false</code></li></ul></div></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80ce-8664-fbb271f85f77" class="bulleted-list"><li style="list-style-type:disc">不要使用返回值返回数据，数据应通过输出参数返回</li></ul></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-809e-9f01-e64968270e38" class="">5.3 错误处理</h3></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-802e-8374-f3b392b74792" class="">采用分层递进式错误处理，确保资源正确释放：</p></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-8095-a7e2-d5fb505b364d" class=""><strong>复杂场景替代方案</strong>：使用初始化表统一管理资源生命周期</p></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-8026-968a-ec7b378b172b" class="">5.4 函数可见性</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80cf-812a-e78b3463ecd7" class="bulleted-list"><li style="list-style-type:disc">模块内私有函数必须声明为<code>static</code></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80f9-863a-fc5b28f53d41" class="bulleted-list"><li style="list-style-type:disc">对外函数在头文件中声明</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8080-b458-fd823947184c" class="bulleted-list"><li style="list-style-type:disc">不要在头文件中声明模块内私有函数</li></ul></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-8020-824d-f8996230a388"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-804a-a859-eca18a557f41" class="">6. 数据结构与类型定义</h2></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-80db-890c-dbfb32c4d29f" class="">6.1 类型定义(typedef)</h3></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-80f3-a022-f10b631e0e35" class=""><strong>Linux 内核原则</strong>：不要滥用 typedef，除非是：</p></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8042-90e5-f47ecaf495c4" class="bulleted-list"><li style="list-style-type:disc">完全不透明的对象</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8083-b83b-cd05c24ea029" class="bulleted-list"><li style="list-style-type:disc">明确的整数类型（如 u8, u16, u32）</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-807a-a4da-f4ce0d46d6eb" class="bulleted-list"><li style="list-style-type:disc">用于类型检查的新类型</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80b8-83f7-d191553eee9f" class="bulleted-list"><li style="list-style-type:disc"><strong>强制使用 C99 标准整数类型</strong>：<code>uint8_t</code>, <code>uint16_t</code>, <code>uint32_t</code>, <code>int8_t</code>, <code>int16_t</code>, <code>int32_t</code></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80b8-8c73-e616e74e266d" class="bulleted-list"><li style="list-style-type:disc"><strong>绝对禁止使用</strong> <code>char</code> <strong>表示数值</strong>，只用于表示字符</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-809b-aa7f-e6a25e729469" class="bulleted-list"><li style="list-style-type:disc">嵌入式系统中 <strong>优先使用单精度浮点数</strong> <code>float</code></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8019-bc36-cd6fe10c7b1d" class="bulleted-list"><li style="list-style-type:disc">不要对基本类型使用 typedef，如 <code>typedef int my_int;</code></li></ul></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-80a3-8c0f-d5fbf7b978d4" class="">6.2 结构体设计</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8028-b1d3-c8155f83df04" class="bulleted-list"><li style="list-style-type:disc">结构体成员按类型大小从大到小排列，以减少内存对齐浪费</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80c2-8266-e586d2198751" class="bulleted-list"><li style="list-style-type:disc">相关的成员放在一起</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8063-ae12-fe6fdb5091f6" class="bulleted-list"><li style="list-style-type:disc">结构体中可以包含函数指针（用于实现面向对象）</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80c8-a443-d59b7052d9fa" class="bulleted-list"><li style="list-style-type:disc">初始化结构体时使用指定初始化器</li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-802a-95ed-c1d69c3a10e6" class=""><strong>正确示例</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-8050-a34c-cbd4831ca42c" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">typedef struct 
+{
+    float phase_resistance;
+    float phase_inductance;
+    float bemf_constant;
+    float current_max;
+    float speed_max;
+    uint8_t pole_pairs;
+    uint8_t motor_type;
+    bool is_sensorless;
+} motor_config_t;
+
+// 初始化
+motor_config_t config = 
+{
+    .phase_resistance = 0.1f,
+    .phase_inductance = 0.0001f,
+    .bemf_constant = 0.01f,
+    .current_max = 10.0f,
+    .speed_max = 10000.0f,
+    .pole_pairs = 7,
+    .motor_type = MOTOR_TYPE_BLDC,
+    .is_sensorless = true,
+};</code></pre></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-8015-b13a-f5c2f2541100" class="">6.3 联合体使用</h3></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-8048-955b-f8f73f0f724f" class="">联合体仅用于通信协议数据解析和数据类型转换，不要用于其他目的：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-8075-b053-f48ddba53a66" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">// CAN 协议数据转换联合体
+typedef union 
+{
+    uint8_t bytes[8];
+    int32_t int32[2];
+    uint32_t uint32[2];
+    float float32[2];
+} can_data_t;</code></pre></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-80f4-b418-d6dda1a6559a"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-80d1-a059-e13dded2ec40" class="">7. 宏与枚举</h2></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-800a-9685-eb933fe8c85a" class="">7.1 宏定义规则</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80ed-9878-df6c40ab7c8b" class="bulleted-list"><li style="list-style-type:disc">宏名全大写，单词间用下划线分隔</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-803a-b98d-d56c6a96b3bf" class="bulleted-list"><li style="list-style-type:disc">宏参数必须用括号括起来</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8098-a49c-f452c1d8b77c" class="bulleted-list"><li style="list-style-type:disc">宏表达式必须用括号括起来</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80d2-87c7-ed5928104922" class="bulleted-list"><li style="list-style-type:disc">多行宏使用<code>do { ... } while (0)</code>包裹</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8078-bf45-c8a066fef7a1" class="bulleted-list"><li style="list-style-type:disc">避免使用复杂的宏，优先使用<code>static inline</code>函数</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-804b-8e4e-fdc6d0748fe4" class="bulleted-list"><li style="list-style-type:disc">不要使用宏定义函数，除非是性能关键路径</li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-808a-8b78-e3d1a931b705" class=""><strong>正确示例</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-803a-9bfc-c612a3ec3931" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">#define MIN(a, b) ((a) &lt; (b) ? (a) : (b))
+#define MAX(a, b) ((a) &gt; (b) ? (a) : (b))
+#define CLAMP(x, min, max) ((x) &lt; (min) ? (min) : ((x) &gt; (max) ? (max) : (x)))
+
+#define ENTER_CRITICAL() do { \\
+    __disable_irq(); \\
+} while (0)
+
+#define EXIT_CRITICAL() do { \\
+    __enable_irq(); \\
+} while (0)</code></pre></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-8035-8711-f030bd630b3c" class="">7.2 枚举使用</h3></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-8027-bfa9-d560d98a36ec" class=""><strong>优先使用枚举代替宏定义一组相关的常量</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-80c4-b0e1-ef939e2cf67f" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">typedef enum 
+{
+    MOTOR_CTRL_MODE_DUTY,
+    MOTOR_CTRL_MODE_CURRENT,
+    MOTOR_CTRL_MODE_SPEED,
+    MOTOR_CTRL_MODE_POSITION,
+} motor_ctrl_mode_e;</code></pre></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80fb-8a01-d5cfdef50a15" class="bulleted-list"><li style="list-style-type:disc">枚举值从 0 开始自动递增</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-801e-9ff0-d84727467c90" class="bulleted-list"><li style="list-style-type:disc">最后一个枚举值可以加逗号（便于后续添加）</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8010-885a-ce2dd3f17b29" class="bulleted-list"><li style="list-style-type:disc">不要使用显式赋值，除非有特殊需要</li></ul></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-801d-a048-fa3b718cfd38"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-804e-90b7-c5d8b2c69456" class="">8. 注释规范</h2></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-808d-a226-f47385048f6f" class="">8.1 注释风格</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-805f-a895-c1c571194c9b" class="bulleted-list"><li style="list-style-type:disc"><strong>优先使用传统的</strong><code><strong>/* ... */</strong></code><strong>多行注释</strong>（Linux 内核标准）</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8069-afc4-cf988028a00f" class="bulleted-list"><li style="list-style-type:disc">单行注释也可以使用<code>//</code>，但保持风格一致</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80af-a5d5-daa93bade2dd" class="bulleted-list"><li style="list-style-type:disc">函数注释必须使用<strong>Doxygen 风格</strong></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80be-bacb-c7e784a2abe4" class="bulleted-list"><li style="list-style-type:disc">注释与代码之间至少有一个空格</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80b6-9aca-ca35331be40b" class="bulleted-list"><li style="list-style-type:disc">注释推荐单独占一行</li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-8065-bccf-f911b4624b91" class=""><strong>正确示例</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-8085-ab5b-fb2be497cc70" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">/* 设置电机电流 */
+mc_set_current(10.0f);</code></pre></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-808a-9ad2-e6dfa4afe1af" class="">8.2 注释内容</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-803f-b9cc-e531c0ab14cc" class="bulleted-list"><li style="list-style-type:disc">注释&quot;为什么&quot;，而不是&quot;怎么做&quot;</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80ed-9b09-f9855934f3c6" class="bulleted-list"><li style="list-style-type:disc">不要注释显而易见的代码</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8086-9c4d-e2cf16b1d841" class="bulleted-list"><li style="list-style-type:disc">注释复杂的算法、边界条件和特殊处理</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8068-940c-f4eb927776f1" class="bulleted-list"><li style="list-style-type:disc">注释全局变量的用途和使用注意事项</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80fb-8834-dc0d395c7580" class="bulleted-list"><li style="list-style-type:disc">注释函数的功能、参数、返回值和可能的错误</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80f4-a0f8-da0b68918e15" class="bulleted-list"><li style="list-style-type:disc">注释 TODO 和 FIXME，并包含日期和作者</li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-8066-9e43-d9d4ab2a44b6" class=""><strong>Doxygen 函数注释示例</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-8004-be28-d7c3308e9c22" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">/**
+ * @brief  创建一个RTOS线程
+ * 
+ * @param  name          : 线程名称，主要用于调试和日志输出
+ * @param  func          : 线程入口函数，必须符合drv_rtos_thread_func_t类型定义
+ * @param  priority      : 线程优先级，使用drv_rtos_priority_e枚举类型定义
+ * @param  stack_size    : 线程栈大小，单位为字节，0表示使用默认栈大小
+ * @param  arg           : 传递给线程入口函数的参数，可以是任意类型的指针
+ * @return :  成功返回线程句柄，失败返回NULL
+ * 
+ * @note   线程创建成功后会自动运行，无需手动启动
+ */
+drv_rtos_thread_handle_t drv_rtos_thread_create(const char			  *name,
+																								drv_rtos_thread_func_t func,
+																								drv_rtos_priority_e	   priority,
+																								uint32_t			   stack_size,
+																								void const			  *arg);</code></pre></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-80db-b6b2-cc50b4fd1649"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-807b-a878-e59f351ead9e" class="">9. 错误处理规范</h2></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-80a1-b07f-fa687d7f0ee8" class="">9.1 错误码定义</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8033-a077-d87e374a7fcd" class="bulleted-list"><li style="list-style-type:disc">使用标准 POSIX 错误码：<code>EINVAL</code>, <code>ENOMEM</code>, <code>EIO</code>, <code>EBUSY</code>, <code>ETIMEDOUT</code>等</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8010-8f0f-cf2a57400352" class="bulleted-list"><li style="list-style-type:disc">自定义错误码从-1000 开始</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80b2-b5d3-d16226f13d5c" class="bulleted-list"><li style="list-style-type:disc">所有错误码必须在统一的头文件中定义</li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-8056-8eff-e1a1ee872bcd" class=""><strong>示例</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-8053-b837-fa5215887e8b" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">// error_codes.h
+#define ERROR_BASE -1000
+#define ERROR_MOTOR_NOT_INITIALIZED (ERROR_BASE - 1)
+#define ERROR_OVER_CURRENT (ERROR_BASE - 2)
+#define ERROR_OVER_TEMPERATURE (ERROR_BASE - 3)
+#define ERROR_COMMUNICATION_FAILED (ERROR_BASE - 4)</code></pre></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-80da-a153-e47fb500c5d2" class="">9.2 错误处理原则</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-800c-9574-fc378a03dec1" class="bulleted-list"><li style="list-style-type:disc">所有函数返回值都必须检查</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8033-8c94-e115e5d117f9" class="bulleted-list"><li style="list-style-type:disc">不要忽略可能失败的函数调用</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80a4-bef1-f66785b14f8c" class="bulleted-list"><li style="list-style-type:disc">错误发生时，应记录错误信息并进行适当的清理</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-803d-b3a3-e42a73cadeae" class="bulleted-list"><li style="list-style-type:disc">避免&quot;静默失败&quot;</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-807e-98f2-d386666c5a0e" class="bulleted-list"><li style="list-style-type:disc">不要在错误处理代码中引入新的错误</li></ul></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-80ad-b0ca-ed76e0ab30f4"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-80ef-94c2-c962818e509d" class="">10. 嵌入式特殊要求</h2></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-806b-9bb3-ecfdf253afe5" class="">10.1 浮点运算</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80f3-9655-d34ab547a28f" class="bulleted-list"><li style="list-style-type:disc"><strong>强制使用单精度浮点数</strong><code><strong>float</strong></code>，绝对禁止使用<code>double</code></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-802f-8b0a-c1ca9ccf081d" class="bulleted-list"><li style="list-style-type:disc"><strong>必须使用带</strong><code><strong>f</strong></code><strong>后缀的数学函数</strong>：<code>sinf()</code>, <code>cosf()</code>, <code>powf()</code>, <code>fabsf()</code>, <code>sqrtf()</code>等</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80cb-a58c-e508f59ce8ac" class="bulleted-list"><li style="list-style-type:disc">所有浮点常量必须加<code>f</code>后缀</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8099-a4b3-e8ca0984554e" class="bulleted-list"><li style="list-style-type:disc">理由：STM32F4/F7/H7 的 FPU 只支持 32 位单精度浮点运算，双精度运算会慢 50 倍以上</li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-8078-a145-f149f2e25384" class=""><strong>正确示例</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-80c1-99f0-d99c882e78d7" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">float angle = 1.5708f;
+float sin_angle = sinf(angle);
+float abs_value = fabsf(-10.0f);</code></pre></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-805b-9e24-f028616f6ec9" class="">10.2 内存管理</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-806e-990a-c030e76b0d8f" class="bulleted-list"><li style="list-style-type:disc"><strong>尽量避免动态内存分配(malloc/free)</strong>，所有内存应在编译时静态分配</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8035-924b-c4bb875e7793" class="bulleted-list"><li style="list-style-type:disc">若必须使用动态内存，确保在所有退出路径都释放内存</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-806e-95a2-cd3d23880eb3" class="bulleted-list"><li style="list-style-type:disc">栈空间非常有限（通常只有几 KB），禁止在栈上分配大数组</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80e8-8d7b-fda526570d7d" class="bulleted-list"><li style="list-style-type:disc">所有全局变量和静态变量必须显式初始化</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8063-9ffe-f6617b6cfef2" class="bulleted-list"><li style="list-style-type:disc">不要使用<code>alloca()</code>函数</li></ul></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-80b7-809a-ed755f860caf" class="">10.3 中断处理</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8001-a61a-c623ce3f8b97" class="bulleted-list"><li style="list-style-type:disc">中断服务程序(ISR)必须尽可能短</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80a6-a666-cc625ef67f11" class="bulleted-list"><li style="list-style-type:disc">ISR 中只做最必要的工作：清除中断标志、更新状态变量、填充缓冲区</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8090-a971-ed3454df9fb1" class="bulleted-list"><li style="list-style-type:disc">复杂处理必须交给主循环或 RTOS 任务</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80d6-bc4a-ecf8989a344c" class="bulleted-list"><li style="list-style-type:disc">ISR 中<strong>禁止使用浮点运算</strong></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8080-8bf7-e3766371281b" class="bulleted-list"><li style="list-style-type:disc">ISR 中<strong>禁止调用不可重入函数</strong>（如<code>printf</code>, <code>malloc</code>）</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8060-8a58-ef9779d80d9b" class="bulleted-list"><li style="list-style-type:disc">共享变量必须使用<code>volatile</code>修饰，并进行适当的临界区保护</li></ul></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-8047-88a0-e8e45dbddfa0" class="">10.4 硬件操作</h3></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80d9-b8b7-d4a6bcb2f473" class="bulleted-list"><li style="list-style-type:disc">硬件相关代码必须放在单独的驱动模块中</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8026-b493-c8744b2b9b1a" class="bulleted-list"><li style="list-style-type:disc">使用宏定义硬件寄存器地址和位掩码</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-802f-910f-e27802208fa1" class="bulleted-list"><li style="list-style-type:disc">应用代码中禁止直接操作硬件寄存器</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8070-8211-e241a6b3b4a9" class="bulleted-list"><li style="list-style-type:disc">硬件初始化时，应先复位外设再进行配置</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8001-9577-e3c891d49aaa" class="bulleted-list"><li style="list-style-type:disc">所有硬件访问必须进行边界检查</li></ul></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-8034-9a62-e72ea5aa6808"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-80ee-9e34-c2f30809e862" class="">11. 头文件规范</h2></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-808b-98d7-eb7b7a90191e" class="bulleted-list"><li style="list-style-type:disc">头文件必须包含头文件保护宏</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8020-818e-c94d0f6f764e" class="bulleted-list"><li style="list-style-type:disc">头文件保护宏格式：<code>__文件名_H__</code></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8031-9187-e757e06a66b7" class="bulleted-list"><li style="list-style-type:disc">头文件中只包含必要的头文件</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80b8-949d-e44f90885423" class="bulleted-list"><li style="list-style-type:disc">不要在头文件中定义变量和函数</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-801c-9c82-dd7bba9d85c5" class="bulleted-list"><li style="list-style-type:disc">不要在头文件中包含<code>.c</code>文件</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8056-9cf8-e6ba572b233a" class="bulleted-list"><li style="list-style-type:disc">头文件应该是自包含的，即包含它就能编译通过</li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-80fd-a055-c9bb00562840" class=""><strong>正确示例</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-8086-bfa6-d90d396743a5" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">// motor.h
+#ifndef __MOTOR_H__
+#define __MOTOR_H__
+
+#include &lt;stdint.h&gt;
+#include &lt;stdbool.h&gt;
+#include &quot;motor_config.h&quot;
+
+int motor_init(motor_config_t *config);
+int motor_set_current(float current);
+float motor_get_current(void);
+
+#endif /* __MOTOR_H__ */</code></pre></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-807b-9916-d53e27f22ee1"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-8036-9dbb-fdb21e496fca" class="">12. 日志与调试规范</h2></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80e3-97e0-f22e382c6b4f" class="bulleted-list"><li style="list-style-type:disc">使用统一的日志系统，不要直接使用<code>printf</code></li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-806b-bae8-cceef1371617" class="bulleted-list"><li style="list-style-type:disc">日志级别分为：DEBUG, INFO, WARNING, ERROR, FATAL</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-809a-92c0-eec63ed4b168" class="bulleted-list"><li style="list-style-type:disc">调试代码使用<code>DEBUG</code>宏包裹，发布版本中自动移除</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-808b-8f66-d404664a5cd9" class="bulleted-list"><li style="list-style-type:disc">不要在代码中留下注释掉的代码</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8027-a618-c868241db552" class="bulleted-list"><li style="list-style-type:disc">使用断言(assert)检查前置条件和后置条件</li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-801f-994c-eeefe6eed270" class=""><strong>示例</strong>：</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-801c-b0a6-cb36123956cb" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">#define pr_debug(fmt, ...) \\
+    do { \\
+        if (DEBUG) \\
+            printf(&quot;[DEBUG] %s:%d: &quot; fmt &quot;\\r\\n&quot;, __FILE__, __LINE__, ##__VA_ARGS__); \\
+    } while (0)
+
+#define pr_err(fmt, ...) \\
+    printf(&quot;[ERROR] %s:%d: &quot; fmt &quot;\\r\\n&quot;, __FILE__, __LINE__, ##__VA_ARGS__)
+
+int motor_set_current(float current)
+{
+    assert(config != NULL);
+
+    if (current &gt; MAX_CURRENT || current &lt; -MAX_CURRENT) {
+        pr_err(&quot;Current out of range: %f&quot;, current);
+        return -EINVAL;
+    }
+
+    pr_debug(&quot;Setting current to %f&quot;, current);
+
+    // 函数体
+}</code></pre></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-8093-9172-f54d68bc9b15"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-80a1-81e8-de5e54b7a448" class="">13. 安全编码规范</h2></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8086-a213-e9d4029040c9" class="bulleted-list"><li style="list-style-type:disc">所有数组访问必须进行边界检查</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8085-8d7f-c32bce732d1b" class="bulleted-list"><li style="list-style-type:disc">所有指针在使用前必须检查是否为 NULL</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80bd-8507-e2151812f7ec" class="bulleted-list"><li style="list-style-type:disc">不要使用不安全的函数：<code>gets()</code>, <code>strcpy()</code>, <code>sprintf()</code>等</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-801d-9481-dfb1308559e5" class="bulleted-list"><li style="list-style-type:disc">使用安全版本的函数：<code>strncpy()</code>, <code>snprintf()</code>等</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80d5-91e6-c44f905ef95f" class="bulleted-list"><li style="list-style-type:disc">所有用户输入必须进行验证</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-8017-8c20-e64dc0e5286f" class="bulleted-list"><li style="list-style-type:disc">避免缓冲区溢出</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80d8-af0d-c81636c00918" class="bulleted-list"><li style="list-style-type:disc">不要使用可变长度数组(VLA)</li></ul></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-80e8-ba68-fba025149a1d"/></div><div style="display:contents" dir="auto"><h2 id="37b02a2c-c49e-80d6-93e1-e562337d97b4" class="">14. 附录</h2></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-807f-bfa4-d660cf15d8a8" class="">附录 A：clang-format 配置文件</h3></div><div style="display:contents" dir="auto"><script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js" integrity="sha512-6O/PZimM3TD1NN3yrazePA4AbZrPcwt1QCGJrVY7WoHDJROZFc9TlBvIKMe+QfqgcslW4lQeBzNJEJvIMC8WhA==" crossorigin="anonymous" referrerPolicy="no-referrer"></script><pre id="37b02a2c-c49e-80a3-8e05-fdae7975db9d" class="code code-wrap"><code class="language-yaml" style="white-space:pre-wrap;word-break:break-all">---
+# https://clang.llvm.org/docs/ClangFormatStyleOptions.html
+
+BasedOnStyle:   LLVM
+Language:        Cpp
+
+# this style configuration is based on google style configuration.
+# The following configuration is different from the basic configuration.
+
+# 缩进宽度
+IndentWidth:     4
+
+# 访问权限说明符(public/private等)的偏移
+AccessModifierOffset: -4
+
+# # 开括号(开圆括号、尖括号、方括号)后的对齐: Align, DontAlign, AlwaysBreak(总是在开括号后换行)
+# AlignAfterOpenBracket: Align
+
+# # 连续赋值时，对齐所有等号
+AlignConsecutiveAssignments: false
+
+# # 连续声明时，对齐所有声明的变量名
+AlignConsecutiveDeclarations: true
+
+# 反斜杆换行的对齐方式
+# -- DontAlign - 不进行对齐
+# -- Left - 反斜杠靠左对齐
+# -- Right - 反斜杠靠右对齐
+AlignEscapedNewlines: Right
+
+# 二元、三元表达式的对齐方式（当表达式需要占用多行时）
+# -- DontAlign - 不进行对齐
+# -- Align - 从操作符开始对齐
+# -- AlignAfterOperator - 从操作数开始对齐
+AlignOperands:   true
+
+# # 是否对齐行尾注释
+AlignTrailingComments: true
+
+# 函数声明的所有参数在放在下一行
+AllowAllParametersOfDeclarationOnNextLine: false
+
+# 是否允许短的代码块放在同一行
+AllowShortBlocksOnASingleLine: false
+
+# # 短的case标签和语句放在同一行
+AllowShortCaseLabelsOnASingleLine: true
+
+# # 短的函数放在同一行
+# -- None - 不把短的函数放在同一行
+# -- InlineOnly - 只把类内的内联函数放在同一行，全局的空函数不放在同一行
+# -- Empty - 只把空的函数放在同一行
+# -- Inline - 把类内的内联函数放在同一行，全局的空函数不放在同一行
+# -- All - 都允许放在同一行
+AllowShortFunctionsOnASingleLine: InlineOnly
+
+# # 短的if语句保持在同一行
+# AllowShortIfStatementsOnASingleLine: true
+
+# # 短的循环保持在同一行
+# AllowShortLoopsOnASingleLine: true
+
+# # 总是在返回类型后换行: None, All, TopLevel(顶级函数，不包括在类中的函数),
+# # AllDefinitions(所有的定义，不包括声明), TopLevelDefinitions(所有的顶级函数的定义)
+# AlwaysBreakAfterReturnType: None
+
+# # 总是在多行string字面量前换行
+# AlwaysBreakBeforeMultilineStrings: true
+
+# # 总是在template声明后换行
+AlwaysBreakTemplateDeclarations: true
+
+# # 函数调用时，参数的放置规则
+# -- false - 参数要么放在同一行，要么每个参数占用一行
+# -- true - 不做强制要求
+BinPackArguments: true
+
+# 函数声明、定义时，参数的放置规则
+# -- false - 参数要么放在同一行，要么每个参数占用一行
+# -- true - 不做强制要求
+BinPackParameters: true
+
+# 大括号放置风格
+# -- Attach - 大括号紧随前方内容，放在同一行
+# -- Linux - 与 Attach 类似，除了 函数、命名空间、类定义 的大括号放在下一行
+# -- Mozilla - 与 Attach 类似，除了枚举、函数、结构（class\struct\union)的大括号放在下一行
+# -- Stroustrup - 与 Attach 类似，但函数定义前、catch前方、else前方的&quot;{}&quot;放在单独一行
+# -- Allman - 总是换行
+# -- Whitesmiths - 类似 Allman，但&quot;{}&quot;和内部的语句对齐到同样位置
+# -- GNU - 总是换行，但在控制语句后的&quot;{}&quot;总是对齐到下一个位置
+# -- WebKit - 与 Attach 类似，但在函数定义前换行
+# -- Custom - 依赖 BraceWrapping
+#   注：这里认为语句块也属于函数
+BreakBeforeBraces: Allman
+
+# 大括号换行，只有当BreakBeforeBraces设置为Custom时才有效
+BraceWrapping:
+  # class定义后面
+  AfterClass: true
+  # 控制语句后面
+  AfterControlStatement: false
+  # enum定义后面
+  AfterEnum: false
+  # 函数定义后面
+  AfterFunction: true
+  # 命名空间定义后面
+  AfterNamespace: true
+  # ObjC定义后面
+  AfterObjCDeclaration: false
+  # struct定义后面
+  AfterStruct: false
+  # union定义后面
+  AfterUnion: false
+  # extern之后
+  AfterExternBlock: true
+  # catch之前
+  BeforeCatch: false
+  # else之前
+  BeforeElse: false
+  # 继续缩进大括号
+  IndentBraces: false
+  # 分离空函数
+  # # 当空白函数的&quot;{}&quot;和函数名称不需要放在同一行时，是否拆分函数体
+  SplitEmptyFunction: true
+  # 分离空语句
+  # # 当空白结构(class\struct\union)的&quot;{}&quot;需要放在单独的行时，是否拆分&quot;{}&quot;
+  SplitEmptyRecord: true
+  # 分离空命名空间
+  # # 当空白的命名空间的&quot;{}&quot;需要放在单独的行时，是否拆分&quot;{}&quot;
+  SplitEmptyNamespace: true
+
+# # 在二元运算符前换行: None(在操作符后换行), NonAssignment(在非赋值的操作符前换行), All(在操作符前换行)
+BreakBeforeBinaryOperators: NonAssignment
+
+# BreakBeforeInheritanceComma: false
+
+# # 在三元运算符前换行
+# 当三元表达式不能放在同一行时，是否在三元操作符前方换行
+# -- true - 操作符位于新行的首部
+# -- false - 操作符位于上一行的尾部
+BreakBeforeTernaryOperators: true
+
+# BreakConstructorInitializersBeforeComma: false
+
+# # 构造函数初始化列表分割方式
+# -- BeforeColon - 在冒号 &#x27;:&#x27; 前方分割，冒号位于行首，逗号&#x27;,&#x27;位于行尾
+# -- BeforeComma - 在冒号和逗号前方分割，冒号和逗号都位于行首，并且对齐
+# -- AfterColon - 在冒号和逗号后方分割，冒号和逗号位于行尾
+BreakConstructorInitializers: BeforeColon
+
+# # 是否在每个java注解后方换行
+# BreakAfterJavaFieldAnnotations: false
+
+# # 是否分割过长的字符串
+# BreakStringLiterals: false
+
+# # 每行字符长度的限制，0表示没有限制
+ColumnLimit:     0
+
+# # 用于匹配注释信息的正则表达式，被匹配的行不会做任何修改
+# CommentPragmas:  &#x27;^ IWYU pragma:&#x27;
+# 是否压缩紧接的命名空间
+# -- true - 将紧跟的命名空间放在同一行
+# -- false - 每个命名空间位于新的一行
+CompactNamespaces: false
+
+# # 构造函数的初始化列表要么都在同一行，要么都各自一行
+# -- true - 如果可能，初始化列表放在同一行；如果不满足长度选择，则每个单独放一行
+# -- false - 初始化列表可以随意放置
+# ConstructorInitializerAllOnOneLineOrOnePerLine: false
+
+# # 构造函数的初始化列表和基类集成列表的对齐宽度
+ConstructorInitializerIndentWidth: 4
+
+# # 延续语句的对齐宽度
+ContinuationIndentWidth: 4
+
+# # 去除C++11的列表初始化的大括号{后和}前的空格
+Cpp11BracedListStyle: true
+
+# 是否自动分析指针的对齐方式
+# -- true - 自动分析并使用指针的对齐方式，若无法分析，则使用 PointerAlignment
+# -- false - 不自动分析
+# DerivePointerAlignment: true
+
+# 是否禁用格式化
+DisableFormat:   false
+# ExperimentalAutoDetectBinPacking: false
+
+# 是否自动修正命名空间的结束注释
+# -- true - 在短的命名空间尾部，自动添加或修改错误的命名空间结束注释
+# -- false - 不自动修正
+FixNamespaceComments: true
+
+# foreach 循环
+ForEachMacros:
+  - foreach
+  - Q_FOREACH
+  - BOOST_FOREACH
+
+# 多个 include 块（有空行分隔的include）排序时的分组规则
+# -- Preserve - 保留原有的块分隔，各自排序
+# -- Merge - 将所有的块视为同一个，然后进行排序
+# -- Regroup - 将所有的块视为同一个进行排序，然后按照 IncludeCategories 的规则进行分组
+IncludeBlocks:   Preserve
+
+# IncludeCategories:
+#   - Regex:           &#x27;^&lt;ext/.*\.h&gt;&#x27;
+#     Priority:        2
+#   - Regex:           &#x27;^&lt;.*\.h&gt;&#x27;
+#     Priority:        1
+#   - Regex:           &#x27;^&lt;.*&#x27;
+#     Priority:        2
+#   - Regex:           &#x27;.*&#x27;
+#     Priority:        3
+# IncludeIsMainRegex: &#x27;([-_](test|unittest))?$&#x27;
+
+# # 缩进case标签
+# -- true - case 不与 switch 对齐
+# -- false - case 和 switch 对齐
+IndentCaseLabels: true
+
+# 预处理命令(#if\#ifdef\#endif等)的缩进规则
+# -- None - 不进行缩进
+# -- AfterHash - 在前导&#x27;#&#x27;后缩进，&#x27;#&#x27;放在最左侧，之后的语句参与缩进
+# -- BeforeHash - 在前导&#x27;#&#x27;前进行缩进
+IndentPPDirectives: None
+
+# # 函数返回类型换行时，缩进函数声明或函数定义的函数名
+# IndentWrappedFunctionNames: false
+
+# JavaScript 中的字符串引号规则
+# -- Leave - 保持原样
+# -- Single - 全部使用单引号
+# -- Double - 全部使用双引号
+JavaScriptQuotes: Leave
+
+# 是否在 JavaScript 的 import/export 语句后换行
+# JavaScriptWrapImports: true
+
+# # 保留在块开始处的空行
+# -- true - 保留块起始的空行
+# -- false - 删除块起始的空行
+KeepEmptyLinesAtTheStartOfBlocks: true
+
+# 用于识别宏定义型块起始的正则表达式
+# MacroBlockBegin: &#x27;&#x27;
+
+# 用于识别宏定义型块结束的正则表达式
+# MacroBlockEnd:   &#x27;&#x27;
+
+# # 连续空行的最大数量
+MaxEmptyLinesToKeep: 1
+
+# # 命名空间内部的缩进规则
+# -- None - 都不缩进
+# -- Inner - 只缩进嵌套的命名空间内容
+# -- All - 缩进所有命名空间内容
+NamespaceIndentation: Inner
+
+# Objective-C 相关配置
+# ObjCBlockIndentWidth: 2
+# ObjCSpaceAfterProperty: false
+# ObjCSpaceBeforeProtocolList: false
+# PenaltyBreakAssignment: 2
+# PenaltyBreakBeforeFirstCallParameter: 1
+# PenaltyBreakComment: 300
+# PenaltyBreakFirstLessLess: 120
+# PenaltyBreakString: 1000
+# PenaltyExcessCharacter: 1000000
+# PenaltyReturnTypeOnItsOwnLine: 200
+
+# # 指针和引用(*和&amp;)的对齐规则
+# -- Left - * 靠近左侧
+# -- Right - * 靠近右侧
+# -- Middle - * 放在中间
+# NOTE : 在 SpaceAroundPointerQualifiers 为 Default，
+# 	 且 DerivePointerAlignment 失效后启用
+PointerAlignment: Right
+
+# RawStringFormats:
+#   - Delimiter:       pb
+#     Language:        TextProto
+#     BasedOnStyle:    google
+
+# # 重新排版注释
+ReflowComments:  false
+
+# # 重新排序#include
+# -- Never - 不进行排序
+# -- CaseSensitive - 排序时大小写敏感
+# -- CaseInsensitive - 排序时大小写不敏感
+SortIncludes:    false
+
+# java 中静态 import 的排序规则
+# -- Before - 静态放在非静态前方
+# -- After - 静态放在非静态后方
+# SortJavaStaticImport: Before
+
+# # 重新排序using声明
+SortUsingDeclarations: false
+
+# # 在C风格类型转换后添加空格
+SpaceAfterCStyleCast: false
+
+# # 在Template关键字后面添加空格
+SpaceAfterTemplateKeyword: true
+
+# # 在赋值运算符之前添加空格
+SpaceBeforeAssignmentOperators: true
+
+# # 在 C++11 的初始化列表前加空格
+# SpaceBeforeCpp11BracedList: true
+
+# 在构造函数的初始化冒号&quot;:&quot;前加空格
+# SpaceBeforeCtorInitializerColon: true
+
+# 在构造函数的继承冒号&quot;:&quot;前加空格
+# SpaceBeforeInheritanceColon: true
+
+# 小括号&quot;()&quot;前加空格的规则
+# -- Never - 从不加空格
+# -- ControlStatements - 只在控制语句(for/if/while...)时加空格
+# -- ControlStatementsExceptForEachMacros - 类型 ControlStatements，只是不再 ForEach 后加空格
+# -- Always - 总是添加空格
+# -- NonEmptyParentheses - 类似 Always，只是不再空白括号前加空格
+SpaceBeforeParens: ControlStatements
+
+# 在 for 循环的冒号&quot;:&quot;前加空格
+# SpaceBeforeRangeBasedForLoopColon: true
+
+# # 在空白的小括号&quot;()&quot;中添加空格
+SpaceInEmptyParentheses: false
+
+# # 在行尾的注释前添加的空格数(只适用于//)
+SpacesBeforeTrailingComments: 1
+
+# # 在尖括号的&quot;&lt;&quot;后,和&quot;&gt;&quot;前添加空格
+SpacesInAngles:  false
+
+# # 在容器(ObjC和JavaScript的数组和字典等)字面量中添加空格
+SpacesInContainerLiterals: true
+
+# # 在C风格类型转换的括号中添加空格
+SpacesInCStyleCastParentheses: false
+
+# # 在圆括号的&quot;(&quot;后,和&quot;)&quot;前添加空格
+SpacesInParentheses: false
+
+# 当数组的列数相等时，会对齐每行的文本
+AlignArrayOfStructures: Left
+
+# 在中括号中加空格
+# 当中括号内没有数据时，不受本规则影响（如空白的lambda 捕获表、不定长度的数组声明）
+SpacesInSquareBrackets: false
+
+# 语言标准: Cpp03, Cpp11, Auto
+Standard: Auto
+
+# # tab宽度
+TabWidth: 4
+
+# # 使用tab字符: Never, ForIndentation, ForContinuationAndIndentation, Always
+UseTab: Always
+---
+</code></pre></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-805c-99d2-c6cef62c3b92" class="">附录 B：VS Code 设置模板</h3></div><div style="display:contents" dir="auto"><script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-jsx.min.js" integrity="sha512-m3JYEI6gx5fh9jF10FjGoMzVKcV2N6nchcDcqPCdI1L3R2WQV7br2XVNR8iTLb2daOMRl3zldbcfT40xU2ntVw==" crossorigin="anonymous" referrerPolicy="no-referrer"></script><pre id="37b02a2c-c49e-80d8-a6dc-c63bab6bc163" class="code code-wrap"><code class="language-jsx" style="white-space:pre-wrap;word-break:break-all">    // ==============================================
+    // clang-format 
+    // ==============================================
+    &quot;editor.formatOnSave&quot;: true,
+    &quot;[c]&quot;: {
+        &quot;editor.defaultFormatter&quot;: &quot;xaver.clang-format&quot;
+    },
+    &quot;clang-format.executable&quot;: &quot;C:\\Program Files\\LLVM\\bin\\clang-format.exe&quot;, // clang-format.exe绝对位置</code></pre></div><div style="display:contents" dir="auto"><hr id="37b02a2c-c49e-8019-bd29-c437b6c72dbd"/></div><div style="display:contents" dir="auto"><h3 id="37b02a2c-c49e-801e-8839-ea5f916953ec" class=""><strong>附录C：Doxygen注释规范模版</strong></h3></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-8016-93e1-e0eb3b2308bd" class="code code-wrap"><code class="language-jsx" style="white-space:pre-wrap;word-break:break-all">    // ==============================================
+    // Doxygen 文档生成器配置 
+    // ==============================================
+    &quot;doxdocgen.file.copyrightTag&quot;: [
+        &quot;@copyright   Copyright (c) {year} RuidiculousTech.co, Ltd. All rights reserved.&quot;
+    ],
+    &quot;doxdocgen.file.customTag&quot;: [
+        &quot;&quot;,
+        &quot;@par 修改日志:&quot;,
+        &quot;| 日期       | 版本 | 作者   | 修改内容   |&quot;,
+        &quot;|------------|------|--------|------------|&quot;,
+        &quot;| {date}     | 1.0  | yangsl | 初始创建   |&quot;,
+        &quot;&quot;,
+        &quot;@note        本文件遵循《嵌入式C代码规范V1.0》开发&quot;
+    ],
+    &quot;doxdocgen.file.fileOrder&quot;: [
+        &quot;file&quot;,
+        &quot;brief&quot;,
+        &quot;empty&quot;,
+        &quot;author&quot;,
+        &quot;version&quot;,
+        &quot;date&quot;,
+        &quot;empty&quot;,
+        &quot;copyright&quot;,
+        &quot;empty&quot;,
+        &quot;custom&quot;
+    ],
+    &quot;doxdocgen.file.fileTemplate&quot;: &quot;@file        {name}&quot;,
+    &quot;doxdocgen.file.versionTag&quot;: &quot;@version     1.0&quot;,
+    // 作者、邮箱、日期
+    &quot;doxdocgen.generic.authorEmail&quot;: &quot;name@robot.com&quot;,
+    &quot;doxdocgen.generic.authorName&quot;: &quot;name&quot;,
+    &quot;doxdocgen.generic.authorTag&quot;: &quot;@author      {author} ({email})&quot;,
+    &quot;doxdocgen.generic.dateFormat&quot;: &quot;YYYY-MM-DD&quot;,
+    &quot;doxdocgen.generic.dateTemplate&quot;: &quot;@date        {date}&quot;,
+    // 函数注释
+    &quot;doxdocgen.generic.order&quot;: [
+        &quot;brief&quot;,
+        &quot;param&quot;,
+        &quot;return&quot;,
+        &quot;note&quot;,
+        &quot;warning&quot;
+    ],
+    &quot;doxdocgen.generic.paramTemplate&quot;: &quot;@param{indent:8}{param}{indent:22}: 含义 (单位: xxx, 范围: xxx~xxx)&quot;,
+    &quot;doxdocgen.generic.returnTemplate&quot;: &quot;@return{indent:8}: 返回值含义、单位及范围&quot;,
+    // 自定义标签
+    &quot;doxdocgen.generic.customTags&quot;: [
+        {
+            &quot;tag&quot;: &quot;note&quot;,
+            &quot;template&quot;: &quot;@note{indent:8}&quot;
+        },
+        {
+            &quot;tag&quot;: &quot;warning&quot;,
+            &quot;template&quot;: &quot;@warning{indent:8}&quot;
+        }
+    ],
+    // 结构体、枚举
+    &quot;doxdocgen.struct.order&quot;: [
+        &quot;brief&quot;,
+        &quot;param&quot;
+    ],
+    &quot;doxdocgen.struct.paramTemplate&quot;: &quot;@param{indent:8}{param}{indent:24}: 成员含义&quot;,
+    &quot;doxdocgen.enum.order&quot;: [
+        &quot;brief&quot;,
+        &quot;param&quot;
+    ],
+    &quot;doxdocgen.enum.paramTemplate&quot;: &quot;@param{indent:8}{param}{indent:24}: 枚举值含义&quot;,
+    // 基础配置
+    &quot;doxdocgen.generic.splitCasingSmartText&quot;: true,
+    &quot;doxdocgen.generic.includeTypeAtReturn&quot;: false,
+    &quot;doxdocgen.generic.includeTypeAtParam&quot;: false,
+    &quot;doxdocgen.generic.triggerOnEnter&quot;: true,
+    &quot;doxdocgen.generic.indentAfterBrief&quot;: 0,
+    &quot;doxdocgen.generic.noEmptyLinesBetweenTags&quot;: true,</code></pre></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-803b-8a28-cba3db0cc717" class="">文件头效果(纯文本制表)</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-80d4-b680-d110b2c93bfc" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">/**
+ * @file        dev_dwt_counter.c
+ * @brief       DWT计时计数器底层驱动实现
+ * 
+ * @author      name (name@robot.com)
+ * @version     1.0
+ * @date        2026-06-10
+ * 
+ * @copyright   Copyright (c) 2026 RuidiculousTech.co, Ltd. All rights reserved.
+ * 
+ * @par 修改日志:
+ * | 日期       | 版本 | 作者   | 修改内容   |
+ * |------------|------|--------|------------|
+ * | 2026-06-10 | 1.0  | yangsl | 初始创建   |
+ * 
+ * @note        本文件遵循《嵌入式C代码规范V1.0》开发
+ */</code></pre></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-8073-9b48-e1772e1b9f8d" class="">函数注释效果</p></div><div style="display:contents" dir="auto"><pre id="37b02a2c-c49e-801c-a164-f1e29ccca1b5" class="code code-wrap"><code class="language-c" style="white-space:pre-wrap;word-break:break-all">/**
+ * @brief  初始化DWT计数器
+ */
+void dev_dwt_counter_init(void);
+
+
+/**
+ * @brief  获取DWT计数器持续时间
+ * @param  index         : 计数器索引 (单位: 无, 范围: 0~SYS_TIMER_RECORD_MAX_INDEX-1)
+ * @return 持续时间 (单位: 微秒, 范围: 0~UINT32_MAX)
+ */
+float dev_dwt_counter_get_duration_us(uint8_t index);
+
+
+/**
+ * @brief  创建一个RTOS线程
+ * 
+ * @param  name          : 线程名称，主要用于调试和日志输出
+ * @param  func          : 线程入口函数，必须符合drv_rtos_thread_func_t类型定义
+ * @param  priority      : 线程优先级，使用drv_rtos_priority_e枚举类型定义
+ * @param  stack_size    : 线程栈大小，单位为字节，0表示使用默认栈大小
+ * @param  arg           : 传递给线程入口函数的参数，可以是任意类型的指针
+ * @return : 成功返回线程句柄，失败返回NULL
+ * 
+ * @note   : 线程创建成功后会自动运行，无需手动启动
+ */
+drv_rtos_thread_handle_t drv_rtos_thread_create(const char			  *name,
+												drv_rtos_thread_func_t func,
+												drv_rtos_priority_e	   priority,
+												uint32_t			   stack_size,
+												void const			  *arg)</code></pre></div><div style="display:contents" dir="auto"><h4 id="37b02a2c-c49e-80e6-ae4e-fdfe1e7ac53f" class="">使用说明</h4></div><div style="display:contents" dir="auto"><ol type="1" id="37b02a2c-c49e-8080-b247-ca8d1f556959" class="numbered-list" start="1"><li><strong>安装插件</strong>：在 VS Code 中搜索并安装 &quot;Doxygen Documentation Generator&quot; 插件</li></ol></div><div style="display:contents" dir="auto"><ol type="1" id="37b02a2c-c49e-807d-afae-e77f74babc64" class="numbered-list" start="2"><li><strong>配置插件</strong>：将上述配置复制到 VS Code 的<code>settings.json</code>文件中</li></ol></div><div style="display:contents" dir="auto"><ol type="1" id="37b02a2c-c49e-8012-b0cb-e43bd34c7ea3" class="numbered-list" start="3"><li><strong>修改个人信息</strong>：将<code>authorEmail</code>和<code>authorName</code>修改为您的个人信息</li></ol></div><div style="display:contents" dir="auto"><ol type="1" id="37b02a2c-c49e-80f6-8df1-c598d0737151" class="numbered-list" start="4"><li><strong>生成注释</strong>：在文件开头或函数上方输入<code>/**</code>然后按回车键，即可自动生成标准格式的注释模板</li></ol></div><div style="display:contents" dir="auto"><ol type="1" id="37b02a2c-c49e-805a-8d9e-f71813db7508" class="numbered-list" start="5"><li><strong>填写内容</strong>：按照模板提示填写相应的注释内容</li></ol></div><div style="display:contents" dir="auto"><h4 id="37b02a2c-c49e-803d-be60-c6430bc8ed42" class="">快捷键</h4></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-804f-9f25-c87c36b0b5c9" class="bulleted-list"><li style="list-style-type:disc">生成注释：<code>/**</code> + 回车键</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80bd-b6aa-d15c54635e55" class="bulleted-list"><li style="list-style-type:disc">继续注释：在注释行末尾按回车键</li></ul></div><div style="display:contents" dir="auto"><ul id="37b02a2c-c49e-80a5-a27c-fae227c657a7" class="bulleted-list"><li style="list-style-type:disc">格式化注释：<code>Shift + Alt + F</code></li></ul></div><div style="display:contents" dir="auto"><p id="37b02a2c-c49e-8035-8db5-f099c8bd8895" class="">
+</p></div></div></article><span class="sans" style="font-size:14px;padding-top:2em"></span></body></html>

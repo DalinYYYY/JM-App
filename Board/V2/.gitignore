@@ -1,0 +1,14 @@
+# ===== V2 板级工程独立忽略规则（相对 Board/V2/）=====
+
+# Keil 编译输出目录（.o/.crf/.axf/.hex/.map/.dep/.lnp 等全部产物）
+MDK-ARM/JointMotorApp/
+
+# Keil / J-Link / CubeMX 本地调试与工程缓存
+MDK-ARM/DebugConfig/
+MDK-ARM/EventRecorderStub.scvd
+MDK-ARM/JLinkLog.txt
+MDK-ARM/JLinkSettings.ini
+MDK-ARM/*.uvguix.*
+.mxproject
+*.bak
+*.log

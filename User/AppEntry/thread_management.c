@@ -1,6 +1,6 @@
 /**
  * @file thread_management.c
- * @brief 
+ * @brief RTOS 线程创建和配置入口。
  * 
  * @author dalin (dalinyy@163.com)
  * @version 1.0

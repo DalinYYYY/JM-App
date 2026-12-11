@@ -20,6 +20,7 @@
 
 #include "dev_config.h"
 #if defined(USE_DEV_HALF_BRIDGE)
+#include "pwm_preload_history.h"
 
 #include "drv_gpio.h"
 #include "drv_tim.h"
@@ -88,6 +89,8 @@ extern "C"
 		uint16_t autoreload;
 		uint8_t output_enable;
 		uint32_t ccr[4];
+		uint32_t ccr_update_tick; /* 最近一次不同 PWM preload 提交完成的 DWT 时刻 */
+		pwm_preload_history_t preload_history;
 
 		/* public */
 		int (*start)(struct dev_half_bridge *pobj);

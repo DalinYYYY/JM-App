@@ -23,6 +23,7 @@
 #if defined(USE_DEV_POWER_MONITOR)
 
 #include "assert_report.h"
+#include <math.h>
 #include <string.h>
 
 dev_power_monitor_t dev_power_monitor;
@@ -374,27 +375,49 @@ int dev_power_monitor_has_channel(pm_channel_type_e type)
 	return pm_find_channel(type) >= 0;
 }
 
+int dev_power_monitor_has_temp_sensor(pm_channel_type_e type)
+{
+	int idx;
+	const dev_power_monitor_config_t *cfg;
+
+	if (type != PM_CH_TEMP_DRIVER && type != PM_CH_TEMP_MOTOR && type != PM_CH_TEMP_MCU)
+		return 0;
+	idx = pm_find_channel(type);
+	if (idx < 0)
+		return 0;
+	cfg = &power_monitor_list[idx];
+	return cfg->scale > 0.0f && cfg->id > DRV_ADC_INIT && cfg->id < DRV_ADC_MAX;
+}
+
 /**
  * @brief 三相电流 + SVPWM 占空比合成母线电流 (SYNTH 源)
  * @details 功率守恒推导: P_in = Vbus*Ibus = Va*Ia + Vb*Ib + Vc*Ic
  *          中心对齐 SVPWM 下 Va = (2*da-1)*Vbus/2, 代入并利用 Ia+Ib+Ic=0 化简得:
  *          Ibus = da*Ia + db*Ib + dc*Ic
- *          da/db/dc 为各相上桥臂占空比 (0~1, 来自 foc.svpwm.ta/tb/tc)
- *          合成结果写入 dev_power_monitor.ibus, 供 get_ibus 读取
- * @note  调用者: motor_loop_isr 在 cur_loop_run 之后 (RUN 态, 10kHz 高频)
+ *          da/db/dc 为上一拍实际提交的各相上桥臂 CCR 归一化占空比 (0~1)
+ *          占空比去共模后再计算，三相采样和的误差不再乘上约 0.5 的共模占空比。
+ *          ibus 保留快速滤波供保护使用；ibus_telemetry 额外平滑供上位机使用。
+ * @note  调用者传入采样前已提交的占空比，RUN/CALIB 在采样后更新。
  *         仅板级配置了 PM_CH_IBUS_SYNTH 通道时调用 (由 has_channel 检测)
- *         CALIB/IDLE 态不调用, ibus 保持上次值
+ *         停止驱动时须清零历史，避免停机后显示最后一次功率。
  */
 void dev_power_monitor_synthesize_ibus(float ia, float ib, float ic, float da, float db, float dc)
 {
-	/* da/db/dc 已归一化为 0~1, ia/ib/ic 单位 A
-	 * 流入电机为正 (与硬件 INA199B1 极性约定一致: ibus_offset 减去后取反)
-	 * 调用方应传入 phase_current 原始采样值 (未经 Clarke 两相重构),
-	 * 避免重构相 (占空比最大=权重最大) 噪声放大 */
-	float ibus_raw = da * ia + db * ib + dc * ic;
-	/* 一阶低通滤波, 抑制小电流时三相采样噪声叠加导致的波动
-	 * 硬件 INA199B1 自带 RC 滤波, 合成方法无对应物, 这里数字补偿 */
-	dev_power_monitor.ibus = PM_IBUS_LPF_ALPHA * ibus_raw + (1.0f - PM_IBUS_LPF_ALPHA) * dev_power_monitor.ibus;
+	/* Ia+Ib+Ic=0 时与原式等价；去共模也与三相 Clarke 的零序消除一致。
+	 * 保留符号：流入电机为正，回馈为负，不用绝对值或死区掩盖小功率。 */
+	float common = (da + db + dc) * (1.0f / 3.0f);
+	float ibus_raw = (da - common) * ia + (db - common) * ib + (dc - common) * ic;
+	if (!isfinite(ibus_raw))
+		return; /* 无效样本不能把滤波状态永久污染为 NaN。 */
+	float fast = dev_power_monitor.ibus + PM_IBUS_LPF_ALPHA * (ibus_raw - dev_power_monitor.ibus);
+	dev_power_monitor.ibus = fast;
+	dev_power_monitor.ibus_telemetry += PM_IBUS_TELEMETRY_LPF_ALPHA * (fast - dev_power_monitor.ibus_telemetry);
+}
+
+void dev_power_monitor_reset_synth_ibus(void)
+{
+	dev_power_monitor.ibus = 0.0f;
+	dev_power_monitor.ibus_telemetry = 0.0f;
 }
 
 void dev_power_monitor_init(dev_power_monitor_t *pobj)

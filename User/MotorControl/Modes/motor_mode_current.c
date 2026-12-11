@@ -4,6 +4,7 @@
  */
 #include "motor_mode.h"
 
+/** @brief 生成受峰值电流约束的 d/q 电流参考。 */
 void motor_mode_current_run(motor_ctrl_t *ctrl)
 {
 	motor_param_t *p = ctrl->param;

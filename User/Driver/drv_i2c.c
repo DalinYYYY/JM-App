@@ -127,4 +127,88 @@ int drv_i2c_ready(i2cDrv_t drv, uint8_t trials)
 	return (HAL_I2C_IsDeviceReady(hi2c, drv.dev_addr, trials, drv.timeout) == HAL_OK) ? DRV_EOK : DRV_ERROR;
 }
 
+/* 总线恢复用微秒级粗延时(不依赖 DWT/SysTick，避免初始化早期或中断受限时卡死) */
+static void drv_i2c_recover_delay(void)
+{
+	uint32_t loops = SystemCoreClock / 200000U; /* ~15-30us @170MHz (<50kHz SCL) */
+	if (loops < 32U)
+		loops = 32U;
+	for (volatile uint32_t i = 0U; i < loops; i++)
+	{
+		__NOP();
+	}
+}
+
+/**
+ * @brief       恢复I2C总线(9脉冲SCL释放被从机拉低的SDA + STOP + 复位重载外设)
+ */
+int drv_i2c_recover(i2cNumber_e hi2c_id)
+{
+	if (hi2c_id >= DRV_I2C_NUMBER_MAX)
+	{
+		return DRV_ERROR;
+	}
+	I2C_HandleTypeDef *hi2c = s_i2c_map[hi2c_id];
+	if (hi2c == NULL || hi2c->Instance == NULL)
+	{
+		return DRV_ERROR;
+	}
+
+#if defined(I2C1)
+	if (hi2c_id == DRV_I2C1 && hi2c->Instance == I2C1)
+	{
+		(void)HAL_I2C_DeInit(hi2c);
+
+#if defined(JM_BOARD_V1) || defined(JM_BOARD_V2)
+		/* V1/V2/V2_GCC: I2C1 固定在 PA15(SCL) / PB9(SDA) */
+		GPIO_InitTypeDef gpio = {0};
+		__HAL_RCC_GPIOA_CLK_ENABLE();
+		__HAL_RCC_GPIOB_CLK_ENABLE();
+
+		/* 先置高再切开漏输出，避免切换瞬间产生毛刺或误发 START */
+		HAL_GPIO_WritePin(GPIOA, GPIO_PIN_15, GPIO_PIN_SET);
+		HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_SET);
+
+		gpio.Mode = GPIO_MODE_OUTPUT_OD;
+		gpio.Pull = GPIO_NOPULL;
+		gpio.Speed = GPIO_SPEED_FREQ_LOW;
+		gpio.Pin = GPIO_PIN_15;
+		HAL_GPIO_Init(GPIOA, &gpio);
+		gpio.Pin = GPIO_PIN_9;
+		HAL_GPIO_Init(GPIOB, &gpio);
+
+		drv_i2c_recover_delay();
+
+		/* 发满 9 个 SCL 时钟(SDA 保持释放高电平=NACK)，释放任何中断在读周期的从机 */
+		for (uint8_t clk = 0U; clk < 9U; clk++)
+		{
+			HAL_GPIO_WritePin(GPIOA, GPIO_PIN_15, GPIO_PIN_RESET);
+			drv_i2c_recover_delay();
+			HAL_GPIO_WritePin(GPIOA, GPIO_PIN_15, GPIO_PIN_SET);
+			drv_i2c_recover_delay();
+		}
+
+		/* 在 SCL 低电平时拉低 SDA，再拉高 SCL 后释放 SDA，生成标准 STOP 条件 */
+		HAL_GPIO_WritePin(GPIOA, GPIO_PIN_15, GPIO_PIN_RESET);
+		drv_i2c_recover_delay();
+		HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_RESET);
+		drv_i2c_recover_delay();
+		HAL_GPIO_WritePin(GPIOA, GPIO_PIN_15, GPIO_PIN_SET);
+		drv_i2c_recover_delay();
+		HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_SET);
+		drv_i2c_recover_delay();
+#endif
+
+		/* 硬复位 I2C1 外设逻辑清除残留 BUSY 状态，再重新走板级初始化 */
+		__HAL_RCC_I2C1_FORCE_RESET();
+		drv_i2c_recover_delay();
+		__HAL_RCC_I2C1_RELEASE_RESET();
+		MX_I2C1_Init();
+		return DRV_EOK;
+	}
+#endif
+
+	return DRV_ERROR;
+}
+
 #endif /* USE_I2C_DRIVER */

@@ -1,19 +1,25 @@
 /**
  * @file        motor_observer.c
- * @brief       Demand-driven motor live snapshot and continuous trace recorder
+ * @brief       电机运行快照发布和连续 TRACE 采样记录
  */
 
 #include "motor_observer.h"
+#include "jm_cmd_def.h" /* 与控制入口共用扫频裁剪开关。 */
 
 #include <string.h>
 
 #include "motor_loop.h"
+#include "motor_mode.h"
 #include "motor_loop_config.h"
 #include "runtime_param.h"
+#include "calib_mgr.h"
+#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+#include "dev_power_monitor.h"
+#include <math.h>
+#endif
 
 #define MOTOR_OBSERVER_DEG_TO_RAD (0.01745329252f)
 #define MOTOR_OBSERVER_CHANNELS_MAX 8u
-#define MOTOR_OBSERVER_SWEEP_POINTS_MAX 1024u
 
 /* 大缓冲 RAM 放置: 见 motor_observer.h 的 MOTOR_OBSERVER_USE_CCM_RAM。
  * AC5 自定义段 ZI 必须显式 zero_init, 否则生成 RW 初始化数据;
@@ -21,8 +27,12 @@
 #if MOTOR_OBSERVER_USE_CCM_RAM
 #if defined(__ARMCC_VERSION) && (__ARMCC_VERSION >= 6010050u)
 #define MOTOR_OBS_CCM_BSS __attribute__((section(".bss.ccm_observer")))
-#else
+#elif defined(__ARMCC_VERSION)
 #define MOTOR_OBS_CCM_BSS __attribute__((section(".ccm_observer"), zero_init))
+#elif defined(__GNUC__)
+#define MOTOR_OBS_CCM_BSS __attribute__((section(".ccm_observer")))
+#else
+#define MOTOR_OBS_CCM_BSS
 #endif
 #else
 #define MOTOR_OBS_CCM_BSS
@@ -66,19 +76,29 @@ typedef struct
 } observer_trace_pkt_t;
 
 /* 以下大缓冲(约28KB)按 MOTOR_OBSERVER_USE_CCM_RAM 放入 CCM-SRAM 或主 SRAM */
+/* ISR 写双缓冲，消费方用 index+sequence 有限重试读取一致快照。 */
 static motor_observer_snapshot_t s_live[2] MOTOR_OBS_CCM_BSS;
 static volatile uint8_t s_live_index;
 static volatile uint32_t s_live_sequence;
 static uint16_t s_live_div_count;
 static uint32_t s_control_tick;
 
+/* TRACE 环形缓冲由控制 ISR 生产、通信路径消费；索引和计数由短临界区保护。
+ * volatile 仅保证共享状态可见，不能替代这些临界区。 */
 static float s_trace[TRACE_BUFFER_WORDS] MOTOR_OBS_CCM_BSS;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 static observer_trace_meta_t s_trace_meta[MOTOR_OBSERVER_TRACE_BUFFER_SAMPLES] MOTOR_OBS_CCM_BSS;
-static uint32_t s_sweep_phase_inc[MOTOR_OBSERVER_SWEEP_POINTS_MAX] MOTOR_OBS_CCM_BSS;
-static uint32_t s_sweep_freq_mhz[MOTOR_OBSERVER_SWEEP_POINTS_MAX] MOTOR_OBS_CCM_BSS;
+#endif
+
+#if (JM_ENABLE_BODE_SWEEP == 1)
+/* 通信线程预填，扫频控制和 TRACE 打包按频点读取。 */
+static motor_sweep_point_t s_sweep_points[MOTOR_SWEEP_MAX_POINTS] MOTOR_OBS_CCM_BSS;
 /* 各频点实际 TRACE 采样率(采样率随频点切换时, 包头 rate 必须与
  * 该频点缓冲样本的写入速率一致, 不能读全局当前值)。 */
-static uint16_t s_sweep_rate_hz[MOTOR_OBSERVER_SWEEP_POINTS_MAX] MOTOR_OBS_CCM_BSS;
+static uint16_t s_sweep_rate_hz[MOTOR_SWEEP_MAX_POINTS] MOTOR_OBS_CCM_BSS;
+static volatile uint8_t s_trace_is_sweep;
+#endif
+
 static volatile uint16_t s_trace_read;
 static volatile uint16_t s_trace_write;
 static volatile uint16_t s_trace_count;
@@ -96,6 +116,7 @@ static volatile uint8_t s_trace_flags;
 static volatile uint8_t s_trace_state;
 static uint8_t s_live_publish_pending;
 
+/** @brief 统计 TRACE 通道掩码中的置位数量。 */
 static uint8_t observer_popcount(uint32_t mask)
 {
 	uint8_t count = 0u;
@@ -107,19 +128,180 @@ static uint8_t observer_popcount(uint32_t mask)
 	return count;
 }
 
-/* 位置模式取位置环输出的速度设定，其余模式取系统参考速度 */
+/** @brief 位置模式取位置环输出的速度设定，其余模式取系统参考速度 */
 static float observer_velocity_ref(const motor_loop_t *m)
 {
 	return (m->sys.motor.ref.ctrl_type == REF_CTRL_POSITION) ?
-		m->cascade.vel_setpoint : m->sys.motor.ref.vel;
+		m->cascade.vel_setpoint * m->position.inv_ratio : m->sys.motor.ref.vel;
 }
 
+#if MOTOR_LOOP_ENABLE_DEV_DRIVER && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+static uint16_t observer_current_sample_flags(const dev_phase_current_t *pc)
+{
+	return (uint16_t)((uint32_t)pc->valid_mask |
+		((uint32_t)pc->reconstructed_mask << 3u) | ((uint32_t)pc->sample_usable << 6u) |
+		((uint32_t)pc->pwm_sample_known << 7u) | ((uint32_t)pc->reconstruction_active << 8u) |
+		((uint32_t)pc->phase_sum_rejected << 9u));
+}
+#endif
+
+#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+#define PHASE_CAPTURE_POINTS 128u
+#define PHASE_CAPTURE_PRE_POINTS 64u
+#define PHASE_CAPTURE_POST_POINTS (PHASE_CAPTURE_POINTS - PHASE_CAPTURE_PRE_POINTS - 1u)
+#define PHASE_CAPTURE_IQ_REF_MIN_A (28.5f)
+#define PHASE_CAPTURE_IQ_ERROR_A (15.0f)
+#define PHASE_CAPTURE_VELOCITY_ERROR_RAD_S (5.0f)
+
+/* ISR 独占写入；通讯任务在短临界区内修改布防状态或读取冻结的一拍。 */
+static motor_phase_capture_row_t s_phase_rows[PHASE_CAPTURE_POINTS];
+static volatile uint8_t s_phase_state;
+static uint8_t s_phase_next, s_phase_pre, s_phase_post, s_phase_first;
+static uint16_t s_phase_token, s_phase_period_us;
+
+static void observer_phase_capture_freeze(void)
+{
+	__DMB();
+	s_phase_state = MOTOR_PHASE_CAPTURE_READY;
+}
+
+static void observer_phase_capture_write(const motor_loop_t *m)
+{
+	const dev_phase_current_t *pc = &m->motor.phase_current;
+	const foc_t *foc = &m->motor.foc;
+	motor_phase_capture_row_t *row;
+	uint8_t state = s_phase_state;
+	unsigned i;
+
+	if (state != MOTOR_PHASE_CAPTURE_ARMED && state != MOTOR_PHASE_CAPTURE_POST)
+		return;
+	if (m->sys.top_state != TOP_FSM_RUN || m->sys.motor.ref.ctrl_type != REF_CTRL_VELOCITY ||
+	    !pc->reconstruction_active || pc->captured_adc_ready)
+	{
+		/* 退出该工况时只冻结已连续记录的拍，避免使用未更新的闭环量。 */
+		if (state == MOTOR_PHASE_CAPTURE_POST)
+			observer_phase_capture_freeze();
+		else
+			s_phase_pre = 0u;
+		return;
+	}
+
+	row = &s_phase_rows[s_phase_next];
+	row->control_tick = s_control_tick;
+	row->sample_flags = observer_current_sample_flags(pc);
+	row->adc_read_tick = pc->capture_adc_read_tick;
+	row->adc[0] = (uint16_t)pc->adc.a;
+	row->adc[1] = (uint16_t)pc->adc.b;
+	row->adc[2] = (uint16_t)pc->adc.c;
+	row->offset[0] = (uint16_t)pc->offset.a;
+	row->offset[1] = (uint16_t)pc->offset.b;
+	row->offset[2] = (uint16_t)pc->offset.c;
+	for (i = 0u; i < 3u; ++i)
+	{
+		row->ccr_before[i] = pc->pwm_sample_known ? (uint16_t)pc->sampled_ccr[i] : 0u;
+		row->ccr_after[i] = pc->pwm_sample_known ? (uint16_t)pc->sampled_ccr_after[i] : 0u;
+		row->ccr_required[i] = pc->pwm_sample_known ? (uint16_t)pc->required_ccr[i] : 0u;
+		row->ccr_submitted[i] = (uint16_t)m->motor.half_bridge.ccr[i];
+	}
+	row->id_ref = m->out.id_ref;
+	row->id = foc->i_dq.d;
+	row->iq_ref = m->out.iq_ref;
+	row->iq = foc->i_dq.q;
+	row->electrical_angle_rad = m->motor.motor_param.ele_radian;
+	row->vel_ref = observer_velocity_ref(m);
+	row->vel = m->motor.motor_param.rad_s * m->position.inv_ratio;
+	row->ud = m->current.diag_ud;
+	row->uq = m->current.diag_uq;
+	row->vbus = dev_power_monitor.vbus;
+	s_phase_next = (uint8_t)((s_phase_next + 1u) % PHASE_CAPTURE_POINTS);
+
+	if (state == MOTOR_PHASE_CAPTURE_POST)
+	{
+		if (++s_phase_post == PHASE_CAPTURE_POST_POINTS)
+			observer_phase_capture_freeze();
+		return;
+	}
+	if (s_phase_pre < PHASE_CAPTURE_PRE_POINTS)
+	{
+		++s_phase_pre;
+		return;
+	}
+	if (pc->sample_usable && pc->valid_mask == 7u &&
+	    fabsf(row->vel - row->vel_ref) <= PHASE_CAPTURE_VELOCITY_ERROR_RAD_S &&
+	    fabsf(row->iq_ref) >= PHASE_CAPTURE_IQ_REF_MIN_A &&
+	    fabsf(row->iq - row->iq_ref) > PHASE_CAPTURE_IQ_ERROR_A)
+	{
+		s_phase_first = (uint8_t)((s_phase_next + PHASE_CAPTURE_POINTS -
+			PHASE_CAPTURE_PRE_POINTS - 1u) % PHASE_CAPTURE_POINTS);
+		s_phase_post = 0u;
+		s_phase_state = MOTOR_PHASE_CAPTURE_POST;
+	}
+}
+
+int motor_observer_phase_capture(uint8_t op, uint16_t token, uint8_t index, uint16_t period_us,
+		motor_phase_capture_status_t *status, motor_phase_capture_row_t *row)
+{
+	int result = MOTOR_PHASE_CAPTURE_OK;
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	if (op == MOTOR_PHASE_CAPTURE_ARM)
+	{
+		if (token == 0u || period_us == 0u)
+			result = MOTOR_PHASE_CAPTURE_RANGE;
+		else if (s_phase_state == MOTOR_PHASE_CAPTURE_IDLE || token != s_phase_token)
+		{
+			if (s_phase_state == MOTOR_PHASE_CAPTURE_ARMED || s_phase_state == MOTOR_PHASE_CAPTURE_POST)
+				result = MOTOR_PHASE_CAPTURE_BUSY;
+			else
+			{
+				s_phase_token = token;
+				s_phase_period_us = period_us;
+				s_phase_next = s_phase_pre = s_phase_post = 0u;
+				s_phase_state = MOTOR_PHASE_CAPTURE_ARMED;
+			}
+		}
+	}
+	else if (op == MOTOR_PHASE_CAPTURE_CANCEL)
+	{
+		if (token != s_phase_token || token == 0u)
+			result = MOTOR_PHASE_CAPTURE_STATE;
+		else if (s_phase_state == MOTOR_PHASE_CAPTURE_ARMED)
+			s_phase_state = MOTOR_PHASE_CAPTURE_IDLE;
+		else if (s_phase_state == MOTOR_PHASE_CAPTURE_POST)
+			observer_phase_capture_freeze();
+	}
+	status->state = s_phase_state;
+	status->token = s_phase_token;
+	status->period_us = s_phase_period_us;
+	status->count = 0u;
+	status->trigger_index = UINT8_MAX;
+	if (s_phase_state == MOTOR_PHASE_CAPTURE_READY)
+	{
+		status->count = (uint8_t)(PHASE_CAPTURE_PRE_POINTS + 1u + s_phase_post);
+		status->trigger_index = PHASE_CAPTURE_PRE_POINTS;
+	}
+	if (op == MOTOR_PHASE_CAPTURE_READ)
+	{
+		if (s_phase_state != MOTOR_PHASE_CAPTURE_READY || token != s_phase_token)
+			result = MOTOR_PHASE_CAPTURE_STATE;
+		else if (index >= status->count)
+			result = MOTOR_PHASE_CAPTURE_RANGE;
+		else
+			*row = s_phase_rows[(s_phase_first + index) % PHASE_CAPTURE_POINTS];
+	}
+	__set_PRIMASK(primask);
+	return result;
+}
+#endif
+
+/** @brief 将 16 位整数按小端写入波形载荷。 */
 static void observer_wr_u16(uint8_t *p, uint16_t value)
 {
 	p[0] = (uint8_t)value;
 	p[1] = (uint8_t)(value >> 8);
 }
 
+/** @brief 将 32 位整数按小端写入波形载荷。 */
 static void observer_wr_u32(uint8_t *p, uint32_t value)
 {
 	p[0] = (uint8_t)value;
@@ -128,7 +310,7 @@ static void observer_wr_u32(uint8_t *p, uint32_t value)
 	p[3] = (uint8_t)(value >> 24);
 }
 
-/* 将控制环实时量打包进双缓冲快照，供上位机无锁读取 */
+/** @brief 将控制环实时量打包进双缓冲快照，供上位机无锁读取 */
 static void observer_publish_runtime(const motor_loop_t *m)
 {
 	motor_state_t *st = &usr.motor_state[M1];
@@ -137,6 +319,17 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	const multiturn_t *multiturn = &m->motor.multiturn;
 	const motor_param_t *param = &usr.motor_param[M1];
 	const motor_ref_t *ref = &m->sys.motor.ref;
+	bool cogging = false;
+	if (m->sys.top_state == TOP_FSM_CALIB)
+	{
+		calib_status_t status = calib_mgr_get_status();
+		cogging = status.state == CALIB_STATE_RUNNING &&
+			status.level == CALIB_LEVEL5_NONLINEAR && status.submode == CALIB_L5_COGGING;
+	}
+	/* L5 有独立控制器，正常级联参考为 IDLE；目标曲线必须使用本次标定
+	 * 实际施加的电流/电机轴速度，并沿用遥测的输出轴速度单位。 */
+	float iq_ref = cogging ? m->motor.target.current_target : m->out.iq_ref;
+	float vel_ref = cogging ? m->motor.target.velocity_target * m->position.inv_ratio : observer_velocity_ref(m);
 	motor_observer_snapshot_t *snap;
 	uint8_t next_index = (uint8_t)(s_live_index ^ 1u);
 	uint32_t next_sequence = s_live_sequence + 1u;
@@ -161,24 +354,27 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	st->motion.elec_angle_rad = motion->ele_radian;
 	st->motion.single_turn_rad = multiturn->last_single_rad;
 	st->motion.multiturn = multiturn->turns;
-	st->motion.position_rad = multiturn->position;
-	st->motion.velocity_rad_s = motion->rad_s;
-	st->motion.velocity_filt = motion->slide_rad_s;
-	st->motion.accel_rad_s2 = motion->acceleration;
+	st->motion.position_rad = m->position.pos;
+	st->motion.velocity_rad_s = motion->rad_s * m->position.inv_ratio;
+	st->motion.velocity_filt = m->position.vel;
+	st->motion.accel_rad_s2 = motion->acceleration * m->position.inv_ratio;
 	st->power.torque_est = foc->i_dq.q * param->motor_base.kt *
-		param->gearbox_param.gear_ratio;
-	st->power.power_mech_w = st->power.torque_est * motion->slide_rad_s;
+		motor_mode_torque_ratio(param);
+	st->power.power_mech_w = st->power.torque_est * st->motion.velocity_filt;
 	st->setpoint.pos_rad = ref->pos;
-	st->setpoint.velocity_rad_s = observer_velocity_ref(m);
+	st->setpoint.velocity_rad_s = vel_ref;
 	st->setpoint.torque_nm = ref->torque;
 	st->setpoint.current_id = m->out.id_ref;
-	st->setpoint.current_iq = m->out.iq_ref;
+	st->setpoint.current_iq = iq_ref;
 	st->setpoint.voltage_ud = ref->ud;
 	st->setpoint.voltage_uq = ref->voltage;
 	st->setpoint.duty = ref->duty;
 	st->setpoint.mit_kp = ref->kp;
 	st->setpoint.mit_kd = ref->kd;
-	st->setpoint.mit_tff = ref->torque_ff;
+	/* MIT 的前馈已合入 ref->torque，ref->torque_ff 必须为 0，
+	 * 但参数遥测仍应显示协议下发的原始前馈值。 */
+	st->setpoint.mit_tff = (m->sys.motor.run_state == RUN_STATE_MIT) ?
+		m->sys.motor.cmd.torque_ff : ref->torque_ff;
 
 	snap = &s_live[next_index];
 	snap->sequence = next_sequence;
@@ -190,30 +386,73 @@ static void observer_publish_runtime(const motor_loop_t *m)
 	snap->reserved[1] = 0u;
 	snap->id_ref = m->out.id_ref;
 	snap->id = foc->i_dq.d;
-	snap->iq_ref = m->out.iq_ref;
+	snap->iq_ref = iq_ref;
 	snap->iq = foc->i_dq.q;
-	snap->vel_ref = observer_velocity_ref(m);
-	snap->vel = motion->rad_s;
+	snap->ia = foc->current.ia;
+	snap->ib = foc->current.ib;
+	snap->ic = foc->current.ic;
+	snap->vel_ref = vel_ref;
+	snap->vel = st->motion.velocity_rad_s;
 	snap->pos_ref = ref->pos;
 	snap->pos = m->sys.motor.fb.pos;
+	snap->torque_ref = ref->torque;
+	snap->electrical_angle_rad = motion->ele_radian;
+	snap->mechanical_angle_deg = motion->mechanical_angle;
+	snap->encoder_offset_deg = param->encoder_param.enc_offset;
+#if MOTOR_LOOP_ENABLE_DEV_DRIVER && defined(PHASE_CURRENT_RECONSTRUCT_EN) && PHASE_CURRENT_RECONSTRUCT_EN
+	{
+		const dev_phase_current_t *pc = &m->motor.phase_current;
+		unsigned i;
+		snap->sample_diag[0] = pc->raw_current.a;
+		snap->sample_diag[1] = pc->raw_current.b;
+		snap->sample_diag[2] = pc->raw_current.c;
+		snap->sample_diag[3] = (float)observer_current_sample_flags(pc);
+		for (i = 0u; i < 3u; ++i)
+		{
+			snap->sample_diag[4u + i] = (float)pc->sampled_ccr[i];
+			snap->sample_diag[7u + i] = (float)pc->sampled_ccr_after[i];
+		}
+		snap->sample_diag[10] = (float)pc->sample_count;
+		snap->sample_diag[11] = (float)pc->reconstructed_count;
+		snap->sample_diag[12] = (float)pc->invalid_count;
+		snap->sample_diag[13] = m->current.pid_id.integral;
+		snap->sample_diag[14] = m->current.pid_iq.integral;
+		snap->sample_diag[15] = pc->minimum_duty;
+	}
+#else
+	memset(snap->sample_diag, 0, sizeof(snap->sample_diag));
+#endif
+	if (m->sys.top_state == TOP_FSM_RUN)
+	{
+		snap->foc_diag[0] = m->current.diag_ud_pi;
+		snap->foc_diag[1] = m->current.diag_uq_pi;
+		snap->foc_diag[2] = m->current.diag_ud_cross;
+		snap->foc_diag[3] = m->current.diag_uq_bemf;
+		snap->foc_diag[4] = m->current.diag_ud;
+		snap->foc_diag[5] = m->current.diag_uq;
+		snap->foc_diag[6] = m->current.diag_omega_mech;
+		snap->foc_diag[7] = m->current.diag_config;
+	}
+	else
+	{
+		/* READY/CALIB/IDLE 没有这拍的闭环 PI 输出，不发布旧 RUN 值。 */
+		memset(snap->foc_diag, 0, sizeof(snap->foc_diag));
+	}
 	__DMB();
 	s_live_index = next_index;
 	s_live_sequence = next_sequence;
 }
 
-/* Bode 会话: 标记频点起止边界, 并缓存该频点的协议参数与实际采样率 */
+/** @brief 标记扫频样本边界并记录该频点的实际采样率。 */
+#if (JM_ENABLE_BODE_SWEEP == 1)
 static void trace_meta_mark_sweep(const motor_ctrl_t *ctrl, uint16_t write_index,
 	observer_trace_meta_t *meta)
 {
 	uint16_t point = ctrl->sweep_trace_point;
 	meta->point = point;
 	meta->flags = MOTOR_OBSERVER_TRACE_FLAG_SWEEP;
-	if (point < MOTOR_OBSERVER_SWEEP_POINTS_MAX)
-	{
-		s_sweep_phase_inc[point] = ctrl->sweep_trace_phase_inc;
-		s_sweep_freq_mhz[point] = ctrl->sweep_trace_freq_mhz;
+	if (point < MOTOR_SWEEP_MAX_POINTS)
 		s_sweep_rate_hz[point] = (uint16_t)s_trace_rate;
-	}
 	if (s_trace_count == 0u)
 	{
 		meta->flags |= MOTOR_OBSERVER_TRACE_FLAG_POINT_START;
@@ -231,22 +470,30 @@ static void trace_meta_mark_sweep(const motor_ctrl_t *ctrl, uint16_t write_index
 		}
 	}
 }
+#endif
 
-/* 按通道掩码写入一拍示波 trace 数据(环形缓冲，溢出时丢弃最旧) */
+
+/** @brief 按通道掩码写入一拍示波 trace 数据(环形缓冲，溢出时丢弃最旧) */
 static void observer_trace_write(const motor_loop_t *m)
 {
 	uint16_t write_index;
 	float *dst;
 	uint32_t mask;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	const motor_ctrl_t *ctrl = &m->sys.motor;
 	observer_trace_meta_t *meta;
+#endif
+
 
 	if (s_trace_state != TRACE_STATE_RUNNING || m->sys.top_state != TOP_FSM_RUN)
 		return;
 	/* Bode 会话只采集 MEASURE 段；普通 TRACE 不受影响。 */
-	if (ctrl->run_state == RUN_STATE_TEST_SWEEP_FREQ &&
-		ctrl->sweep_trace_sample_enable == 0u)
+#if (JM_ENABLE_BODE_SWEEP == 1)
+	if (s_trace_is_sweep && (ctrl->sweep_session_id != s_trace_session ||
+		ctrl->run_state != RUN_STATE_TEST_SWEEP_FREQ || ctrl->sweep_trace_sample_enable == 0u))
 		return;
+#endif
+
 	if (++s_trace_decim_count < s_trace_decim)
 		return;
 	s_trace_decim_count = 0u;
@@ -262,13 +509,15 @@ static void observer_trace_write(const motor_loop_t *m)
 			MOTOR_OBSERVER_TRACE_FLAG_DISCONTINUITY;
 	}
 	dst = &s_trace[(uint32_t)write_index * s_trace_channels];
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	meta = &s_trace_meta[write_index];
 	meta->point = 0u;
 	meta->flags = 0u;
 	meta->reserved = 0u;
-	if (ctrl->run_state == RUN_STATE_TEST_SWEEP_FREQ &&
-		ctrl->sweep_trace_sample_enable != 0u)
+	if (s_trace_is_sweep)
 		trace_meta_mark_sweep(ctrl, write_index, meta);
+#endif
+
 	if ((mask & MOTOR_OBS_ID_REF) != 0u)  *dst++ = m->out.id_ref;
 	if ((mask & MOTOR_OBS_ID) != 0u)      *dst++ = m->motor.foc.i_dq.d;
 	if ((mask & MOTOR_OBS_IQ_REF) != 0u)  *dst++ = m->out.iq_ref;
@@ -282,19 +531,26 @@ static void observer_trace_write(const motor_loop_t *m)
 	s_trace_count++;
 }
 
-/* 控制环 ISR 入口：每拍写 trace，按分频发布实时快照 */
+/** @brief 控制环 ISR 入口：每拍写 trace，按分频发布实时快照 */
 void motor_observer_on_control_isr(const struct motor_loop_s *loop)
 {
 	const motor_loop_t *m = (const motor_loop_t *)loop;
 	if (m == NULL)
 		return;
 	s_control_tick++;
+#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+	observer_phase_capture_write(m);
+#endif
 	observer_trace_write(m);
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (m->sys.motor.sweep_finish_pending != 0u)
 	{
-		motor_observer_trace_finish();
+		if (s_trace_is_sweep && s_trace_session == m->sys.motor.sweep_session_id)
+			motor_observer_trace_finish();
 		((motor_loop_t *)m)->sys.motor.sweep_finish_pending = 0u;
 	}
+#endif
+
 	if (s_live_publish_pending)
 	{
 		s_live_publish_pending = 0u;
@@ -307,7 +563,13 @@ void motor_observer_on_control_isr(const struct motor_loop_s *loop)
 	}
 }
 
-/* 读取最新快照：用序列号校验避免读写竞争读到不一致的半帧数据 */
+/** @brief 立即发布新坐标快照；调用方保护与控制 ISR 的并发访问。 */
+void motor_observer_position_resync(const struct motor_loop_s *loop)
+{
+	observer_publish_runtime((const motor_loop_t *)loop);
+}
+
+/** @brief 读取最新快照：用序列号校验避免读写竞争读到不一致的半帧数据 */
 int motor_observer_snapshot_read(motor_observer_snapshot_t *out)
 {
 	uint8_t retry;
@@ -326,16 +588,20 @@ int motor_observer_snapshot_read(motor_observer_snapshot_t *out)
 	return -1;
 }
 
-/* 启动示波采集：校验参数后在关中断临界区内配置环形缓冲并置采集态 */
+/** @brief 启动示波采集：校验参数后在关中断临界区内配置环形缓冲并置采集态 */
 int motor_observer_trace_start(uint32_t channel_mask, uint32_t rate_hz,
 	uint8_t packet_samples, float control_hz, uint16_t session_id,
-	motor_observer_trace_status_t *status)
+	motor_observer_trace_status_t *status, struct motor_sweep_point_s **sweep_points)
 {
 	uint8_t channels;
 	uint16_t div;
 	uint16_t bytes_per_sample;
 	uint16_t max_packet_samples;
 	uint32_t primask;
+#if (JM_ENABLE_BODE_SWEEP != 1)
+	if (sweep_points != NULL)
+		return -1;
+#endif
 	if (rate_hz == 0u || packet_samples == 0u ||
 		packet_samples > MOTOR_OBSERVER_TRACE_MAX_PACKET_SAMPLES ||
 		control_hz <= 0.0f || (channel_mask & ~MOTOR_OBS_ALL) != 0u)
@@ -376,10 +642,15 @@ int motor_observer_trace_start(uint32_t channel_mask, uint32_t rate_hz,
 	s_trace_channels = channels;
 	s_trace_packet_samples = packet_samples;
 	s_trace_flags = 0u;
+#if (JM_ENABLE_BODE_SWEEP == 1)
+	/* 仅 STOPPED 会进入这里，旧会话的尾包已经取出或丢弃。 */
+	s_trace_is_sweep = (sweep_points != NULL);
+	if (sweep_points != NULL)
+		*sweep_points = s_sweep_points;
 	memset(s_trace_meta, 0, sizeof(s_trace_meta));
-	memset(s_sweep_phase_inc, 0, sizeof(s_sweep_phase_inc));
-	memset(s_sweep_freq_mhz, 0, sizeof(s_sweep_freq_mhz));
 	memset(s_sweep_rate_hz, 0, sizeof(s_sweep_rate_hz));
+#endif
+
 	__DMB();
 	s_trace_state = TRACE_STATE_RUNNING;
 	__set_PRIMASK(primask);
@@ -397,6 +668,7 @@ int motor_observer_trace_start(uint32_t channel_mask, uint32_t rate_hz,
 	return 0;
 }
 
+/** @brief 运行中动态调整采样率(扫频逐频点钳制写入速率, 防缓冲溢出)。 */
 int motor_observer_trace_set_rate(uint32_t rate_hz, float control_hz)
 {
 	uint16_t div;
@@ -423,6 +695,7 @@ int motor_observer_trace_set_rate(uint32_t rate_hz, float control_hz)
 	return 0;
 }
 
+/** @brief 停止 TRACE 写入并丢弃未发送缓存。 */
 int motor_observer_trace_stop(void)
 {
 	uint32_t primask = __get_PRIMASK();
@@ -436,6 +709,7 @@ int motor_observer_trace_stop(void)
 	return 0;
 }
 
+/** @brief 停止写入但保留缓存，最后一包置 LAST 后自动转 STOPPED。 */
 int motor_observer_trace_finish(void)
 {
 	uint32_t primask = __get_PRIMASK();
@@ -444,11 +718,14 @@ int motor_observer_trace_finish(void)
 	{
 		if (s_trace_count > 0u)
 		{
+#if (JM_ENABLE_BODE_SWEEP == 1)
 			uint16_t last = (uint16_t)((s_trace_write +
 				MOTOR_OBSERVER_TRACE_BUFFER_SAMPLES - 1u) %
 				MOTOR_OBSERVER_TRACE_BUFFER_SAMPLES);
 			if ((s_trace_meta[last].flags & MOTOR_OBSERVER_TRACE_FLAG_SWEEP) != 0u)
 				s_trace_meta[last].flags |= MOTOR_OBSERVER_TRACE_FLAG_POINT_END;
+#endif
+
 			s_trace_state = TRACE_STATE_DRAINING;
 		}
 		else
@@ -459,21 +736,23 @@ int motor_observer_trace_finish(void)
 	return 0;
 }
 
+/** @brief 查询 TRACE 是否仍在采样或等待排空。 */
 int motor_observer_trace_is_busy(void)
 {
 	return (s_trace_state != TRACE_STATE_STOPPED) ? 1 : 0;
 }
 
-/* 决策一个可发包: 确定样本数并填充 sweep 元数据。
+/**
+ * @brief 决策一个可发包: 确定样本数并填充 sweep 元数据。
  * 规则: Bode 包不跨频点(边界不足固定包长发部分包); RUNNING 态非 sweep
  * 须凑满整包、sweep 须见到频点结束标记; 帧长不得超出载荷上限。
- * 须在关中断临界区内调用。返回 0 成功, -1 本次无包可发。 */
+ * 须在关中断临界区内调用。返回 0 成功, -1 本次无包可发。
+ */
 static int trace_pick_packet(uint16_t read_index, uint16_t bytes_per_sample,
 	observer_trace_pkt_t *pkt)
 {
 	uint16_t max_count = s_trace_packet_samples;
 	uint16_t count;
-	uint16_t i;
 
 	if (max_count == 0u || (uint16_t)(TRACE_PKT_HDR_MAX +
 			max_count * bytes_per_sample) > MOTOR_OBSERVER_TRACE_PAYLOAD_MAX)
@@ -484,14 +763,16 @@ static int trace_pick_packet(uint16_t read_index, uint16_t bytes_per_sample,
 	pkt->sweep_point = 0u;
 	pkt->phase_inc = 0u;
 	pkt->freq_mhz = 0u;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if ((s_trace_meta[read_index].flags & MOTOR_OBSERVER_TRACE_FLAG_SWEEP) != 0u)
 	{
+		uint16_t i;
 		pkt->sweep_packet = 1u;
 		pkt->sweep_point = s_trace_meta[read_index].point;
-		if (pkt->sweep_point < MOTOR_OBSERVER_SWEEP_POINTS_MAX)
+		if (pkt->sweep_point < MOTOR_SWEEP_MAX_POINTS)
 		{
-			pkt->phase_inc = s_sweep_phase_inc[pkt->sweep_point];
-			pkt->freq_mhz = s_sweep_freq_mhz[pkt->sweep_point];
+			pkt->phase_inc = s_sweep_points[pkt->sweep_point].phase_inc;
+			pkt->freq_mhz = s_sweep_points[pkt->sweep_point].freq_mhz;
 		}
 		/* Bode 包不得跨越频点，边界不足固定包长时发送部分包。 */
 		for (i = 1u; i < count; i++)
@@ -506,9 +787,12 @@ static int trace_pick_packet(uint16_t read_index, uint16_t bytes_per_sample,
 			}
 		}
 	}
+#endif
+
 	if (s_trace_state == TRACE_STATE_RUNNING && !pkt->sweep_packet &&
 		count < s_trace_packet_samples)
 		return -1;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (s_trace_state == TRACE_STATE_RUNNING && pkt->sweep_packet &&
 		count < max_count)
 	{
@@ -517,6 +801,8 @@ static int trace_pick_packet(uint16_t read_index, uint16_t bytes_per_sample,
 		if ((s_trace_meta[last].flags & MOTOR_OBSERVER_TRACE_FLAG_POINT_END) == 0u)
 			return -1;
 	}
+#endif
+
 	if ((uint16_t)(TRACE_PKT_HDR_BASE +
 			(pkt->sweep_packet ? TRACE_PKT_HDR_SWEEP_EXTRA : 0u) +
 			count * bytes_per_sample) > MOTOR_OBSERVER_TRACE_PAYLOAD_MAX)
@@ -526,7 +812,7 @@ static int trace_pick_packet(uint16_t read_index, uint16_t bytes_per_sample,
 	return 0;
 }
 
-/* 打包协议包头(尺寸见 TRACE_PKT_HDR_*), 返回包头长度 */
+/** @brief 打包协议包头(尺寸见 TRACE_PKT_HDR_*), 返回包头长度 */
 static uint16_t trace_pack_header(uint8_t *out, const observer_trace_pkt_t *pkt)
 {
 	uint16_t n = 0u;
@@ -539,18 +825,23 @@ static uint16_t trace_pack_header(uint8_t *out, const observer_trace_pkt_t *pkt)
 	out[n++] = pkt->channels;
 	out[n++] = pkt->flags;
 	observer_wr_u32(&out[n], pkt->overflow); n += 4u;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (pkt->sweep_packet)
 	{
 		observer_wr_u16(&out[n], pkt->sweep_point); n += 2u;
 		observer_wr_u32(&out[n], pkt->phase_inc); n += 4u;
 		observer_wr_u32(&out[n], pkt->freq_mhz); n += 4u;
 	}
+#endif
+
 	return n;
 }
 
-/* 从环形缓冲取出一包采集数据并打包成协议帧(含包头元数据)。
+/**
+ * @brief 从环形缓冲取出一包采集数据并打包成协议帧(含包头元数据)。
  * 临界区内完成边界决策与读指针推进; 组包拷贝在临界区外执行,
- * 读区间已出队, ISR 溢出覆盖前有充足时间差。 */
+ * 读区间已出队, ISR 溢出覆盖前有充足时间差。
+ */
 int motor_observer_trace_pop(uint8_t *out, uint16_t *out_len)
 {
 	observer_trace_pkt_t pkt;
@@ -588,12 +879,16 @@ int motor_observer_trace_pop(uint8_t *out, uint16_t *out_len)
 	pkt.first = s_trace_first_index;
 	pkt.rate = s_trace_rate;
 	/* sweep 包采样率取该频点样本写入时的记录值, 与样本严格对应 */
-	if (pkt.sweep_packet && pkt.sweep_point < MOTOR_OBSERVER_SWEEP_POINTS_MAX &&
+#if (JM_ENABLE_BODE_SWEEP == 1)
+	if (pkt.sweep_packet && pkt.sweep_point < MOTOR_SWEEP_MAX_POINTS &&
 		s_sweep_rate_hz[pkt.sweep_point] != 0u)
 		pkt.rate = s_sweep_rate_hz[pkt.sweep_point];
+#endif
+
 	pkt.mask = s_trace_mask;
 	pkt.flags = s_trace_flags;
 	pkt.overflow = s_trace_overflow;
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (pkt.sweep_packet)
 	{
 		uint16_t last = (uint16_t)((read_index + pkt.count - 1u) %
@@ -603,6 +898,8 @@ int motor_observer_trace_pop(uint8_t *out, uint16_t *out_len)
 		pkt.flags |= (uint8_t)(s_trace_meta[last].flags &
 			MOTOR_OBSERVER_TRACE_FLAG_POINT_END);
 	}
+#endif
+
 	if (s_trace_state == TRACE_STATE_DRAINING && pkt.count == s_trace_count)
 		pkt.flags |= MOTOR_OBSERVER_TRACE_FLAG_LAST;
 	s_trace_flags = 0u;

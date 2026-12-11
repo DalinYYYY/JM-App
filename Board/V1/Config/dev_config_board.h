@@ -74,7 +74,13 @@
 /* ===== 3. PWM 时基 (TIM1 中心对齐) =====*/
 #define HALF_BRIDGE_PWM_PERIOD (8500u)
 // TODO: 目前V1版硬件因为原理图设计问题（PWM HL 高度接反了），导致采样的时机反向
-#define HALF_BRIDGE_ADC_TRIG_CCR (20u) /* 谷底前 ~1.18µs 采样(下管导通窗口), 见上 */
+#define HALF_BRIDGE_ADC_TRIG_CCR (20u) /* 170MHz 时谷底前约0.118us触发；三相依次采样 */
+
+/* V1 低侧三分流动态重建。10 us 是初始建立余量，须用本板波形校准；
+ * 不占 motor_info 持久化字段。窗口计算另计 ADC rank 时差与关断边沿余量。 */
+#define PHASE_CURRENT_RECONSTRUCT_EN 1u
+#define PHASE_CURRENT_SETTLE_NS 10000u
+#define PHASE_CURRENT_EDGE_MARGIN_NS 500u
 
 /* ===== 4. 相电流采样链路 (外置 INA240A2 运放, GAIN=50V/V, 采样电阻 1mΩ) =====
  * V1 用外置 INA240A2 运放 (U26/U27/U28),采样电阻 R33/R34/R35 = 1mΩ (0.001Ω) */
@@ -100,14 +106,26 @@
  * V1: VBUS + IBUS_SYNTH + NTC1(TEMP_DRIVER) + NTC2(TEMP_MOTOR) = 4 通道 */
 #define PM_CH_MAX (4)
 
-/* ===== 8. Flash 存储: Bank2 末尾 (0x0804F000, 4KB) =====
- * G474CETx 双 Bank Flash (512KB, 每 Bank 256KB), Bank2 末尾 4KB 区域存储 motor_info
- * Bank1: 0x08000000-0x0803FFFF (256KB, 代码区, 链接脚本 LR_IROM1=0x80000)
- * Bank2: 0x08040000-0x0807FFFF (256KB, 末尾4KB为参数存储区)
- * 注: 与 SFOC 板共用 0x0804F000 地址, 便于三板存储区布局统一
- *     链接脚本 stm32g474xx_flash.sct 已限制代码区为 0x80000(512KB), 不覆盖参数区 */
-#define MOTORINFO_FLASH_START_ADDR 0x0804F000U
-#define MOTORINFO_FLASH_TOTAL_SIZE 0x00001000U /* 4KB */
+/* ===== 8. STM32G474CE Flash 数据页（DBANK=1，2 KiB/页） =====
+ * 独立版 APP 整体位于 Bank 1，Bank 2 沿用存量板的数据页地址。
+ * OTA 版 APP 固定运行于 0x08008000，数据页取 jm_ota_wire.h 的定义。
+ * 配置参数默认存于片外 EEPROM，Flash 备份默认关闭。 */
+#if defined(JM_OTA_CE)
+#include "jm_ota_wire.h"
+#define MOTORINFO_FLASH_START_ADDR JM_OTA_PARAMETER
+#else
+#define MOTORINFO_FLASH_START_ADDR 0x0805F000U
+#endif
+#define MOTORINFO_FLASH_TOTAL_SIZE 0x00000800U /* 2KB 单页 */
 #define MOTORINFO_FLASH_PAGE_SIZE  2048U       /* 2KB, G4 双 Bank 页大小 */
+
+/* ===== 8.1 齿槽补偿页：独立版沿用存量地址，OTA 版使用 Flash 末页 ===== */
+#if defined(JM_OTA_CE)
+#define COGGING_FLASH_START_ADDR JM_OTA_COGGING
+#else
+#define COGGING_FLASH_START_ADDR 0x0805F800U
+#endif
+#define COGGING_FLASH_TOTAL_SIZE 0x00000800U /* 2KB 单页直写 */
+#define COGGING_FLASH_PAGE_SIZE  2048U
 
 #endif                                         /* __DEV_CONFIG_BOARD_V1_H__ */

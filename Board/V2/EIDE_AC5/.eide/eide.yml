@@ -1,0 +1,414 @@
+version: "4.1"
+name: JointMotorApp_V2_AC5
+type: ARM
+deviceName: null
+packDir: .pack/Keil/STM32G4xx_DFP.2.2.0
+srcDirs: []
+virtualFolder:
+  name: <virtual_root>
+  files: []
+  folders:
+    - name: AppEntry
+      files:
+        - path: ../../../User/AppEntry/control_irq.c
+        - path: ../../../User/AppEntry/thread_management.c
+        - path: ../../../User/AppEntry/user_interface.c
+      folders: []
+    - name: AppServices_Thread
+      files:
+        - path: ../../../User/AppServices/ThreadManager/thread_control.c
+        - path: ../../../User/AppServices/ThreadManager/thread_display.c
+        - path: ../../../User/AppServices/ThreadManager/thread_idle.c
+        - path: ../../../User/AppServices/ThreadManager/thread_period.c
+        - path: ../../../User/AppServices/ThreadManager/thread_commun.c
+        - path: ../../../User/AppServices/ThreadManager/thread_config.h
+      folders: []
+    - name: AppServices_StateMachine
+      files:
+        - path: ../../../User/AppServices/StateMachine/system_state.c
+      folders: []
+    - name: AppServices_FaultManager
+      files:
+        - path: ../../../User/AppServices/FaultManager/fault_def.c
+        - path: ../../../User/AppServices/FaultManager/fault_manager.c
+        - path: ../../../User/AppServices/FaultManager/fault_detect_fast.c
+        - path: ../../../User/AppServices/FaultManager/fault_detect_slow.c
+      folders: []
+    - name: AppServices
+      files:
+        - path: ../../../User/AppServices/ParamService/jm_host_commun.c
+        - path: ../../../User/AppServices/ParamService/motor_info_storage.c
+        - path: ../../../User/AppServices/ParamService/motor_info_calib.c
+        - path: ../../../User/AppServices/LEDManager/led_manager.c
+      folders: []
+    - name: Protocol
+      files:
+        - path: ../../../User/Protocol/packer_parser/packer_parser.c
+        - path: ../../../User/Protocol/joint_proto/jm_proto_uart.c
+        - path: ../../../User/Protocol/joint_proto/jm_proto_can.c
+        - path: ../../../User/Protocol/joint_proto/jm_ota_app.c
+        - path: ../../../User/Protocol/joint_proto/jm_proto.c
+        - path: ../../../User/Protocol/joint_proto/jm_proto_ops.c
+      folders: []
+    - name: MotorControl
+      files:
+        - path: ../../../User/MotorControl/ControlProcess/ctrl_transition.c
+        - path: ../../../User/MotorControl/ControlProcess/ctrl_transition_mgr.c
+        - path: ../../../User/MotorControl/ControlProcess/ctrl_transition_profile.c
+        - path: ../../../User/MotorControl/ControlProcess/motor_control.c
+        - path: ../../../User/MotorControl/ControlProcess/motor_cyclic.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_idle.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_hold.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_open_loop.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_duty.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_current.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_torque.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_mit.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_velocity.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_position.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_jog.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_profile_velocity.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_profile_torque.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_cyclic.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_test_sweep.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_zero_force.c
+        - path: ../../../User/MotorControl/Modes/motor_mode_load_sim.c
+        - path: ../../../User/MotorControl/PidManager/motor_pid_profile.c
+        - path: ../../../User/MotorControl/PidManager/motor_pid_load.c
+        - path: ../../../User/MotorControl/PidManager/motor_pid_autotune.c
+        - path: ../../../User/MotorControl/CascadeControl/cascade_control.c
+        - path: ../../../User/MotorControl/CascadeControl/current_loop.c
+        - path: ../../../User/MotorControl/CascadeControl/motor_loop.c
+        - path: ../../../User/MotorControl/ControlProcess/motor_position.c
+        - path: ../../../User/MotorControl/CascadeControl/motor_observer.c
+        - path: ../../../User/MotorControl/CascadeControl/dev_motor_virtual.c
+      folders: []
+    - name: MotorCalibration
+      files:
+        - path: ../../../User/MotorCalibration/calib_mgr.c
+        - path: ../../../User/MotorCalibration/calib_level1_driver.c
+        - path: ../../../User/MotorCalibration/calib_level2_motor.c
+        - path: ../../../User/MotorCalibration/calib_level3_encoder.c
+        - path: ../../../User/MotorCalibration/calib_level4_torque.c
+        - path: ../../../User/MotorCalibration/calib_level5_nonlinear.c
+        - path: ../../../User/MotorCalibration/calib_level6_system.c
+        - path: ../../../User/MotorCalibration/calib_level7_auto.c
+        - path: ../../../User/MotorCalibration/calib_hw.c
+        - path: ../../../User/MotorCalibration/calib_ac_injection.c
+        - path: ../../../User/MotorCalibration/calib_config_runtime.c
+      folders: []
+    - name: MotorAlgorithms
+      files:
+        - path: ../../../User/MotorAlgorithms/motion_param.c
+        - path: ../../../User/MotorAlgorithms/foc_core.c
+        - path: ../../../User/MotorAlgorithms/multiturn_counter.c
+        - path: ../../../User/MotorAlgorithms/foc_decoupling.c
+        - path: ../../../User/MotorAlgorithms/friction_comp.c
+        - path: ../../../User/MotorAlgorithms/cogging_comp.c
+      folders: []
+    - name: DataHub
+      files:
+        - path: ../../../User/DataHub/motor_param.c
+        - path: ../../../User/DataHub/runtime_param.c
+        - path: ../../../User/DataHub/motor_info.c
+        - path: ../../../User/DataHub/version.h
+      folders: []
+    - name: Devices
+      files:
+        - path: ../../../User/Devices/dev_config.h
+        - path: ../../../User/Devices/dev_config.c
+        - path: ../../../User/Devices/dev_flash.c
+        - path: ../../../User/Devices/dev_dwt_counter.c
+        - path: ../../../User/Devices/dev_half_bridge.c
+        - path: ../../../User/Devices/dev_motor.c
+        - path: ../../../User/Devices/dev_motor_phase_current.c
+        - path: ../../../User/Devices/dev_mt6701.c
+        - path: ../../../User/Devices/dev_mt6835.c
+        - path: ../../../User/Devices/dev_power_monitor.c
+        - path: ../../../User/Devices/dev_commun_uart.c
+        - path: ../../../User/Devices/dev_commun_can.c
+        - path: ../../../User/Devices/dev_eeprom.c
+        - path: ../../../User/Devices/dev_encoder_mt6701.c
+        - path: ../../../User/Devices/dev_encoder_mt6835.c
+        - path: ../../../User/Devices/dev_led.c
+      folders: []
+    - name: Driver
+      files:
+        - path: ../../../User/Driver/drv_rtos.c
+        - path: ../../../User/Driver/drv_dwt_timer.c
+        - path: ../../../User/Driver/drv_adc.c
+        - path: ../../../User/Driver/drv_can.c
+        - path: ../../../User/Driver/drv_delay.c
+        - path: ../../../User/Driver/drv_flash_g4.c
+        - path: ../../../User/Driver/drv_gpio.c
+        - path: ../../../User/Driver/drv_i2c.c
+        - path: ../../../User/Driver/drv_i2c_soft.c
+        - path: ../../../User/Driver/drv_spi.c
+        - path: ../../../User/Driver/drv_spi_soft.c
+        - path: ../../../User/Driver/drv_tim.c
+        - path: ../../../User/Driver/drv_usart.c
+        - path: ../../../User/Driver/drv_config.h
+      folders: []
+    - name: Config
+      files:
+        - path: ../../../User/Config/control_config.h
+        - path: ../../../User/Config/debug_config.h
+        - path: ../../../User/Config/protocol_config.h
+        - path: ../../../User/Config/system_config.h
+        - path: ../../../User/Config/motor_profile.h
+        - path: ../../../User/Config/motor_profile.c
+      folders: []
+    - name: Common
+      files:
+        - path: ../../../User/Common/pid_core.c
+        - path: ../../../User/Common/utils.c
+        - path: ../../../User/Common/assert_report.c
+        - path: ../../../User/Common/crc16.c
+      folders: []
+    - name: Application_MDK-ARM
+      files:
+        - path: ../MDK-ARM/startup_stm32g474xx.s
+      folders: []
+    - name: Application_User_Core
+      files:
+        - path: ../Core/Src/main.c
+        - path: ../Core/Src/gpio.c
+        - path: ../Core/Src/app_freertos.c
+        - path: ../Core/Src/adc.c
+        - path: ../Core/Src/cordic.c
+        - path: ../Core/Src/dma.c
+        - path: ../Core/Src/fdcan.c
+        - path: ../Core/Src/i2c.c
+        - path: ../Core/Src/spi.c
+        - path: ../Core/Src/tim.c
+        - path: ../Core/Src/usart.c
+        - path: ../Core/Src/stm32g4xx_it.c
+        - path: ../Core/Src/stm32g4xx_hal_msp.c
+        - path: ../Core/Src/stm32g4xx_hal_timebase_tim.c
+      folders: []
+    - name: Drivers_STM32G4xx_HAL_Driver
+      files:
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_tim.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_tim_ex.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_adc.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_adc_ex.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_ll_adc.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_rcc.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_rcc_ex.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_flash.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_flash_ex.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_flash_ramfunc.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_gpio.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_exti.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_dma.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_dma_ex.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_pwr.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_pwr_ex.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_cortex.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_cordic.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_fdcan.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_i2c.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_i2c_ex.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_spi.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_spi_ex.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_uart.c
+        - path: ../Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_uart_ex.c
+      folders: []
+    - name: Drivers_CMSIS
+      files:
+        - path: ../Core/Src/system_stm32g4xx.c
+      folders: []
+    - name: Middlewares_FreeRTOS
+      files:
+        - path: ../Middlewares/Third_Party/FreeRTOS/Source/croutine.c
+        - path: ../Middlewares/Third_Party/FreeRTOS/Source/event_groups.c
+        - path: ../Middlewares/Third_Party/FreeRTOS/Source/list.c
+        - path: ../Middlewares/Third_Party/FreeRTOS/Source/queue.c
+        - path: ../Middlewares/Third_Party/FreeRTOS/Source/stream_buffer.c
+        - path: ../Middlewares/Third_Party/FreeRTOS/Source/tasks.c
+        - path: ../Middlewares/Third_Party/FreeRTOS/Source/timers.c
+        - path: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS/cmsis_os.c
+        - path: ../Middlewares/Third_Party/FreeRTOS/Source/portable/MemMang/heap_4.c
+        - path: ../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F/port.c
+      folders: []
+    - name: Middlewares_Library_DSP Library_DSP Library
+      files:
+        - path: ../Middlewares/ST/ARM/DSP/Lib/arm_cortexM4lf_math.lib
+      folders: []
+dependenceList: []
+outDir: build_eide
+miscInfo:
+  uid: 19a1c4e669314730a0538d279c9ec1df
+targets:
+  V2_AC5:
+    cppPreprocessAttrs:
+      defineList:
+        - USE_HAL_DRIVER
+        - STM32G474xx
+        - JM_BOARD_V2
+      incList:
+        - .
+        - ../Core/Inc
+        - ../Drivers/STM32G4xx_HAL_Driver/Inc
+        - ../Drivers/STM32G4xx_HAL_Driver/Inc/Legacy
+        - ../Middlewares/Third_Party/FreeRTOS/Source/include
+        - ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS
+        - ../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F
+        - ../Drivers/CMSIS/Device/ST/STM32G4xx/Include
+        - ../Drivers/CMSIS/Include
+        - ../Middlewares/ST/ARM/DSP/Inc
+        - ../../../User/AppEntry
+        - ../../../User/AppServices/FaultManager
+        - ../../../User/AppServices/LEDManager
+        - ../../../User/AppServices/ParamService
+        - ../../../User/AppServices/StateMachine
+        - ../../../User/AppServices/ThreadManager
+        - ../../../User/Common
+        - ../../../User/Config
+        - ../../../User/DataHub
+        - ../../../User/Devices
+        - ../../../User/Driver
+        - ../../../User/MotorAlgorithms
+        - ../../../User/MotorCalibration
+        - ../../../User/Protocol
+        - ../../../User/Protocol/packer_parser
+        - ../../../User/Protocol/joint_proto
+        - ../../../User/MotorControl/Modes
+        - ../../../User/MotorControl/ControlProcess
+        - ../../../User/MotorControl/CascadeControl
+        - ../../../User/MotorControl/PidManager
+        - ../MDK-ARM/RTE/_JointMotorApp
+      libList: []
+    excludeList: []
+    settings:
+      debugger: cortex-debug
+    toolchain: AC5
+    toolchainConfigMap:
+      AC5:
+        archExtensions: ""
+        cpuType: Cortex-M4
+        floatingPointHardware: single
+        options:
+          version: 4
+          afterBuildTasks: []
+          asm-compiler: {}
+          beforeBuildTasks: []
+          c/cpp-compiler:
+            CXX_FLAGS: --diag_suppress=1 --diag_suppress=1295
+            C_FLAGS: --diag_suppress=1 --diag_suppress=1295
+            c99-mode: true
+            one-elf-section-per-function: true
+            optimization: level-2
+            optimize-for-time: true
+            warnings: all-warnings
+          global:
+            output-debug-info: enable
+            use-microLIB: true
+          linker:
+            $outputTaskExcludes:
+              - .bin
+            output-format: elf
+        scatterFilePath: ../MDK-ARM/stm32g474xx_flash.sct
+        storageLayout:
+          RAM: []
+          ROM: []
+        useCustomScatterFile: true
+    uploadConfigMap:
+      pyOCD:
+        baseAddr: "0x08000000"
+        bin: ""
+        config: .eide/v2_ac5.pyocd.yaml
+        otherCmds: --project "D:/AAWorkSpace/001_JointMotor/SW/JointMotor/Board/V2/EIDE_AC5" --pack C:/APP/Code/MDK/PACK/.Download/Keil.STM32G4xx_DFP.2.2.0.pack -e sector --no-wait
+        speed: "1000000"
+        targetName: stm32g474cetx
+    uploader: pyOCD
+  V2_AC5_OTA:
+    cppPreprocessAttrs:
+      defineList:
+        - USE_HAL_DRIVER
+        - STM32G474xx
+        - JM_BOARD_V2
+        - JM_OTA_CE
+        - JM_OTA_BOARD_NUMBER=2
+        - USER_VECT_TAB_ADDRESS
+        - VECT_TAB_OFFSET=0x8000U
+      incList:
+        - .
+        - ../Core/Inc
+        - ../Drivers/STM32G4xx_HAL_Driver/Inc
+        - ../Drivers/STM32G4xx_HAL_Driver/Inc/Legacy
+        - ../Middlewares/Third_Party/FreeRTOS/Source/include
+        - ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS
+        - ../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F
+        - ../Drivers/CMSIS/Device/ST/STM32G4xx/Include
+        - ../Drivers/CMSIS/Include
+        - ../Middlewares/ST/ARM/DSP/Inc
+        - ../../../User/AppEntry
+        - ../../../User/AppServices/FaultManager
+        - ../../../User/AppServices/LEDManager
+        - ../../../User/AppServices/ParamService
+        - ../../../User/AppServices/StateMachine
+        - ../../../User/AppServices/ThreadManager
+        - ../../../User/Common
+        - ../../../User/Config
+        - ../../../User/DataHub
+        - ../../../User/Devices
+        - ../../../User/Driver
+        - ../../../User/MotorAlgorithms
+        - ../../../User/MotorCalibration
+        - ../../../User/Protocol
+        - ../../../User/Protocol/packer_parser
+        - ../../../User/Protocol/joint_proto
+        - ../../../User/MotorControl/Modes
+        - ../../../User/MotorControl/ControlProcess
+        - ../../../User/MotorControl/CascadeControl
+        - ../../../User/MotorControl/PidManager
+        - ../MDK-ARM/RTE/_JointMotorApp
+      libList: []
+    excludeList: []
+    settings:
+      debugger: cortex-debug
+    toolchain: AC5
+    toolchainConfigMap:
+      AC5:
+        archExtensions: ""
+        cpuType: Cortex-M4
+        floatingPointHardware: single
+        options:
+          version: 4
+          afterBuildTasks:
+            - name: Sign the CE OTA package
+              abortAfterFailed: true
+              command: python "${ProjectRoot}/pack_ota.py" "${ExecutableName}"
+          asm-compiler: {}
+          beforeBuildTasks:
+            - name: Increment the APP release version
+              abortAfterFailed: true
+              command: python "${ProjectRoot}/../../../User/Tools/scripts/incr_build.py"
+          c/cpp-compiler:
+            CXX_FLAGS: --diag_suppress=1 --diag_suppress=1295
+            C_FLAGS: --diag_suppress=1 --diag_suppress=1295
+            c99-mode: true
+            one-elf-section-per-function: true
+            optimization: level-2
+            optimize-for-time: true
+            warnings: all-warnings
+          global:
+            output-debug-info: enable
+            use-microLIB: true
+          linker:
+            $outputTaskExcludes:
+              - .s19
+            output-format: elf
+        scatterFilePath: ../MDK-ARM/stm32g474xx_ota_flash.sct
+        storageLayout:
+          RAM: []
+          ROM: []
+        useCustomScatterFile: true
+    uploadConfigMap:
+      Custom:
+        bin: ""
+        commandLine: python "${ProjectRoot}/pack_ota.py" "${ExecutableName}" --show
+        eraseChipCommand: ""
+    uploader: Custom

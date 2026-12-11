@@ -14,7 +14,7 @@
  *              入环层级由 ref.ctrl_type 决定：
  *                POSITION : 位置环→速度环→电流参考
  *                VELOCITY : 速度环→电流参考
- *                TORQUE   : 力矩÷kt 直接得电流参考（跳过外环）
+ *                TORQUE   : 力矩÷kt 给出电流上限，独立限速 PI 在上限内稳速
  *                CURRENT  : 直接使用 id/iq 参考（跳过全部外环）
  *                IDLE     : 电流参考置零
  *
@@ -46,6 +46,7 @@ typedef struct
 {
 	float pos; // 实际位置(rad, 多圈累计: 上电零点, 可被位置复位清零)
 	float vel; // 实际速度(rad/s)
+	float vel_fast; // 电机轴相邻速度拍角差测速(rad/s)，仅用于限速保护
 	float id;  // 实际d轴电流(A)
 	float iq;  // 实际q轴电流(A)
 	float mech_single_rad; // 编码器机械单圈角(rad, [0,2π), 每拍刷新)
@@ -74,8 +75,12 @@ typedef struct
 	// 外环 PID 运行时状态（电流环在 current_loop 模块内）
 	pid_state_t pid_pos; // 位置环
 	pid_state_t pid_vel; // 速度环
+	float torque_speed_integral; // 扭矩限速 PI 的保持电流(A)，不复用速度环积分
+	int8_t torque_speed_direction; // 限速积分对应的请求方向，0=待预装载
+	float torque_fast_history[2]; // 快速保护的前两拍测速，不参与稳速 PI
+	uint8_t torque_fast_valid; // 快速测速中值窗口是否已初始化
 
-	float vel_setpoint; // 位置环输出的速度设定（调试可观测）
+	float vel_setpoint; // 最近生效的速度目标（位置环输出或速度参考，调试可观测）
 
 	uint8_t pos_in_deadband; // 位置误差死区迟滞状态（1=带内保持不推）
 
@@ -101,6 +106,9 @@ void cascade_control_init(cascade_ctrl_t *c, motor_param_t *param, float dt_pos,
  * @param c 级联控制器指针
  */
 void cascade_control_reset(cascade_ctrl_t *c);
+
+/** @brief 清除扭矩限速状态；速度 PID 参数重新加载时也必须调用。 */
+void cascade_control_reset_torque_speed(cascade_ctrl_t *c);
 
 /**
  * @brief 运行位置环（输出速度设定，写入 c->vel_setpoint）

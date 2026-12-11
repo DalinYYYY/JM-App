@@ -1,7 +1,7 @@
 /**
  * @file    motor_param.c
  * @brief   关节电机配置参数API实现
- * @date    2026-09-09
+ * @date    2026-10-14
  *
  * @warning 【自动生成文件，请勿手动修改】
  *          本文件由脚本 motor_param_generate_v9.py 根据配置表自动生成，
@@ -141,6 +141,14 @@ static const motor_param_t g_default_config = {
 	.load_sim_param =
 		{
 						 .load_sim_dead_zone_rad_s = 0.5f,
+						 },
+	.cogging_diag =
+		{
+						 .cogging_comp_crc32 = 0,
+						 .cogging_comp_mode = 0,
+						 .cogging_comp_rms_ma = 0,
+						 .cogging_comp_asym_ma = 0,
+						 .cogging_comp_status = 0,
 						 },
 };
 #endif
@@ -326,11 +334,21 @@ int motor_param_validate(const motor_param_t *cfg)
 	if (!isfinite(cfg->protection_param.protect_over_speed) || cfg->protection_param.protect_over_speed < 10.0f || cfg->protection_param.protect_over_speed > 2000.0f)
 		return 82;
 	if (cfg->protection_param.protect_pos_error < (int32_t)100 || cfg->protection_param.protect_pos_error > (int32_t)100000)
-		return 85;
+		return 83;
 	if (cfg->protection_param.protect_enable > (uint32_t)1)
-		return 86;
+		return 84;
 	if (!isfinite(cfg->load_sim_param.load_sim_dead_zone_rad_s) || cfg->load_sim_param.load_sim_dead_zone_rad_s < 0.05f || cfg->load_sim_param.load_sim_dead_zone_rad_s > 5.0f)
+		return 85;
+	if (cfg->cogging_diag.cogging_comp_crc32 > (uint32_t)4294967295)
+		return 86;
+	if (cfg->cogging_diag.cogging_comp_mode > (uint32_t)3)
 		return 87;
+	if (cfg->cogging_diag.cogging_comp_rms_ma > (uint32_t)65535)
+		return 88;
+	if (cfg->cogging_diag.cogging_comp_asym_ma > (uint32_t)65535)
+		return 89;
+	if (cfg->cogging_diag.cogging_comp_status > (uint32_t)4294967295)
+		return 90;
 
 	return 0;
 #else
@@ -454,6 +472,13 @@ void motor_param_print(const motor_param_t *cfg)
 
 	printf("\n--- Load Simulation Config ---\n");
 	printf("load_sim_dead_zone_rad_s: %f rad/s\n", cfg->load_sim_param.load_sim_dead_zone_rad_s);
+
+	printf("\n--- Cogging Runtime Diagnostics ---\n");
+	printf("cogging_comp_crc32: %u\n", (unsigned)cfg->cogging_diag.cogging_comp_crc32);
+	printf("cogging_comp_mode: %u\n", (unsigned)cfg->cogging_diag.cogging_comp_mode);
+	printf("cogging_comp_rms_ma: %u mA\n", (unsigned)cfg->cogging_diag.cogging_comp_rms_ma);
+	printf("cogging_comp_asym_ma: %u mA\n", (unsigned)cfg->cogging_diag.cogging_comp_asym_ma);
+	printf("cogging_comp_status: %u\n", (unsigned)cfg->cogging_diag.cogging_comp_status);
 
 	printf("\n==================================\n");
 #else

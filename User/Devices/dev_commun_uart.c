@@ -79,7 +79,7 @@ static int dev_commun_uart_start(struct dev_commun_uart *pobj)
 		pobj->last_error = -1;
 		return DEV_ERROR;
 	}
-	if (usart_idle_init(pobj->uart, DEV_JM_UART_RX_BUF_SIZE) != DRV_EOK)
+	if (usart_idle_init(pobj->uart, pobj->rx_dma, sizeof(pobj->rx_dma)) != DRV_EOK)
 	{
 		pobj->start_fail_count++;
 		pobj->last_error = -2;
@@ -114,6 +114,14 @@ static void dev_commun_uart_poll(struct dev_commun_uart *pobj)
 	{
 		pobj->last_error = -3;
 		return;
+	}
+	/* DMA 重启意味着接收字节流不连续；半帧不能继续吞后续有效命令。
+	 * 只复位解帧状态，不重建协议实例或影响主动遥测。 */
+	const idleData_t *rx_status = usart_idle_get_status(pobj->uart);
+	if (rx_status != NULL && rx_status->recovery_count != pobj->rx_recovery_count)
+	{
+		pobj->rx_recovery_count = rx_status->recovery_count;
+		upacker_reset_rx(&pobj->jm.packer);
 	}
 	if (rx_len != 0)
 	{

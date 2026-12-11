@@ -133,7 +133,8 @@ extern "C"
 		float voltage[DRV_ADC_MAX][PM_CH_NBRS];
 
 		float vbus;
-		float ibus;
+		volatile float ibus;           /* 快速估算，供保护检测 */
+		volatile float ibus_telemetry; /* 平滑估算，仅供上位机遥测 */
 		float ibus_offset;
 		float temp_driver;
 		float temp_motor;
@@ -172,17 +173,25 @@ extern "C"
 	int dev_power_monitor_has_channel(pm_channel_type_e type);
 
 	/**
+	 * @brief  检测板级温度通道是否接入有效 NTC 采样
+	 * @return 1=ADC 通道和分压电阻均已配置, 0=未配置或占位
+	 */
+	int dev_power_monitor_has_temp_sensor(pm_channel_type_e type);
+
+	/**
 	 * @brief 三相电流 + SVPWM 占空比合成母线电流 (SYNTH 源)
 	 * @details 功率守恒推导: P_in = Vbus*Ibus = Va*Ia + Vb*Ib + Vc*Ic
 	 *          中心对齐 SVPWM 下 Va = (2*da-1)*Vbus/2, 代入并利用 Ia+Ib+Ic=0 化简得:
 	 *          Ibus = da*Ia + db*Ib + dc*Ic
-	 *          da/db/dc 为各相上桥臂占空比 (0~1, 来自 foc.svpwm.ta/tb/tc)
-	 *          合成结果写入 dev_power_monitor.ibus, 供 get_ibus 读取
-	 * @note  调用者: motor_loop_isr 在 cur_loop_run 之后 (RUN 态, 10kHz 高频)
+	 *          da/db/dc 为上一拍实际提交的各相上桥臂 CCR 归一化占空比 (0~1)
+	 *          对占空比去共模，消除三相采样和不为零时的共模误差。
+	 *          快速结果写入 ibus；另经 20ms 低通写入 ibus_telemetry。
+	 * @note  调用者须传入采样前已提交的 PWM 占空比，不能使用本拍新算的 SVPWM。
 	 *         仅板级配置了 PM_CH_IBUS_SYNTH 通道时调用 (由 has_channel 检测)
-	 *         CALIB/IDLE 态不调用, ibus 保持上次值
+	 *         RUN/CALIB 更新，停止驱动时调用 reset_synth_ibus 清除历史。
 	 */
 	void dev_power_monitor_synthesize_ibus(float ia, float ib, float ic, float da, float db, float dc);
+	void dev_power_monitor_reset_synth_ibus(void);
 
 	extern dev_power_monitor_t dev_power_monitor;
 

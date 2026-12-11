@@ -219,7 +219,10 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef* adcHandle)
     __HAL_LINKDMA(adcHandle,DMA_Handle,hdma_adc1);
 
     /* ADC1 interrupt Init */
-    HAL_NVIC_SetPriority(ADC1_2_IRQn, 5, 0);
+    /* 电流控制不调用 RTOS API。置于内核屏蔽阈值(5)和通信 IRQ(5)之上，
+     * 避免 UART/CAN 处理及 FreeRTOS 临界区推迟采样后的 PWM 提交。
+     * 不得从该 ISR 新增 os、xTask、xQueue 系列等内核调用。 */
+    HAL_NVIC_SetPriority(ADC1_2_IRQn, 4, 0);
     HAL_NVIC_EnableIRQ(ADC1_2_IRQn);
   /* USER CODE BEGIN ADC1_MspInit 1 */
 

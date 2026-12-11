@@ -25,6 +25,7 @@
 #endif
 
 /* ===================== 电机身份快照获取 ===================== */
+/** @brief 获取当前电机身份快照（const 指针，全局单例，无需释放）。 */
 const calib_motor_ident_t *calib_motor_ident_get(void)
 {
 #if defined(USE_DEV_FLASH)
@@ -65,18 +66,21 @@ const calib_motor_ident_t *calib_motor_ident_get(void)
 }
 
 /* ===================== 基础派生 ===================== */
+/** @brief 计算当前电机 d 轴电气时间常数 Ld/R，单位 s。 */
 float calib_tau_s(void)
 {
 	const calib_motor_ident_t *id = calib_motor_ident_get();
 	return id->ld / id->r;
 }
 
+/** @brief 按 CALIB_LOW_R_THRESHOLD 判断是否采用低阻电机标定参数。 */
 bool calib_is_low_r(void)
 {
 	const calib_motor_ident_t *id = calib_motor_ident_get();
 	return id->r < CALIB_LOW_R_THRESHOLD;
 }
 
+/** @brief 由峰值电流派生标准标定电流，并按电机阻值选择电流上限。 */
 float calib_test_current_a(void)
 {
 	const calib_motor_ident_t *id = calib_motor_ident_get();
@@ -92,24 +96,27 @@ float calib_test_current_a(void)
 	return (cur < CALIB_CFG_MAX_TEST_CURRENT_A) ? cur : CALIB_CFG_MAX_TEST_CURRENT_A;
 }
 
+/** @brief 派生电压辨识使用的电流设计值；低阻电机采用更高比例。 */
 float calib_test_current_actual_a(void)
 {
 	if (calib_is_low_r())
 	{
 		const calib_motor_ident_t *id = calib_motor_ident_get();
 		float cur = id->peak_current * 0.5f;
-		/* 低阻电机对齐电流上限与 test_current 一致(3A), 避免 actual 与 test 脱节 */
+		/* 低阻电机对齐电流上限与 test_current 共用 CALIB_CFG_ALIGN_CURRENT_MAX_A, 避免 actual 与 test 脱节 */
 		return (cur < CALIB_CFG_ALIGN_CURRENT_MAX_A) ? cur : CALIB_CFG_ALIGN_CURRENT_MAX_A;
 	}
 	return calib_test_current_a();
 }
 
 /* ===================== L2 R ===================== */
+/** @brief 由设计测试电流和当前相电阻派生 R 辨识高档电压。 */
 float calib_cfg_l2_r_test_voltage_v(void)
 {
 	return calib_test_current_actual_a() * calib_motor_ident_get()->r;
 }
 
+/** @brief 派生 R 辨识低档电压，并保留死区压降余量。 */
 float calib_cfg_l2_r_test_voltage_lo_v(void)
 {
 	float v_r = calib_cfg_l2_r_test_voltage_v();
@@ -118,63 +125,51 @@ float calib_cfg_l2_r_test_voltage_lo_v(void)
 	return (v_r_x04 > v_dt_x2) ? v_r_x04 : v_dt_x2;
 }
 
+/** @brief 按电气时间常数派生电阻测试等待拍数。 */
 uint32_t calib_cfg_l2_r_test_ticks(void)
 {
 	return (uint32_t)(calib_tau_s() * 750.0f * CALIB_TICKS_PER_SEC);
 }
 
+/** @brief 取得电阻辨识的采样次数配置。 */
 uint32_t calib_cfg_l2_r_sample_count(void)
 {
 	return CALIB_CFG_L2_R_SAMPLE_COUNT;
 }
 
 /* ===================== L2 Ld ===================== */
+/** @brief 派生普通阻值电机 d 轴电感高频交流电压幅值。 */
 float calib_cfg_l2_ld_test_voltage_v(void)
 {
 	return calib_cfg_l2_r_test_voltage_v() * 1.3f;
 }
 
-uint32_t calib_cfg_l2_ld_test_ticks(void)
-{
-	return (uint32_t)(calib_tau_s() * 3.0f * CALIB_TICKS_PER_SEC);
-}
-
+/** @brief 取得 d 轴电感辨识的采样次数配置。 */
 uint32_t calib_cfg_l2_ld_sample_count(void)
 {
 	return CALIB_CFG_L2_LD_SAMPLE_COUNT;
 }
 
-uint32_t calib_cfg_l2_ld_skip_ticks(void)
-{
-	return CALIB_CFG_L2_LD_SKIP_TICKS;
-}
-
 /* ===================== L2 Lq ===================== */
+/** @brief 派生普通阻值电机 q 轴电感高频交流电压幅值。 */
 float calib_cfg_l2_lq_test_voltage_v(void)
 {
 	return calib_cfg_l2_r_test_voltage_v() * 1.3f;
 }
 
-uint32_t calib_cfg_l2_lq_test_ticks(void)
-{
-	return (uint32_t)(calib_tau_s() * 3.0f * CALIB_TICKS_PER_SEC);
-}
-
+/** @brief 取得 q 轴电感辨识的采样次数配置。 */
 uint32_t calib_cfg_l2_lq_sample_count(void)
 {
 	return CALIB_CFG_L2_LQ_SAMPLE_COUNT;
 }
 
-uint32_t calib_cfg_l2_lq_skip_ticks(void)
-{
-	return CALIB_CFG_L2_LQ_SKIP_TICKS;
-}
-
 /* ===================== L2 flux ===================== */
-/* 实测派生死区电压: V_dt = t_dt × f_pwm × Vbus
+/**
+ * @brief 实测派生死区电压: V_dt = t_dt × f_pwm × Vbus
  * 旧固定估计 0.5V(×1.5=0.75V) 按 24V 母线设计, 48V 母线下实际仅 0.24V,
  * flux 标定多扣 0.51V 直接压低磁链读数(实测 0.006→0.0033)。
- * t_dt/f_pwm 从 motor_info 读取(id 39/40), Vbus 运行期实测, 母线无关自适应。*/
+ * t_dt/f_pwm 从 motor_info 读取(id 39/40), Vbus 运行期实测, 母线无关自适应。
+ */
 float calib_deadtime_voltage_v(void)
 {
 	const calib_motor_ident_t *id = calib_motor_ident_get();
@@ -186,14 +181,14 @@ float calib_deadtime_voltage_v(void)
 	return id->dead_time_s * id->pwm_freq_hz * vbus;
 }
 
+/** @brief 由最大转速派生磁链辨识的电机轴目标速度并限幅。 */
 float calib_cfg_l2_flux_target_speed_clamped_rad_s(void)
 {
 	const calib_motor_ident_t *id = calib_motor_ident_get();
 	/* 目标转速: 逼近台架机械上限(50rad/s), 最大化 ωe 信噪比——
 	 * flux = (uq_eff - R·iq)/ωe 中死区/电阻项误差占比 ∝ 1/ωe,
 	 * 16.7rad/s(ωe=234)时死区残余误差占 ±6%, 50rad/s(ωe=700)时仅 ±2%。
-	 * spin 电压按 Flash flux 派生, 实际转速由真实 flux 自限,
-	 * 不会超压失控(转速 < uq/(flux_true×pp) 恒成立)。*/
+	 * 磁链标定的本地限流速度环跟踪此目标。*/
 	float max_clamp = 50.0f; /* 台架机械转速上限 */
 	if (id->max_speed * 0.3f < max_clamp)
 		max_clamp = id->max_speed * 0.3f; /* 电机能力防护 */
@@ -203,24 +198,14 @@ float calib_cfg_l2_flux_target_speed_clamped_rad_s(void)
 	return speed;
 }
 
-float calib_cfg_l2_flux_spin_voltage_v(void)
-{
-	const calib_motor_ident_t *id = calib_motor_ident_get();
-	return calib_test_current_actual_a() * id->r
-	       + id->flux * (float)id->pole_pairs * calib_cfg_l2_flux_target_speed_clamped_rad_s();
-}
-
-uint32_t calib_cfg_l2_flux_spin_ticks(void)
-{
-	return (uint32_t)(CALIB_CFG_L2_FLUX_SPIN_TIME_S * CALIB_TICKS_PER_SEC);
-}
-
+/** @brief 取得磁链辨识的采样次数配置。 */
 uint32_t calib_cfg_l2_flux_sample_count(void)
 {
 	return CALIB_CFG_L2_FLUX_SAMPLE_COUNT;
 }
 
 /* ===================== 交流注入 ===================== */
+/** @brief 按 Ld/R 派生交流注入频率，并限制在 5 至 200 Hz。 */
 float calib_cfg_ac_inject_freq_hz(void)
 {
 	/* 注入频率取 ω·L = R（φ=45°）：相敏分解中感性分量 i_rea = I·sinφ 达到
@@ -236,6 +221,7 @@ float calib_cfg_ac_inject_freq_hz(void)
 	return f;
 }
 
+/** @brief 派生交流注入幅值，低阻电机保留有效电压下限。 */
 float calib_cfg_ac_inject_amp_v(void)
 {
 	/* AC 幅值: 低阻电机放大到死区以上, 提升信噪比避免死区非线性污染。
@@ -250,6 +236,7 @@ float calib_cfg_ac_inject_amp_v(void)
 	return calib_test_current_actual_a() * calib_motor_ident_get()->r * 0.5f;
 }
 
+/** @brief 派生交流注入的直流偏置，低阻电机保留死区余量。 */
 float calib_cfg_ac_inject_dc_v(void)
 {
 	/* DC 偏置: 低阻电机强制拉到死区以上, 避免 ud_dc < V_dead 导致实际电压
@@ -268,11 +255,13 @@ float calib_cfg_ac_inject_dc_v(void)
 	return calib_test_current_actual_a() * calib_motor_ident_get()->r;
 }
 
+/** @brief 按电气时间常数派生交流注入预热拍数。 */
 uint32_t calib_cfg_ac_inject_warmup_ticks(void)
 {
 	return (uint32_t)(calib_tau_s() * 10.0f * CALIB_TICKS_PER_SEC);
 }
 
+/** @brief 将交流注入采样窗口量化为近似整周期，抑制直流泄漏。 */
 uint32_t calib_cfg_ac_inject_total_ticks(void)
 {
 	/* 采样窗口整周期量化: N = round(CYCLES × f_sample/f_inject)。
@@ -287,16 +276,13 @@ uint32_t calib_cfg_ac_inject_total_ticks(void)
 	return (ticks < 1u) ? 1u : ticks;
 }
 
-uint32_t calib_cfg_ac_inject_sample_count(void)
-{
-	return CALIB_CFG_AC_INJECT_SAMPLE_COUNT;
-}
-
 /* ===================== 标定电压自适应保底 ===================== */
-/* 相序/极对数/零位/方向四项开环电压标定共用的保底电压。
+/**
+ * @brief 相序/极对数/零位/方向四项开环电压标定共用的保底电压。
  * 自适应保底 = 测试电流需求电压(I×R) + 2×死区压降估计：
- *   - 死区余量保证有效绕组电压 ≥ I×R，标定电流收敛到设计值附近
- *   - 力矩 = I×kt(QH8919≈12A/1.5Nm, RS03≈8A/2.6Nm)，拖动转子余量充足 */
+ * - 死区余量保证有效绕组电压 ≥ I×R，标定电流收敛到设计值附近
+ * - 力矩 = I×kt(QH8919≈12A/1.5Nm, RS03≈8A/2.6Nm)，拖动转子余量充足
+ */
 static float calib_voltage_floor_v(void)
 {
 	return calib_test_current_a() * calib_motor_ident_get()->r
@@ -304,38 +290,45 @@ static float calib_voltage_floor_v(void)
 }
 
 /* ===================== L2 相序 ===================== */
+/** @brief 取得含死区余量的相序扫描电压。 */
 float calib_cfg_l2_phase_seq_voltage_v(void)
 {
 	return calib_voltage_floor_v();
 }
 
+/** @brief 将相序对齐等待时间换算为标定拍数。 */
 uint32_t calib_cfg_l2_phase_seq_align_ticks(void)
 {
 	return (uint32_t)(CALIB_CFG_L2_PHASE_SEQ_ALIGN_S * CALIB_TICKS_PER_SEC);
 }
 
+/** @brief 取得相序扫描需要累积的电角度 rad。 */
 float calib_cfg_l2_phase_seq_scan_target_rad(void)
 {
 	return 2.0f * PI * (float)CALIB_CFG_L2_PHASE_SEQ_SCAN_ELE_CYCLES;
 }
 
 /* ===================== L2 极对数 ===================== */
+/** @brief 取得含死区余量的极对数扫描电压。 */
 float calib_cfg_l2_pole_pairs_voltage_v(void)
 {
 	/* 与相序标定同源：保底见 calib_voltage_floor_v() 说明 */
 	return calib_voltage_floor_v();
 }
 
+/** @brief 将极对数对齐等待时间换算为标定拍数。 */
 uint32_t calib_cfg_l2_pole_pairs_align_ticks(void)
 {
 	return (uint32_t)(CALIB_CFG_L2_POLE_PAIRS_ALIGN_S * CALIB_TICKS_PER_SEC);
 }
 
+/** @brief 取得极对数扫描每拍电角度增量 rad。 */
 float calib_cfg_l2_pole_pairs_dtheta_rad(void)
 {
 	return 2.0f * PI * CALIB_CFG_L2_POLE_PAIRS_ELE_FREQ_HZ / CALIB_TICKS_PER_SEC;
 }
 
+/** @brief 派生极对数扫描总电角度，覆盖配置要求的最低电周期数。 */
 float calib_cfg_l2_pole_pairs_target_rad(void)
 {
 	const calib_motor_ident_t *id = calib_motor_ident_get();
@@ -348,22 +341,26 @@ float calib_cfg_l2_pole_pairs_target_rad(void)
 }
 
 /* ===================== L3 编码器 ===================== */
+/** @brief 取得编码器零位对齐电压，含绕组电阻需求和死区余量。 */
 float calib_cfg_l3_align_voltage_v(void)
 {
 	/* 零位对齐电压：保底见 calib_voltage_floor_v() 说明 */
 	return calib_voltage_floor_v();
 }
 
+/** @brief 将编码器零位对齐时间换算为标定拍数。 */
 uint32_t calib_cfg_l3_align_ticks(void)
 {
 	return (uint32_t)(CALIB_CFG_L3_ALIGN_TIME_S * CALIB_TICKS_PER_SEC);
 }
 
+/** @brief 取得编码器零位采样次数配置。 */
 uint32_t calib_cfg_l3_sample_count(void)
 {
 	return CALIB_CFG_L3_SAMPLE_COUNT;
 }
 
+/** @brief 取得编码器方向辨识使用的 q 轴电压。 */
 float calib_cfg_l3_dir_voltage_v(void)
 {
 	/* 方向标定用 uq 施加力矩, 需克服静摩擦+齿槽转矩,
@@ -371,14 +368,17 @@ float calib_cfg_l3_dir_voltage_v(void)
 	return calib_voltage_floor_v();
 }
 
+/** @brief 将编码器方向辨识时间换算为标定拍数。 */
 uint32_t calib_cfg_l3_dir_ticks(void)
 {
 	return (uint32_t)(CALIB_CFG_L3_DIR_TIME_S * CALIB_TICKS_PER_SEC);
 }
 
 /* ===================== L6 惯量辨识 ===================== */
-/* 测试电流: 转矩 SNR 与绕组发热折中。上限复用对齐电流安全上限 6A
- * (短时标定安全值, 惯量辨识两段合计 <6s 远短于对齐扫描 10s)。*/
+/**
+ * @brief 测试电流: 转矩 SNR 与绕组发热折中。上限复用对齐电流安全上限 6A
+ * (短时标定安全值, 惯量辨识两段合计 <6s 远短于对齐扫描 10s)。
+ */
 float calib_cfg_l6_inertia_test_current_a(void)
 {
 	const calib_motor_ident_t *id = calib_motor_ident_get();
@@ -390,8 +390,10 @@ float calib_cfg_l6_inertia_test_current_a(void)
 	return cur;
 }
 
-/* 加速目标转速: 上限 50rad/s 与 flux 标定同源(台架机械约束),
- * 换向时速度越低位置漂移越小; 下限 5rad/s 保证回归窗口速度信噪比。*/
+/**
+ * @brief 加速目标转速: 上限 50rad/s 与 flux 标定同源(台架机械约束),
+ * 换向时速度越低位置漂移越小; 下限 5rad/s 保证回归窗口速度信噪比。
+ */
 float calib_cfg_l6_inertia_speed_limit_rad_s(void)
 {
 	const calib_motor_ident_t *id = calib_motor_ident_get();
@@ -404,42 +406,50 @@ float calib_cfg_l6_inertia_speed_limit_rad_s(void)
 }
 
 /* ===================== 合理性范围 ===================== */
+/** @brief 取得相电阻标定下限，兼顾当前电机比例和绝对安全下限。 */
 float calib_cfg_r_min_ohm(void)
 {
 	float r_lo = calib_motor_ident_get()->r * 0.2f;
 	return (r_lo > CALIB_CFG_R_MIN_OHM_SAFE) ? r_lo : CALIB_CFG_R_MIN_OHM_SAFE;
 }
 
+/** @brief 取得相电阻标定上限，单位 ohm。 */
 float calib_cfg_r_max_ohm(void)
 {
 	return calib_motor_ident_get()->r * 5.0f;
 }
 
+/** @brief 取得 d 轴电感标定下限，单位 H。 */
 float calib_cfg_ld_min_h(void)
 {
 	return calib_motor_ident_get()->ld * 0.2f;
 }
 
+/** @brief 取得 d 轴电感标定上限，单位 H。 */
 float calib_cfg_ld_max_h(void)
 {
 	return calib_motor_ident_get()->ld * 3.0f;
 }
 
+/** @brief 取得 q 轴电感标定下限，单位 H。 */
 float calib_cfg_lq_min_h(void)
 {
 	return calib_motor_ident_get()->lq * 0.2f;
 }
 
+/** @brief 取得 q 轴电感标定上限，单位 H。 */
 float calib_cfg_lq_max_h(void)
 {
 	return calib_motor_ident_get()->lq * 3.0f;
 }
 
+/** @brief 取得磁链标定下限，单位 Wb。 */
 float calib_cfg_flux_min_wb(void)
 {
 	return calib_motor_ident_get()->flux * 0.2f;
 }
 
+/** @brief 取得磁链标定上限，单位 Wb。 */
 float calib_cfg_flux_max_wb(void)
 {
 	return calib_motor_ident_get()->flux * 3.0f;

@@ -18,10 +18,6 @@
 #include "assert_report.h"
 #include "board_select.h"
 
-#ifndef ASSERT_REPORT_ENABLE_PRINTF
-#define ASSERT_REPORT_ENABLE_PRINTF 0 /* 默认裁剪断言打印(省 printfa 链约2.2KB), 置1恢复 */
-#endif
-
 #if ASSERT_REPORT_ENABLE_PRINTF
 #include <stdio.h>
 #endif

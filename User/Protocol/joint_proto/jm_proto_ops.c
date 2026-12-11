@@ -25,16 +25,22 @@
  *              注入同一份 ops, 故两条链路命令处理完全一致。
  * @note        载荷布局严格依据 Protocol/docs/joint_motor_command_list.csv 与
  *              joint_motor_param_index.csv; 全部小端, 用 jm_proto.h 小端助手解析。
- * @note        线程模型: 本回调在通信线程上下文执行, 控制目标写入 motor_loop 的
- *              sys.motor.cmd 后由电流环 ISR 读取。单生产者(通信)单消费者(ISR)、
- *              且写入的是独立 float 字段, 沿用工程既有无锁约定。
+ * @note        回调沿绑定层上下文同步执行：UART 通信线程或 CAN 接收中断。
+ *              控制目标写入 sys.motor.cmd 后由控制 ISR 读取；整批参数提交
+ *              使用短中断临界区，同步调用方仍须遵守各命令的状态及互斥约束。
  */
 #include <stddef.h>
 #include <string.h>
 #include <math.h> /* isfinite: 0xA3 缓启动配置值校验 */
 
 #include "jm_proto_ops.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#endif
 #include "runtime_param.h"      /* usr, motor_state_t, motor_param_t, M1 */
+#if JM_DEBUG_DWT_ISR_TRACE
+#include "dev_dwt_counter.h"
+#endif
 #include "motor_param.h"        /* motor_param_init / 字段类型 */
 #include "motor_profile.h"      /* motor_profile_apply_param/info 覆盖电机电气身份 */
 #include "version.h"            /* HW_/APP_ 版本号 */
@@ -42,12 +48,14 @@
 #include "motor_mode.h"         /* motor_sweep_configure/abort */
 #include "motor_info.h"         /* motor_info_t / motor_info_init / motor_info_dispatch_read/write */
 #include "motor_info_storage.h" /* motor_info_storage_get: 获取全局 motor_info 句柄 */
-#if defined(JM_BOARD_V1) || defined(JM_BOARD_SFOC_V2)
+#if defined(JM_BOARD_V1) || defined(JM_BOARD_V2) || defined(JM_BOARD_SFOC_V2)
 #define JM_PROTO_HAS_FAULT_MANAGER 1
 #include "fault_manager.h"      /* fault_mgr_report: 未标定(0x8109)等事件上报 */
 #endif
 #include "motor_info_calib.h"   /* motor_info_calib_reset_for_recalibration: 0xEC 命令实现 */
 #include "calib_mgr.h"          /* 标定管理器 start/poll/abort/get_status */
+#include "calib_config.h"
+#include "cogging_comp.h"
 #include "motor_pid_autotune.h" /* motor_pid_autotune_apply: 零极点对消法理论估计 */
 #include "motor_pid_load.h"     /* motor_pid_set_source / motor_pid_reload: 三环独立 source */
 #include "motor_pid_profile.h"
@@ -85,7 +93,7 @@ static uint32_t s_last_tick_calib = 0;
 static uint32_t s_last_tick_motor_info_w = 0;
 static uint32_t s_last_tick_motor_info_s = 0;
 
-/* 检查速率限制: 返回 1=允许, 0=拒绝(超频) */
+/** @brief 检查速率限制: 返回 1=允许, 0=拒绝(超频) */
 static int jm_rate_check(uint32_t *last_tick, uint32_t min_interval_ms)
 {
 	uint32_t now = HAL_GetTick();
@@ -114,7 +122,7 @@ typedef struct
 } pid_debug_session_t;
 static pid_debug_session_t s_pid_debug;
 
-/* 退出 PID 调试会话：恢复快照的来源与 profile，使电机回到 IDLE */
+/** @brief 退出 PID 调试会话：恢复快照的来源与 profile，使电机回到 IDLE */
 static void app_pid_debug_abort(void)
 {
 	uint32_t primask;
@@ -133,12 +141,14 @@ static void app_pid_debug_abort(void)
 	motor_pid_profile_reset_state(&motor_loop_get()->current.pid_iq);
 	motor_pid_profile_reset_state(&motor_loop_get()->cascade.pid_vel);
 	motor_pid_profile_reset_state(&motor_loop_get()->cascade.pid_pos);
+	cascade_control_reset_torque_speed(&motor_loop_get()->cascade);
 	motor_pid_reload();
 	motor_loop_set_cmd(CONTROL_MODE_IDLE);
 	__set_PRIMASK(primask);
 	s_pid_debug.active = 0u;
 }
 
+/** @brief PID DEBUG 会话租约检查: 通信线程每拍调用，超时自动回滚。 */
 void jm_app_pid_debug_poll(void)
 {
 	top_fsm_e top_state;
@@ -149,13 +159,14 @@ void jm_app_pid_debug_poll(void)
 		app_pid_debug_abort();
 }
 
+/** @brief 续期 PID 调试会话租约，避免活动会话被超时回滚。 */
 static void app_pid_debug_touch(void)
 {
 	if (s_pid_debug.active)
 		s_pid_debug.last_heartbeat = HAL_GetTick();
 }
 
-/* 进入 PID 调试会话：保存当前来源与 profile 快照并激活 */
+/** @brief 进入 PID 调试会话：保存当前来源与 profile 快照并激活 */
 static void app_pid_debug_begin(void)
 {
 	uint8_t i;
@@ -182,6 +193,7 @@ static void app_pid_debug_begin(void)
  * ==========================================================================*/
 #if defined(JM_CAN_AUTH_ENABLE) && (JM_CAN_AUTH_ENABLE == 1)
 #define JM_AUTH_CHECK(value_ptr, len_var) jm_auth_check((value_ptr), (len_var))
+/** @brief 按敏感操作认证开关检查载荷中的认证口令。 */
 static int jm_auth_check(const uint8_t *value, uint16_t len)
 {
 	if (len < 4)
@@ -209,13 +221,69 @@ static int jm_auth_check(const uint8_t *value, uint16_t len)
 
 /* 前向声明: app_param_save 定义在 0xE4 处理段, 此处 0xB3 需提前调用 */
 static jm_err_e app_param_save(void);
+static int app_float_is_finite(float value);
 
-/* 把 set_mode 的目标量写入电机控制核心的指令缓冲(motor_cmd_t) */
+/**
+ * @brief 检查当前位置设零条件：IDLE/READY、编码器稳定、电机轴速度 <=0.1 rad/s。
+ * @return JM_ERR_OK 可设置；BUSY 正在保存；STATE_DENY 电机状态或反馈不满足条件。
+ * @note STOP 完成后处于 READY，不能仅以去使能状态判断电机是否停止。
+ */
+static jm_err_e app_position_stopped_check(void)
+{
+	const motor_loop_t *m = motor_loop_get();
+	if (m->position_config_busy)
+		return JM_ERR_BUSY;
+	if ((m->sys.top_state != TOP_FSM_IDLE && m->sys.top_state != TOP_FSM_READY) || !m->position.ready ||
+		!app_float_is_finite(m->motor.motor_param.slide_rad_s) ||
+		fabsf(m->motor.motor_param.slide_rad_s) > 0.1f)
+		return JM_ERR_STATE_DENY;
+	return JM_ERR_OK;
+}
+
+/** @brief 几何配置和已知位置恢复仅允许 IDLE，并复用静止/反馈稳定检查。 */
+static jm_err_e app_position_idle_check(void)
+{
+	if (motor_loop_get()->sys.top_state != TOP_FSM_IDLE)
+		return JM_ERR_STATE_DENY;
+	return app_position_stopped_check();
+}
+
+/** @brief 把 set_mode 的目标量写入电机控制核心的指令缓冲(motor_cmd_t) */
 static motor_cmd_t *app_motor_cmd(void)
 {
 	return &motor_loop_get()->sys.motor.cmd;
 }
 
+/** @brief 串口/CAN 周期同步快路径；只写邮箱，首帧交给 app_set_mode 握手。 */
+static uint8_t app_cyclic_setpoint(uint8_t cmd, const uint8_t *payload,
+                                   uint16_t len, uint32_t tick_ms)
+{
+	motor_cyclic_link_t *link = &motor_loop_get()->cyclic_link;
+	uint32_t primask = __get_PRIMASK();
+	uint8_t consumed;
+	/* 串口通信线程和 CAN 接收中断共用邮箱，写入时保持单生产者。 */
+	__disable_irq();
+	consumed = motor_cyclic_publish(link, cmd, payload, len, tick_ms ? tick_ms : HAL_GetTick());
+	__set_PRIMASK(primask);
+	return consumed;
+}
+
+static void app_cyclic_cancel(void)
+{
+	motor_loop_t *loop = motor_loop_get();
+	if (loop->cyclic_link.need_handshake)
+		motor_cyclic_abort(&loop->cyclic_link, NULL);
+}
+
+static void app_cyclic_sync(const uint8_t *payload, uint16_t len, uint32_t tick_ms)
+{
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	motor_cyclic_sync(&motor_loop_get()->cyclic_link, payload, len, tick_ms ? tick_ms : HAL_GetTick());
+	__set_PRIMASK(primask);
+}
+
+/** @brief 判断协议中的浮点值是否为有限数，拒绝 NaN 和无穷大。 */
 static int app_float_is_finite(float value)
 {
 	uint32_t bits;
@@ -223,6 +291,7 @@ static int app_float_is_finite(float value)
 	return (bits & 0x7F800000u) != 0x7F800000u;
 }
 
+/** @brief 按当前固件编译裁剪配置检查控制命令是否已实现。 */
 static int app_mode_is_supported(uint8_t cmd)
 {
 	switch (cmd)
@@ -243,7 +312,16 @@ static int app_mode_is_supported(uint8_t cmd)
 		case JM_CMD_POSITION_VELOCITY:
 		case JM_CMD_POSITION_TORQUE:
 		case JM_CMD_VELOCITY_TORQUE:
+		case JM_CMD_ETHERCAT_CSP:
+		case JM_CMD_ETHERCAT_CSV:
+		case JM_CMD_ETHERCAT_CST:
+		case JM_CMD_PVT:
 		case JM_CMD_DUTY_CYCLE:
+		case JM_CMD_PP:
+		case JM_CMD_PV:
+		case JM_CMD_PT:
+		case JM_CMD_JOG:
+		case JM_CMD_HOMING:
 		case JM_CMD_ZERO_FORCE:
 		case JM_CMD_PASSIVE_TORQUE:
 		case JM_CMD_CALIB_LEVEL1:
@@ -263,15 +341,17 @@ static int app_mode_is_supported(uint8_t cmd)
 	}
 }
 
+#if (JM_ENABLE_BODE_SWEEP == 1)
 static uint16_t s_sweep_session_id;
 
+/** @brief 校验扫频启停载荷，协调控制模式及 TRACE 会话并生成配置应答。 */
 static jm_err_e app_test_sweep(const uint8_t *pl, uint16_t len,
                                uint8_t *out, uint16_t *out_len)
 {
 	motor_loop_t *loop = motor_loop_get();
 	motor_ctrl_t *ctrl = &loop->sys.motor;
 	motor_sweep_config_t cfg;
-	motor_observer_trace_status_t trace_status;
+	motor_sweep_point_t *points;
 	uint16_t point_count = 0u;
 	uint32_t duration_x100 = 0u;
 	uint32_t control_hz;
@@ -295,8 +375,10 @@ static jm_err_e app_test_sweep(const uint8_t *pl, uint16_t len,
 		*out_len = 0u;
 		return JM_ERR_OK;
 	}
-	if (loop->sys.top_state != TOP_FSM_READY || motor_sweep_is_active(ctrl) || motor_observer_trace_is_busy())
-		return (motor_sweep_is_active(ctrl) || motor_observer_trace_is_busy()) ? JM_ERR_BUSY : JM_ERR_STATE_DENY;
+	if (motor_sweep_is_active(ctrl) || ctrl->sweep_finish_pending || motor_observer_trace_is_busy())
+		return JM_ERR_BUSY;
+	if (loop->sys.top_state != TOP_FSM_READY)
+		return JM_ERR_STATE_DENY;
 	if (len == JM_SWEEP_PAYLOAD_LEN)
 	{
 		cfg.test_mode = (uint8_t)((control & JM_SWEEP_CONTROL_TEST_MODE_MASK) >> 4);
@@ -369,10 +451,10 @@ static jm_err_e app_test_sweep(const uint8_t *pl, uint16_t len,
 	 * 避免 512 深 TRACE 缓冲溢出在组包前丢样(丢包包序无跳变、仅
 	 * first_sample_index 跳变, 上位机无法归因修复)。 */
 	if (motor_observer_trace_start(channel_mask, rate_hz, 24u,
-	                               1.0f / loop->current.dt, cfg.session_id, &trace_status)
+	                               1.0f / loop->current.dt, cfg.session_id, NULL, &points)
 	    != 0)
 		return motor_observer_trace_is_busy() ? JM_ERR_BUSY : JM_ERR_OUT_OF_RANGE;
-	if (motor_sweep_configure(ctrl, &cfg, rate_min_hz, rate_hz,
+	if (motor_sweep_configure(ctrl, &cfg, points, rate_min_hz, rate_hz,
 		&point_count, &duration_x100) != 0)
 	{
 		motor_observer_trace_stop();
@@ -389,15 +471,17 @@ static jm_err_e app_test_sweep(const uint8_t *pl, uint16_t len,
 		motor_observer_trace_stop();
 		return JM_ERR_STATE_DENY;
 	}
-	/* 位置相关扫频前复位多圈零点: 前序速度/电流扫频累计的大量圈数
-	 * 会使位置反馈带巨大直流偏置(mode 3 波形失真, mode 5 位置环
-	 * 猛拉回零), 复位后位置反馈从当前物理位置重新起算。
-	 * 此时电机 READY 静止, 临界区内复位无并发风险。 */
-	if (cfg.test_mode == JM_SWEEP_TEST_VELOCITY_TO_POSITION || cfg.test_mode == JM_SWEEP_TEST_POSITION_TO_POSITION)
+	/* A sweep has a local centre; never reset the device's cumulative position. */
+	if (cfg.test_mode == JM_SWEEP_TEST_POSITION_TO_POSITION)
 	{
-		multiturn_t *mt = &loop->motor.multiturn;
-		if (mt->reset_position != NULL)
-			mt->reset_position(mt);
+		if (!loop->position.valid)
+		{
+			motor_sweep_abort(ctrl);
+			__set_PRIMASK(primask);
+			motor_observer_trace_stop();
+			return JM_ERR_STATE_DENY;
+		}
+		ctrl->sweep_bias += ctrl->fb.pos;
 	}
 	motor_loop_set_cmd(CONTROL_MODE_TEST_SWEEP_FREQ);
 	__set_PRIMASK(primask);
@@ -413,29 +497,272 @@ static jm_err_e app_test_sweep(const uint8_t *pl, uint16_t len,
 	*out_len = 8u;
 	return JM_ERR_OK;
 }
+#endif /* JM_ENABLE_BODE_SWEEP */
 
+/* 轮廓配置与运动目标分离。阶段写入不影响运行中的目标；COMMIT 原子发布。
+ * PP 短帧仅在四项参数齐备且版本匹配时执行。上电 revision=0 表示未配置。 */
+typedef struct
+{
+	float value[JM_PROFILE_FIELD_MAX + 1u];
+} app_profile_cfg_t;
+
+static app_profile_cfg_t s_profile_active;
+static app_profile_cfg_t s_profile_stage;
+static uint16_t s_profile_revision;
+static uint16_t s_profile_stage_token;
+static uint16_t s_profile_stage_mask;
+static uint8_t s_profile_stage_open;
+static uint8_t s_profile_pp_valid;
+static uint8_t s_pp_last_seq_valid;
+static uint8_t s_pp_last_seq;
+static uint8_t s_pp_last_flags;
+static float s_pp_last_pos;
+
+/** @brief 按轮廓字段检查速度、加减速度、限流和力矩斜率的合法范围。 */
+static uint8_t app_profile_field_valid(uint8_t field, float value)
+{
+	if (field < JM_PROFILE_PP_VEL || field > JM_PROFILE_FIELD_MAX ||
+	    !app_float_is_finite(value))
+		return 0u;
+	if (field == JM_PROFILE_PV_CURRENT || field == JM_PROFILE_PT_CURRENT ||
+	    field == JM_PROFILE_PT_VEL)
+		return (value >= 0.0f) ? 1u : 0u;
+	return (value > 0.0f) ? 1u : 0u;
+}
+
+/** @brief 在候选轮廓配置上校验整批字段，全部通过后一次提交。 */
+static jm_err_e app_profile_config(const uint8_t *pl, uint16_t len,
+	                                uint8_t out[8], uint16_t *out_len)
+{
+	uint8_t op;
+	uint32_t primask;
+	if (pl == NULL || out == NULL || out_len == NULL || len == 0u)
+		return JM_ERR_LENGTH;
+	op = pl[0];
+	*out_len = 0u;
+	if (op == JM_PROFILE_CFG_WRITE)
+	{
+		uint8_t field;
+		uint16_t token;
+		float value;
+		if (len != 8u)
+			return JM_ERR_LENGTH;
+		field = pl[1];
+		token = jm_rd_u16(&pl[2]);
+		value = jm_rd_f32(&pl[4]);
+		if (token == 0u || !app_profile_field_valid(field, value))
+			return JM_ERR_OUT_OF_RANGE;
+		primask = __get_PRIMASK();
+		__disable_irq();
+		if (!s_profile_stage_open || s_profile_stage_token != token)
+		{
+			s_profile_stage = s_profile_active;
+			s_profile_stage_mask = 0u;
+			s_profile_stage_token = token;
+			s_profile_stage_open = 1u;
+		}
+		s_profile_stage.value[field] = value;
+		s_profile_stage_mask |= (uint16_t)(1u << (field - 1u));
+		__set_PRIMASK(primask);
+		out[0] = op;
+		out[1] = field;
+		jm_wr_u16(&out[2], token);
+		*out_len = 4u;
+		return JM_ERR_OK;
+	}
+	if (op == JM_PROFILE_CFG_COMMIT)
+	{
+		uint16_t token;
+		uint16_t rev;
+		if (len != 3u)
+			return JM_ERR_LENGTH;
+		token = jm_rd_u16(&pl[1]);
+		primask = __get_PRIMASK();
+		__disable_irq();
+		if (token == 0u || !s_profile_stage_open || token != s_profile_stage_token)
+		{
+			__set_PRIMASK(primask);
+			return JM_ERR_STATE_DENY;
+		}
+		if (!s_profile_pp_valid && (s_profile_stage_mask & 0x000Fu) != 0u &&
+		    (s_profile_stage_mask & 0x000Fu) != 0x000Fu)
+		{
+			__set_PRIMASK(primask);
+			return JM_ERR_OUT_OF_RANGE;
+		}
+		s_profile_active = s_profile_stage;
+		if ((s_profile_stage_mask & 0x000Fu) == 0x000Fu)
+			s_profile_pp_valid = 1u;
+		s_profile_revision++;
+		if (s_profile_revision == 0u)
+			s_profile_revision = 1u;
+		rev = s_profile_revision;
+		s_profile_stage_open = 0u;
+		s_profile_stage_mask = 0u;
+		s_pp_last_seq_valid = 0u;
+		__set_PRIMASK(primask);
+		out[0] = op;
+		jm_wr_u16(&out[1], rev);
+		jm_wr_u16(&out[3], token);
+		*out_len = 5u;
+		return JM_ERR_OK;
+	}
+	if (op == JM_PROFILE_CFG_READ)
+	{
+		uint8_t field;
+		float value;
+		uint16_t rev;
+		if (len != 2u)
+			return JM_ERR_LENGTH;
+		field = pl[1];
+		if (field < JM_PROFILE_PP_VEL || field > JM_PROFILE_FIELD_MAX)
+			return JM_ERR_BAD_PARAM_ID;
+		primask = __get_PRIMASK();
+		__disable_irq();
+		if (field <= JM_PROFILE_PP_JERK && !s_profile_pp_valid)
+		{
+			__set_PRIMASK(primask);
+			return JM_ERR_NOT_FOUND;
+		}
+		value = s_profile_active.value[field];
+		rev = s_profile_revision;
+		__set_PRIMASK(primask);
+		out[0] = op;
+		out[1] = field;
+		jm_wr_u16(&out[2], rev);
+		jm_wr_f32(&out[4], value);
+		*out_len = 8u;
+		return JM_ERR_OK;
+	}
+	if (op == JM_PROFILE_CFG_STATUS)
+	{
+		uint16_t rev;
+		uint8_t valid;
+		if (len != 1u)
+			return JM_ERR_LENGTH;
+		primask = __get_PRIMASK();
+		__disable_irq();
+		rev = s_profile_revision;
+		valid = s_profile_pp_valid;
+		__set_PRIMASK(primask);
+		out[0] = op;
+		jm_wr_u16(&out[1], rev);
+		out[3] = valid;
+		*out_len = 4u;
+		return JM_ERR_OK;
+	}
+	if (op == JM_PROFILE_CFG_ABORT)
+	{
+		uint16_t token;
+		if (len != 3u)
+			return JM_ERR_LENGTH;
+		token = jm_rd_u16(&pl[1]);
+		primask = __get_PRIMASK();
+		__disable_irq();
+		if (token != 0u && s_profile_stage_open && token == s_profile_stage_token)
+		{
+			s_profile_stage_open = 0u;
+			s_profile_stage_mask = 0u;
+		}
+		__set_PRIMASK(primask);
+		out[0] = op;
+		jm_wr_u16(&out[1], token);
+		out[3] = 0u;
+		*out_len = 4u;
+		return JM_ERR_OK;
+	}
+	return JM_ERR_OUT_OF_RANGE;
+}
+
+/** @brief 使能前读取当前标定标志，解除已恢复的未标定事件，保留其他使能限制。 */
+static jm_err_e app_enable_calibration_check(void)
+{
+	if (motor_info_storage_get()->blocks.motor_calib.is_calibrated != 1u)
+	{
+#if defined(JM_PROTO_HAS_FAULT_MANAGER)
+		fault_mgr_report(FAULT_NOT_CALIB, 0.0f);
+#endif
+		return JM_ERR_STATE_DENY;
+	}
+#if defined(JM_PROTO_HAS_FAULT_MANAGER)
+	/* 先前 ENABLE 失败留下的 DENY 记录须解除，否则写成 1 后仍无法使能。
+	 * L7 自动置位和主机单写/批量/导入共享此入口，不清除其他故障和历史。 */
+	fault_mgr_resolve(FAULT_NOT_CALIB);
+	if (fault_mgr_deny_enable() != 0u)
+		return JM_ERR_STATE_DENY;
+#endif
+	return JM_ERR_OK;
+}
+
+/** @brief 校验模式载荷及运行条件，解码目标并提交控制命令。 */
 static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 {
 	motor_cmd_t *mc = app_motor_cmd();
 	motor_cmd_t next;
 	jm_err_e ret = JM_ERR_OK;
 	uint32_t primask;
+	uint8_t pp_short = 0u;
+	uint8_t pp_short_seq = 0u;
 
 	if (!app_mode_is_supported(cmd))
 		return JM_ERR_NOT_SUPPORTED;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	/* 周期会话激活后，其他运动模式必须先 STOP 退出，避免双目标并行。 */
+	if (motor_cyclic_is_active(&motor_loop_get()->cyclic_link) &&
+	    cmd >= JM_CMD_OPEN_LOOP && cmd <= JM_CMD_TEST_VELOCITY_LOOP &&
+	    cmd != motor_loop_get()->cyclic_link.mode)
+	{
+		ret = JM_ERR_BUSY;
+		goto done;
+	}
+	if (cmd == JM_CMD_HOMING)
+	{
+		if (pl == NULL || len != 1u)
+		{
+			ret = JM_ERR_LENGTH;
+			goto done;
+		}
+		if (pl[0] != 0u)
+		{
+			ret = JM_ERR_NOT_SUPPORTED;
+			goto done;
+		}
+	}
+	if (motor_loop_get()->position_config_busy && cmd != JM_CMD_IDLE &&
+		cmd != JM_CMD_ESTOP && cmd != JM_CMD_DISABLE && cmd != JM_CMD_STOP)
+	{
+		ret = JM_ERR_BUSY;
+		goto done;
+	}
+	if (motor_loop_position_required((ctrl_mode_e)cmd) && !motor_loop_get()->position.valid)
+	{
+		ret = JM_ERR_STATE_DENY;
+		goto done;
+	}
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (cmd != JM_CMD_TEST_SWEEP_FREQ && motor_sweep_is_active(&motor_loop_get()->sys.motor))
 		motor_sweep_abort(&motor_loop_get()->sys.motor);
+#endif
 
 	/* 双通道临界区: 保护 motor_cmd 字段写入 + 状态机切换的原子性,
 	 * 防止 UART(通信线程) 和 CAN(ISR) 并发调用 app_set_mode 导致状态混乱。
 	 * 用 __get_PRIMASK/__set_PRIMASK 保持中断原有使能状态。*/
-	primask = __get_PRIMASK();
-	__disable_irq();
-
 	/* ---- 运动模式命令(0x10~0x7B)需在 READY/RUN 态 ----
 	 * 前置校验: 状态机在 IDLE/FAULT/CALIB 等状态会静默忽略运动命令,
 	 * 若在载荷解析后才校验, 解析写入的副作用(load_sim 直写等)已发生,
 	 * 违背"校验失败不提交"契约。与虚拟引擎行为一致, 回 NACK(STATE_DENY)。 */
+	if (motor_loop_get()->position_config_busy && cmd != JM_CMD_IDLE &&
+		cmd != JM_CMD_ESTOP && cmd != JM_CMD_DISABLE && cmd != JM_CMD_STOP)
+	{
+		ret = JM_ERR_BUSY;
+		goto done;
+	}
+	if (motor_loop_position_required((ctrl_mode_e)cmd) && !motor_loop_get()->position.valid)
+	{
+		ret = JM_ERR_STATE_DENY;
+		goto done;
+	}
 	if (cmd >= JM_CMD_OPEN_LOOP && cmd <= JM_CMD_TEST_VELOCITY_LOOP)
 	{
 		top_fsm_e top = motor_loop_get()->sys.top_state;
@@ -457,6 +784,19 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 		case JM_CMD_STOP:
 			if (s_pid_debug.active)
 				app_pid_debug_abort();
+			/* STOP 需要保留周期运行态完成渐停；其余立即清空会话。 */
+			if (cmd != JM_CMD_STOP)
+			{
+				motor_cyclic_abort(&motor_loop_get()->cyclic_link, &motor_loop_get()->sys);
+				transition_mgr_cancel_stop(&motor_loop_get()->sys.trans_mgr);
+			}
+			else
+			{
+				if (motor_loop_get()->sys.top_state != TOP_FSM_RUN)
+					motor_cyclic_abort(&motor_loop_get()->cyclic_link, &motor_loop_get()->sys);
+				else
+					motor_cyclic_stop(&motor_loop_get()->cyclic_link, &motor_loop_get()->sys);
+			}
 			break;
 
 		/* ---- 上使能 0x04: FAULT/SAFETY/CALIB/CONFIG/BOOTLOADER 态被状态机
@@ -469,15 +809,9 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 				ret = (top == TOP_FSM_FAULT || top == TOP_FSM_SAFETY) ? JM_ERR_FAULT_STATE : JM_ERR_STATE_DENY;
 				goto done;
 			}
-			/* 未标定运行(0x8109): 使能前检查标定完成标志, 上报故障码供 0xAB 查询 */
-			if (motor_info_storage_get()->blocks.motor_calib.is_calibrated == 0u)
-			{
-#if defined(JM_PROTO_HAS_FAULT_MANAGER)
-				fault_mgr_report(FAULT_NOT_CALIB, 0.0f);
-#endif
-				ret = JM_ERR_STATE_DENY;
+			ret = app_enable_calibration_check();
+			if (ret != JM_ERR_OK)
 				goto done;
-			}
 			break;
 		}
 
@@ -485,6 +819,7 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 		 * HOLD/BRAKE 只改变运动状态，也不退出调试来源。 */
 		case JM_CMD_HOLD:
 		case JM_CMD_BRAKE:
+			motor_cyclic_abort(&motor_loop_get()->cyclic_link, &motor_loop_get()->sys);
 			break;
 
 		/* ---- 开环电压 {ud,uq}: 下游用 cmd.torque 作开环电压目标 ---- */
@@ -591,6 +926,231 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 			next.torque = jm_rd_f32(&pl[4]);
 			break;
 
+		/* ---- CSP/CSV/CST 周期同步：首帧走状态机，后续串口/CAN 帧由快路径消费 ---- */
+		case JM_CMD_ETHERCAT_CSP:
+		case JM_CMD_ETHERCAT_CSV:
+		case JM_CMD_ETHERCAT_CST:
+		{
+			motor_loop_t *loop = motor_loop_get();
+			float value;
+			if (pl == NULL || (len != 4u && len != 8u))
+			{
+				ret = JM_ERR_LENGTH;
+				goto done;
+			}
+			value = jm_rd_f32(&pl[0]);
+			if (!motor_cyclic_payload_valid(cmd, pl, len))
+			{
+				ret = JM_ERR_OUT_OF_RANGE;
+				goto done;
+			}
+			if (cmd == JM_CMD_ETHERCAT_CSP &&
+			    (loop->cyclic_link.need_handshake || !motor_cyclic_is_active(&loop->cyclic_link)) &&
+			    fabsf(value - loop->sys.motor.fb.pos) > MOTOR_CSP_START_TOL_RAD)
+			{
+				ret = JM_ERR_OUT_OF_RANGE; /* 首帧必须从当前位置附近开始 */
+				goto done;
+			}
+			if (cmd == JM_CMD_ETHERCAT_CSP)
+				next.pos = value;
+			else if (cmd == JM_CMD_ETHERCAT_CSV)
+				next.vel = value;
+			else
+				next.torque = value;
+			if (loop->cyclic_link.state == MOTOR_CYCLIC_STOPPING ||
+			    loop->cyclic_link.state == MOTOR_CYCLIC_STALE || loop->sys.trans_mgr.stop_pending)
+			{
+				ret = JM_ERR_BUSY;
+				goto done;
+			}
+			/* 保留快路径已写入的最新目标，避免用排队首帧覆盖。 */
+			if (!loop->cyclic_link.need_handshake)
+				(void)motor_cyclic_publish(&loop->cyclic_link, cmd, pl, len, HAL_GetTick());
+			if (loop->cyclic_link.state == MOTOR_CYCLIC_STALE)
+			{ ret = JM_ERR_BUSY; goto done; }
+			if (loop->cyclic_link.need_handshake)
+				motor_cyclic_begin(&loop->cyclic_link, &loop->sys, cmd, HAL_GetTick());
+			break;
+		}
+
+		case JM_CMD_PVT:
+		{
+			motor_loop_t *loop = motor_loop_get();
+			motor_cyclic_link_t *link = &loop->cyclic_link;
+			motor_pvt_point_t point;
+			uint8_t first = !motor_cyclic_is_active(link);
+			uint8_t error;
+			if (pl == NULL || len != 12u) { ret = JM_ERR_LENGTH; goto done; }
+			point.pos = jm_rd_f32(pl);
+			point.vel = jm_rd_f32(pl + 4);
+			point.dt_ms = jm_rd_u16(pl + 8);
+			point.seq = pl[10];
+			point.flags = pl[11];
+			if (!app_float_is_finite(point.pos) || !app_float_is_finite(point.vel) ||
+			    (point.flags & ~(MOTOR_PVT_START | MOTOR_PVT_END | MOTOR_PVT_PRELOAD)) ||
+			    fabsf(point.vel) > motor_mode_output_max_speed(loop->sys.motor.param) ||
+			    ((point.flags & MOTOR_PVT_END) && point.vel != 0.0f) ||
+			    (first ? ((point.flags != MOTOR_PVT_START && point.flags != (MOTOR_PVT_START | MOTOR_PVT_PRELOAD)) || point.seq != 0u || point.dt_ms != 0u ||
+			              fabsf(loop->sys.motor.fb.vel) > MOTOR_PVT_START_MAX_SPEED ||
+			              fabsf(point.pos - loop->sys.motor.fb.pos) > MOTOR_CSP_START_TOL_RAD) :
+			             (point.dt_ms == 0u || (point.flags & MOTOR_PVT_PRELOAD))))
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			if (!first && ((point.flags & MOTOR_PVT_START) || link->state == MOTOR_CYCLIC_STOPPING))
+			{ ret = JM_ERR_BUSY; goto done; }
+			if (!motor_cyclic_pvt_segment_valid(link, &point, motor_mode_output_max_speed(loop->sys.motor.param)))
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			if (first)
+			{
+				/* The requested anchor checks freshness/coordinates. Start at
+				 * measured position so quantization or a late feedback sample
+				 * cannot introduce a position step before the first segment. */
+				point.pos = loop->sys.motor.fb.pos;
+				motor_cyclic_begin(link, &loop->sys, cmd, HAL_GetTick());
+			}
+			error = motor_cyclic_pvt_push(link, &point, HAL_GetTick());
+			if (error)
+			{
+				motor_cyclic_stop(link, &loop->sys);
+				if (!transition_mgr_on_stop(&loop->sys.trans_mgr, &loop->sys))
+					top_fsm_switch(&loop->sys, TOP_FSM_READY);
+				ret = error == 2u ? JM_ERR_BUSY : JM_ERR_OUT_OF_RANGE;
+				goto done;
+			}
+			if (!first) goto done; /* append only; never restart mode transition */
+			next.pos = point.pos;
+			break;
+		}
+
+		/* 回零 {method:u8}: method=0 返回已有输出轴坐标 0，不改变 device_zero。
+		 * 复用 PP 轨迹；速度取 motor_info PID169，加减速取已提交 PP 配置，
+		 * 尚未配置 PP 时默认 1 rad/s²。索引/限位/硬停止找原点暂不支持。 */
+		case JM_CMD_HOMING:
+		{
+			const motor_info_t *info = motor_info_storage_get();
+			float speed, max_speed;
+			if (info == NULL)
+			{ ret = JM_ERR_STORAGE_NOT_INIT; goto done; }
+			speed = info->blocks.advanced.homing_speed;
+			max_speed = motor_mode_output_max_speed(motor_loop_get()->sys.motor.param);
+			if (!app_float_is_finite(speed) || speed <= 0.0f ||
+			    !app_float_is_finite(max_speed) || max_speed <= 0.0f)
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			next.pos = 0.0f;
+			next.vel = (speed < max_speed) ? speed : max_speed;
+			next.acc = s_profile_pp_valid ? s_profile_active.value[JM_PROFILE_PP_ACC] : 1.0f;
+			next.dec = s_profile_pp_valid ? s_profile_active.value[JM_PROFILE_PP_DEC] : 1.0f;
+			if (!app_float_is_finite(next.acc) || next.acc <= 0.0f ||
+			    !app_float_is_finite(next.dec) || next.dec <= 0.0f)
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			next.jerk = 0.0f;
+			next.pp_flags = 0u; /* 固定绝对零点 + 梯形，不能继承旧相对位移标志 */
+			next.pp_seq++;
+			next.vel_ff = next.torque = next.torque_ff = 0.0f;
+			break;
+		}
+
+		/* PP: 8B 控制帧引用已提交的 0x5F 配置，UART/CAN 语义一致。 */
+		case JM_CMD_PP:
+		{
+			uint8_t flags;
+			uint16_t rev;
+			if (len != JM_PP_PAYLOAD_LEN)
+			{ ret = JM_ERR_LENGTH; goto done; }
+			flags = pl[0];
+			next.pos = jm_rd_f32(&pl[1]);
+			rev = jm_rd_u16(&pl[5]);
+			pp_short_seq = pl[7];
+			if (!s_profile_pp_valid || rev == 0u || rev != s_profile_revision ||
+			    pp_short_seq == 0u)
+			{ ret = JM_ERR_STATE_DENY; goto done; }
+			if (s_pp_last_seq_valid && pp_short_seq == s_pp_last_seq)
+			{
+				ret = (flags == s_pp_last_flags && next.pos == s_pp_last_pos)
+				    ? JM_ERR_OK : JM_ERR_OUT_OF_RANGE;
+				goto done; /* 重试同一相对位移不可再次规划 */
+			}
+			next.vel = s_profile_active.value[JM_PROFILE_PP_VEL];
+			next.acc = s_profile_active.value[JM_PROFILE_PP_ACC];
+			next.dec = s_profile_active.value[JM_PROFILE_PP_DEC];
+			next.jerk = s_profile_active.value[JM_PROFILE_PP_JERK];
+			pp_short = 1u;
+			if ((flags & (uint8_t)~JM_PP_FLAG_MASK) != 0u ||
+			    !app_float_is_finite(next.pos) || !app_float_is_finite(next.vel) ||
+			    !app_float_is_finite(next.acc) || !app_float_is_finite(next.dec) ||
+			    !app_float_is_finite(next.jerk) || next.vel <= 0.0f ||
+			    next.acc <= 0.0f || next.dec <= 0.0f ||
+			    ((flags & JM_PP_FLAG_S_CURVE) != 0u && next.jerk <= 0.0f))
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			next.pp_flags = flags;
+			next.pp_seq++;
+			break;
+		}
+
+		/* PV: 8B 用已配置 dec/电流上限；12/13B 旧格式保持；16B 增限值。 */
+		case JM_CMD_PV:
+			if (len != 8u && len != 12u && len != 13u && len != 16u)
+			{ ret = JM_ERR_LENGTH; goto done; }
+			next.vel = jm_rd_f32(&pl[0]);
+			next.acc = jm_rd_f32(&pl[4]);
+			next.dec = (len >= 12u) ? jm_rd_f32(&pl[8]) :
+			           ((s_profile_active.value[JM_PROFILE_PV_DEC] > 0.0f) ?
+			             s_profile_active.value[JM_PROFILE_PV_DEC] : next.acc);
+			next.pv_current_lim = (len == 16u) ? jm_rd_f32(&pl[12]) :
+			                      ((len == 8u) ? s_profile_active.value[JM_PROFILE_PV_CURRENT] : 0.0f);
+			next.pv_curve = (len == 13u) ? pl[12] : MOTOR_PV_CURVE_TRAPEZOID;
+			if (!app_float_is_finite(next.vel) || !app_float_is_finite(next.acc) ||
+			    !app_float_is_finite(next.dec) || !app_float_is_finite(next.pv_current_lim) ||
+			    next.pv_current_lim < 0.0f || next.acc <= 0.0f ||
+			    next.dec <= 0.0f || next.pv_curve != MOTOR_PV_CURVE_TRAPEZOID)
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			break;
+
+		/* PT: 8B(torque,slope)、12B(+current_lim)、16B(+vel_lim) */
+		case JM_CMD_PT:
+			if (len != 8u && len != 12u && len != 16u)
+			{ ret = JM_ERR_LENGTH; goto done; }
+			next.torque = jm_rd_f32(&pl[0]);
+			next.pt_slope = jm_rd_f32(&pl[4]);
+			next.pt_current_lim = (len >= 12u) ? jm_rd_f32(&pl[8]) :
+			                          s_profile_active.value[JM_PROFILE_PT_CURRENT];
+			next.pt_vel_lim = (len == 16u) ? jm_rd_f32(&pl[12]) :
+			                      ((len == 8u) ? s_profile_active.value[JM_PROFILE_PT_VEL] : 0.0f);
+			if (!app_float_is_finite(next.torque) || !app_float_is_finite(next.pt_slope) ||
+			    !app_float_is_finite(next.pt_current_lim) || !app_float_is_finite(next.pt_vel_lim) ||
+			    next.pt_current_lim < 0.0f || next.pt_vel_lim < 0.0f || next.pt_slope <= 0.0f)
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			break;
+
+		/* JOG: dir:i8 + speed:f32，扩展可在线更新 acc/dec */
+		case JM_CMD_JOG:
+		{
+			int8_t dir;
+			float speed, acc = 0.0f, dec = 0.0f;
+			if (len != JM_JOG_PAYLOAD_LEN && len != JM_JOG_EXT_PAYLOAD_LEN)
+			{ ret = JM_ERR_LENGTH; goto done; }
+			dir = (int8_t)pl[0];
+			speed = jm_rd_f32(&pl[1]);
+			if (len == JM_JOG_EXT_PAYLOAD_LEN)
+			{
+				acc = jm_rd_f32(&pl[5]);
+				dec = jm_rd_f32(&pl[9]);
+			}
+			if (dir < -1 || dir > 1 || !app_float_is_finite(speed) ||
+			    !app_float_is_finite(acc) || !app_float_is_finite(dec) || speed < 0.0f)
+			{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+			next.vel = (float)dir * speed;
+			if (len == JM_JOG_PAYLOAD_LEN)
+			{
+				if (s_profile_active.value[JM_PROFILE_JOG_ACC] > 0.0f)
+					next.jog_acc = s_profile_active.value[JM_PROFILE_JOG_ACC];
+				if (s_profile_active.value[JM_PROFILE_JOG_DEC] > 0.0f)
+					next.jog_dec = s_profile_active.value[JM_PROFILE_JOG_DEC];
+			}
+			if (acc > 0.0f) next.jog_acc = acc;
+			if (dec > 0.0f) next.jog_dec = dec;
+			break;
+		}
+
 		/* ---- 占空比 {duty}: 下游用 cmd.torque 作占空比目标 ---- */
 		case JM_CMD_DUTY_CYCLE:
 			if (len < 4)
@@ -619,7 +1179,7 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 				goto done;
 			}
 			t_set = jm_rd_f32(&pl[0]);
-			peak_t = ctrl->param->motor_base.peak_torque;
+			peak_t = motor_mode_output_peak_torque(ctrl->param);
 			if (!app_float_is_finite(t_set) || t_set < 0.0f || t_set > peak_t)
 			{
 				ret = JM_ERR_OUT_OF_RANGE;
@@ -629,7 +1189,7 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 			break;
 		}
 
-		/* ---- 标定启动 0x90-0x96: payload[0]=子模式 ---- */
+		/* 标定启动: payload[0]=子模式；L5.1 payload[1]=方案(旧单字节默认3)。 */
 		case JM_CMD_CALIB_LEVEL1:
 		case JM_CMD_CALIB_LEVEL2:
 		case JM_CMD_CALIB_LEVEL3:
@@ -652,7 +1212,21 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 
 			uint8_t level = cmd - JM_CMD_CALIB_LEVEL1 + 1;
 			uint8_t submode = pl[0];
-			if (!calib_mgr_start(level, submode))
+			uint8_t method = 0u;
+#if defined(USE_DEV_FLASH)
+			/* Do not overwrite an unreviewed candidate, even from another client. */
+			if (cogging_comp_review_pending()) { ret = JM_ERR_BUSY; goto done; }
+#endif
+			if (level == CALIB_LEVEL5_NONLINEAR && submode == CALIB_L5_COGGING)
+			{
+				method = len >= 2u ? pl[1] : CALIB_COG_VELOCITY;
+				if (method < CALIB_COG_POSITION_CRAWL || method > CALIB_COG_VELOCITY)
+				{ ret = JM_ERR_OUT_OF_RANGE; goto done; }
+#if !CALIB_CFG_L5_COG_STATIC_ENABLE
+				if (method == CALIB_COG_STATIC_POINT) { ret = JM_ERR_NOT_SUPPORTED; goto done; }
+#endif
+			}
+			if (!calib_mgr_start_method(level, submode, method))
 			{
 				/* 区分失败原因：已在标定中 → BUSY，前置依赖未完成 → STATE_DENY，
 				 * 其余（submode 越界/不支持）→ OUT_OF_RANGE */
@@ -680,6 +1254,9 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 		case JM_CMD_CALIB_ABORT:
 		{
 			calib_mgr_abort();
+#if defined(USE_DEV_FLASH)
+			(void)cogging_comp_review_prepare(0u);
+#endif
 			ret = JM_ERR_OK; /* ACK */
 			goto done;
 		}
@@ -717,9 +1294,39 @@ static jm_err_e app_set_mode(uint8_t cmd, const uint8_t *pl, uint16_t len)
 	}
 	*mc = next;
 	motor_loop_set_cmd((ctrl_mode_e)cmd);
+	if ((cmd == JM_CMD_PVT || cmd == JM_CMD_ETHERCAT_CSP || cmd == JM_CMD_ETHERCAT_CSV || cmd == JM_CMD_ETHERCAT_CST) &&
+	    (motor_loop_get()->sys.top_state != TOP_FSM_RUN || motor_loop_get()->sys.ctrl_mode != (ctrl_mode_e)cmd))
+	{
+		motor_cyclic_abort(&motor_loop_get()->cyclic_link, &motor_loop_get()->sys);
+		ret = JM_ERR_STATE_DENY;
+		goto done;
+	}
+	if (cmd == JM_CMD_HOMING)
+		s_pp_last_seq_valid = 0u; /* 回零占用 PP 规划器后，旧 PP 重发不能吞掉模式接管 */
+	if (cmd == JM_CMD_PP)
+	{
+		s_pp_last_seq_valid = pp_short;
+		if (pp_short)
+		{
+			s_pp_last_seq = pp_short_seq;
+			s_pp_last_flags = next.pp_flags;
+			s_pp_last_pos = next.pos;
+		}
+	}
+	if (cmd == JM_CMD_JOG)
+	{
+		motor_ctrl_t *ctrl = &motor_loop_get()->sys.motor;
+		float ticks = (ctrl->dt > 0.0f) ?
+		              ((float)JM_JOG_WATCHDOG_MS * 0.001f / ctrl->dt) : 0.0f;
+		ctrl->jog_keepalive_ticks = (next.vel != 0.0f && ticks >= 1.0f && ticks < 1000000.0f)
+		                            ? (uint32_t)ticks : 0u;
+	}
 	ret = JM_ERR_OK;
 
 done:
+	if (ret != JM_ERR_OK && motor_loop_get()->cyclic_link.need_handshake &&
+	    motor_loop_get()->cyclic_link.mode == cmd)
+		motor_cyclic_abort(&motor_loop_get()->cyclic_link, &motor_loop_get()->sys);
 	__set_PRIMASK(primask);
 	return ret;
 }
@@ -729,6 +1336,7 @@ done:
  *      基于辨识参数(R/L)用零极点对消法计算三环PID, 写入 ControlParam_t,
  *      按 ring_select 自动设 source=AUTOTUNE 并 reload。仅 IDLE 态可执行。
  * ==========================================================================*/
+/** @brief 按环选择执行理论整定，并将对应 PID 来源切为 AUTOTUNE。 */
 static jm_err_e app_pid_autotune(uint8_t ring_select, float cur_bw, float vel_bw, float pos_bw,
                                  uint8_t *out_fail_reason)
 {
@@ -804,6 +1412,7 @@ static jm_err_e app_pid_autotune(uint8_t ring_select, float cur_bw, float vel_bw
  *      IDLE/READY 态可执行；READY 态 PWM 为零且控制器每拍复位，可安全 reload。
  *      source=3(DEBUG) 不持久化到 pid_source_mask, 重启自动消失。
  * ==========================================================================*/
+/** @brief 校验运行状态和来源选择，更新指定 PID 环来源并重新加载。 */
 static jm_err_e app_pid_source_set(uint8_t ring_select, uint8_t source)
 {
 	/* RUN/CALIB/FAULT 等状态禁止切换；READY 态 PWM 为零，可安全 reload。 */
@@ -853,6 +1462,7 @@ static jm_err_e app_pid_source_set(uint8_t ring_select, uint8_t source)
  *  1d) PID 来源查询: CMD 0xA2  ->  pid_source_get
  *      返回三环当前 source 状态 (3字节: cur/vel/pos)
  * ==========================================================================*/
+/** @brief 读取电流、速度和位置三环的当前 PID 来源。 */
 static jm_err_e app_pid_source_get(uint8_t *out_cur, uint8_t *out_vel, uint8_t *out_pos)
 {
 	if (out_cur == NULL || out_vel == NULL || out_pos == NULL)
@@ -884,6 +1494,7 @@ static const uint16_t s_smooth_pid_to_info[7] = {
 	MOTOR_INFO_PID_SOFTSTART_CURRENT_RATE	 /* 0x06 */
 };
 
+/** @brief 按参数 ID 解码并更新参考平滑配置。 */
 static jm_err_e app_smooth_cfg_set(uint8_t param_id, const uint8_t value4[4])
 {
 	/* v1.12: softstart thresh(0x07~0x0C)/fallback(0x0D) 已从 motor_info 删除,
@@ -916,12 +1527,10 @@ static jm_err_e app_smooth_cfg_set(uint8_t param_id, const uint8_t value4[4])
 
 	/* 镜像写 motor_info（含范围校验）+ 置 valid 标志 */
 #if defined(USE_DEV_FLASH)
-	if (motor_info_write_u32(motor_info_storage_get(),
-							  MOTOR_INFO_PID_SOFTSTART_VALID, 1u) != 0)
-		return JM_ERR_FLASH;
 	if (motor_info_dispatch_write(s_smooth_pid_to_info[param_id],
 								  motor_info_storage_get(), value4, 4) != 0)
 		return JM_ERR_OUT_OF_RANGE;
+	motor_info_storage_get()->blocks.advanced.softstart_valid = 1u;
 	/* 从镜像全量应用到运行时（与启动加载同一函数，保证语义一致） */
 	transition_mgr_apply_softstart(&motor_loop_get()->sys.trans_mgr,
 									motor_info_storage_get());
@@ -958,6 +1567,7 @@ static jm_err_e app_smooth_cfg_set(uint8_t param_id, const uint8_t value4[4])
 	return JM_ERR_OK;
 }
 
+/** @brief 按参数 ID 返回当前参考平滑配置的小端值及长度。 */
 static jm_err_e app_smooth_cfg_get(uint8_t param_id, uint8_t *out_value, uint16_t *out_len)
 {
 	if (out_value == NULL || out_len == NULL)
@@ -1075,6 +1685,7 @@ static jm_err_e app_smooth_cfg_get(uint8_t param_id, uint8_t *out_value, uint16_
  *      ring: 0=D轴 1=Q轴 2=速度 3=位置
  *      param_type: 1=kp 2=ki 3=kd 4=output_limit 5=integral_limit 6=output_filter_alpha 7=flags
  * ==========================================================================*/
+/** @brief 按 PID 环选择允许的输出上限，电流/速度/位置环分别为 V/A/rad/s。 */
 static float app_pid_output_limit(uint8_t ring)
 {
 	const motor_param_t *p = &usr.motor_param[M1];
@@ -1082,9 +1693,11 @@ static float app_pid_output_limit(uint8_t ring)
 		return p->motor_base.rated_voltage;
 	if (ring == 2u)
 		return p->motor_base.peak_current;
+	/* The position PID emits motor-side velocity after boundary conversion. */
 	return p->motor_base.max_speed;
 }
 
+/** @brief 复位指定 PID 环的运行状态，避免修改参数后沿用旧积分。 */
 static void app_pid_reset_runtime(uint8_t ring)
 {
 	uint32_t primask = __get_PRIMASK();
@@ -1094,12 +1707,16 @@ static void app_pid_reset_runtime(uint8_t ring)
 	else if (ring == 1u)
 		motor_pid_profile_reset_state(&motor_loop_get()->current.pid_iq);
 	else if (ring == 2u)
+	{
 		motor_pid_profile_reset_state(&motor_loop_get()->cascade.pid_vel);
+		cascade_control_reset_torque_speed(&motor_loop_get()->cascade);
+	}
 	else
 		motor_pid_profile_reset_state(&motor_loop_get()->cascade.pid_pos);
 	__set_PRIMASK(primask);
 }
 
+/** @brief 在允许的运行状态更新单项或整批 PID 参数，并同步控制配置。 */
 static jm_err_e app_pid_param_set(uint8_t ring, uint8_t param_type,
                                   const uint8_t *value, uint16_t value_len)
 {
@@ -1151,6 +1768,7 @@ static jm_err_e app_pid_param_set(uint8_t ring, uint8_t param_type,
  *  1f) PID 参数实时读: CMD 0xA6  ->  pid_param_get
  *      随时可读, 返回当前 profile 中的值 (4字节)。
  * ==========================================================================*/
+/** @brief 按环和字段类型读取当前 PID 配置的小端值。 */
 static jm_err_e app_pid_param_get(uint8_t ring, uint8_t param_type, uint8_t *out_value4)
 {
 	if (out_value4 == NULL || ring > 3 || param_type < 1 || param_type > 7)
@@ -1170,6 +1788,7 @@ static jm_err_e app_pid_param_get(uint8_t ring, uint8_t param_type, uint8_t *out
  *  2) 反馈/状态: CMD 0xC0~0xC8 / 0xD2  ->  get_feedback
  *     从运行时快照 usr.motor_state[M1] 单向读取, 不触碰控制层内部结构。
  * ==========================================================================*/
+/** @brief 读取实时反馈(供绑定层主动上报遥测复用, 与 ops.get_feedback 同源) */
 jm_err_e jm_app_get_feedback(jm_feedback_t *fb)
 {
 	const motor_state_t *m = &usr.motor_state[M1];
@@ -1182,21 +1801,48 @@ jm_err_e jm_app_get_feedback(jm_feedback_t *fb)
 	}
 
 	obs_ok = motor_observer_snapshot_read(&obs);
-	/* 四组控制目标/反馈必须来自同一个控制周期；启动早期回退到 DataHub。 */
-	fb->pos = (obs_ok == 0) ? obs.pos : m->motion.position_rad;
-	fb->vel = (obs_ok == 0) ? obs.vel : m->motion.velocity_rad_s;
-	fb->pos_ref = (obs_ok == 0) ? obs.pos_ref : m->setpoint.pos_rad;
-	fb->vel_ref = (obs_ok == 0) ? obs.vel_ref : m->setpoint.velocity_rad_s;
+	/* 控制目标、dq与三相电流必须同拍，不能在快照读取后混读实时 DataHub。 */
+	if (obs_ok == 0)
+	{
+		fb->pos = obs.pos;
+		fb->vel = obs.vel;
+		fb->pos_ref = obs.pos_ref;
+		fb->vel_ref = obs.vel_ref;
+		fb->id = obs.id;
+		fb->iq = obs.iq;
+		fb->id_ref = obs.id_ref;
+		fb->iq_ref = obs.iq_ref;
+		fb->ia = obs.ia;
+		fb->ib = obs.ib;
+		fb->ic = obs.ic;
+	}
+	else
+	{
+		/* 启动早期或快照重试失败时，也不能被发布中断拆开三相读取。 */
+		uint32_t primask = __get_PRIMASK();
+		__disable_irq();
+		fb->pos = m->motion.position_rad;
+		fb->vel = m->motion.velocity_rad_s;
+		fb->pos_ref = m->setpoint.pos_rad;
+		fb->vel_ref = m->setpoint.velocity_rad_s;
+		fb->id = m->electrical.id_meas;
+		fb->iq = m->electrical.iq_meas;
+		fb->id_ref = m->setpoint.current_id;
+		fb->iq_ref = m->setpoint.current_iq;
+		fb->ia = m->electrical.ia;
+		fb->ib = m->electrical.ib;
+		fb->ic = m->electrical.ic;
+		__set_PRIMASK(primask);
+	}
 	fb->torque = m->power.torque_est; /* 输出端力矩 Nm(估算) */
-	fb->id = (obs_ok == 0) ? obs.id : m->electrical.id_meas;
-	fb->iq = (obs_ok == 0) ? obs.iq : m->electrical.iq_meas;
-	fb->id_ref = (obs_ok == 0) ? obs.id_ref : m->setpoint.current_id;
-	fb->iq_ref = (obs_ok == 0) ? obs.iq_ref : m->setpoint.current_iq;
-	fb->ia = m->electrical.ia;              /* A 相电流 A */
-	fb->ib = m->electrical.ib;              /* B 相电流 A */
-	fb->ic = m->electrical.ic;              /* C 相电流 A */
 	fb->vbus = m->power.v_bus;              /* 母线电压 V */
 	fb->ibus = m->power.i_bus;              /* 母线电流 A */
+#if (MOTOR_LOOP_ENABLE_DEV_DRIVER) && defined(USE_DEV_POWER_MONITOR)
+	/* 合成电流遥测单独平滑；DataHub 快速值仍供故障检测使用。
+	 * READ_BUS 和周期遥测共用本反馈，电流与功率始终来自同一估算。 */
+	if (dev_power_monitor_has_channel(PM_CH_IBUS_SYNTH))
+		fb->ibus = dev_power_monitor.ibus_telemetry;
+#endif
 	fb->temp_fet = m->thermal.temp_fet;     /* 功率管温度 ℃ */
 	fb->temp_motor = m->thermal.temp_motor; /* 电机温度 ℃ */
 	fb->multiturn = m->motion.multiturn;    /* 多圈计数(整圈,带符号) -> UI"多圈计数" */
@@ -1211,6 +1857,7 @@ jm_err_e jm_app_get_feedback(jm_feedback_t *fb)
 	return JM_ERR_OK;
 }
 
+/** @brief 从公共反馈入口取得协议所需实时状态。 */
 static jm_err_e app_get_feedback(jm_feedback_t *fb)
 {
 	return jm_app_get_feedback(fb);
@@ -1240,7 +1887,7 @@ typedef struct
 		(uint16_t)(offsetof(motor_param_t, grp) + offsetof(subtype, field)), \
 		(uint8_t)(ptype), (uint8_t)PT_SZ(ptype)}
 
-/* 索引即 param_id(0~84), 顺序严格对齐 joint_motor_param_index.csv */
+/* 索引即 param_id(0~89), 顺序严格对齐 joint_motor_param_index.csv。 */
 static const param_desc_t s_param_tbl[MOTOR_PARAM_PARAM_COUNT] = {
 	/* 0~1 实例标识 */
 	PARAM_ENT(motor_instance, motor_instance_t, motor_id, JM_PT_U8),
@@ -1339,8 +1986,20 @@ static const param_desc_t s_param_tbl[MOTOR_PARAM_PARAM_COUNT] = {
 	PARAM_ENT(protection_param, protection_param_t, protect_enable, JM_PT_U32),
 	/* 84 负载模拟 */
 	PARAM_ENT(load_sim_param, load_sim_param_t, load_sim_dead_zone_rad_s, JM_PT_F32),
+	/* 85~89 只读诊断，不属于 motor_info 掉电配置。 */
+	PARAM_ENT(cogging_diag, cogging_diagnostics_t, cogging_comp_crc32, JM_PT_U32),
+	PARAM_ENT(cogging_diag, cogging_diagnostics_t, cogging_comp_mode, JM_PT_U32),
+	PARAM_ENT(cogging_diag, cogging_diagnostics_t, cogging_comp_rms_ma, JM_PT_U32),
+	PARAM_ENT(cogging_diag, cogging_diagnostics_t, cogging_comp_asym_ma, JM_PT_U32),
+	PARAM_ENT(cogging_diag, cogging_diagnostics_t, cogging_comp_status, JM_PT_U32),
 };
 
+static bool app_param_readonly(uint16_t pid)
+{
+	return pid >= MOTOR_PARAM_PID_COGGING_COMP_CRC32 && pid <= MOTOR_PARAM_PID_COGGING_COMP_STATUS;
+}
+
+/** @brief 按运行参数 ID 读取类型、长度及小端字段值。 */
 static jm_err_e app_param_read(uint16_t param_id, uint8_t *value,
                                uint8_t *out_type, uint8_t *out_len)
 {
@@ -1351,6 +2010,7 @@ static jm_err_e app_param_read(uint16_t param_id, uint8_t *value,
 	{
 		return JM_ERR_BAD_PARAM_ID;
 	}
+	if (app_param_readonly(param_id)) motor_profile_sync_cogging_diagnostics(&usr.motor_param[M1]);
 	d = &s_param_tbl[param_id];
 	memcpy(value, base + d->offset, d->size); /* 内存即小端, 直接拷出 */
 	*out_type = d->type;
@@ -1358,6 +2018,7 @@ static jm_err_e app_param_read(uint16_t param_id, uint8_t *value,
 	return JM_ERR_OK;
 }
 
+/** @brief 取得用于事务校验的运行参数副本。 */
 static void app_param_snapshot(motor_param_t *shadow)
 {
 	uint32_t primask = __get_PRIMASK();
@@ -1366,14 +2027,78 @@ static void app_param_snapshot(motor_param_t *shadow)
 	__set_PRIMASK(primask);
 }
 
-static void app_param_commit(const motor_param_t *shadow)
+/** @brief 校验候选运行参数后在临界区提交，并同步控制配置。 */
+static jm_err_e app_param_commit(const motor_param_t *shadow)
 {
+	motor_loop_t *m = motor_loop_get();
+	const motor_param_t *old = &usr.motor_param[M1];
+	bool enc_changed, coord_changed, eff_changed;
+	float zero;
 	uint32_t primask = __get_PRIMASK();
 	__disable_irq();
+	enc_changed = shadow->encoder_param.enc_offset != old->encoder_param.enc_offset ||
+		shadow->encoder_param.enc_direction != old->encoder_param.enc_direction;
+	coord_changed = enc_changed || shadow->gearbox_param.gear_ratio != old->gearbox_param.gear_ratio;
+	eff_changed = shadow->gearbox_param.gear_efficiency != old->gearbox_param.gear_efficiency;
+	zero = m->position.zero;
+	if (shadow->gearbox_param.gear_ratio != old->gearbox_param.gear_ratio)
+	{
+		zero *= m->position.gear_ratio / shadow->gearbox_param.gear_ratio;
+		if (m->position.configured && !app_float_is_finite(zero))
+		{
+			__set_PRIMASK(primask);
+			return JM_ERR_OUT_OF_RANGE;
+		}
+	}
+	if (m->position_config_busy)
+	{
+		__set_PRIMASK(primask);
+		return JM_ERR_BUSY;
+	}
+	if (coord_changed || eff_changed)
+	{
+		jm_err_e e = app_position_idle_check();
+		if (e != JM_ERR_OK)
+		{
+			__set_PRIMASK(primask);
+			return e;
+		}
+	}
 	memcpy(&usr.motor_param[M1], shadow, sizeof(*shadow));
+#if defined(USE_DEV_FLASH)
+	if (coord_changed || eff_changed)
+	{
+		motor_info_t *info = motor_info_storage_get();
+		info->blocks.motor_calib.gear_ratio = shadow->gearbox_param.gear_ratio;
+		info->blocks.motor_calib.gear_efficiency = shadow->gearbox_param.gear_efficiency;
+		info->blocks.motor_calib.enc_offset = shadow->encoder_param.enc_offset;
+		info->blocks.motor_calib.enc_direction = shadow->encoder_param.enc_direction;
+		info->blocks.device.device_zero = zero;
+	}
+#endif
+	if (enc_changed)
+	{
+		int8_t dir = shadow->encoder_param.enc_direction ? shadow->encoder_param.enc_direction : 1;
+		if (m->motor.encoder.set_offset != NULL)
+			m->motor.encoder.set_offset(&m->motor.encoder, shadow->encoder_param.enc_offset);
+		if (m->motor.encoder.set_dir != NULL)
+			m->motor.encoder.set_dir(&m->motor.encoder, dir);
+		m->position.ready = false;
+	}
+	if (coord_changed)
+	{
+		bool saved = m->position.saved && shadow->gearbox_param.gear_ratio == m->position.gear_ratio;
+		motor_loop_position_reload(shadow->gearbox_param.gear_ratio, zero, m->position.zero_reference, saved);
+#if defined(USE_DEV_FLASH)
+		motor_info_storage_get()->blocks.device.device_zero = m->position.zero;
+#endif
+		s_pp_last_seq_valid = 0u;
+	}
 	__set_PRIMASK(primask);
+	return JM_ERR_OK;
 }
 
+/** @brief 校验单项参数类型及长度，在候选副本上修改后提交。 */
 static jm_err_e app_param_write(uint16_t param_id, const uint8_t *value, uint8_t len)
 {
 	const param_desc_t *d;
@@ -1392,6 +2117,7 @@ static jm_err_e app_param_write(uint16_t param_id, const uint8_t *value, uint8_t
 	{
 		return JM_ERR_BAD_PARAM_ID;
 	}
+	if (app_param_readonly(param_id)) return JM_ERR_READ_ONLY;
 	d = &s_param_tbl[param_id];
 	app_param_snapshot(&shadow);
 	base = (uint8_t *)&shadow;
@@ -1411,8 +2137,7 @@ static jm_err_e app_param_write(uint16_t param_id, const uint8_t *value, uint8_t
 	}
 	if (motor_param_validate(&shadow) != 0)
 		return JM_ERR_OUT_OF_RANGE;
-	app_param_commit(&shadow);
-	return JM_ERR_OK;
+	return app_param_commit(&shadow);
 }
 
 /* 默认参数持久化: 弱实现, 仅做范围校验, 不落 Flash。
@@ -1422,11 +2147,13 @@ __attribute__((weak))
 #elif defined(__CC_ARM) || defined(__ARMCC_VERSION)
 __weak
 #endif
+/** @brief 参数持久化钩子(可由 Flash 驱动层实现以提供真正掉电保存) */
 int jm_app_param_storage_save(const motor_param_t *cfg)
 {
 	return motor_param_validate(cfg); /* 0=全部通过, 否则首个越界 param_id(>0) */
 }
 
+/** @brief 校验当前运行参数并调用持久化钩子，存储失败映射为协议错误。 */
 static jm_err_e app_param_save(void)
 {
 	/* 速率限制: 0xE4 PARAM_SAVE 1s 间隔 (防 Flash 频繁擦写) */
@@ -1442,39 +2169,44 @@ static jm_err_e app_param_save(void)
 	return (rc > 0) ? JM_ERR_OUT_OF_RANGE : JM_ERR_FLASH;
 }
 
+/** @brief 恢复指定运行参数或全部参数的默认值，并提交候选配置。 */
 static jm_err_e app_param_reset(uint16_t param_id)
 {
 	motor_param_t def;
+	motor_param_t shadow;
 
 	/* 0xFFFF: 全部恢复默认 */
 	if (param_id == 0xFFFFu)
 	{
-		motor_param_init(&usr.motor_param[M1]);
-		motor_profile_apply_param(&usr.motor_param[M1]);
-		return JM_ERR_OK;
+		motor_param_init(&def);
+		motor_profile_apply_param(&def);
+		return app_param_commit(&def);
 	}
 	if (param_id >= MOTOR_PARAM_PARAM_COUNT)
 	{
 		return JM_ERR_BAD_PARAM_ID;
 	}
+	if (app_param_readonly(param_id)) return JM_ERR_READ_ONLY;
 	/* 单参数恢复: 取默认实例对应字段覆盖当前值 */
 	if (motor_param_init(&def) != 0)
 	{
 		return JM_ERR_FLASH;
 	}
 	motor_profile_apply_param(&def);
+	app_param_snapshot(&shadow);
 	{
 		const param_desc_t *d = &s_param_tbl[param_id];
-		uint8_t *dst = (uint8_t *)&usr.motor_param[M1] + d->offset;
+		uint8_t *dst = (uint8_t *)&shadow + d->offset;
 		const uint8_t *src = (const uint8_t *)&def + d->offset;
 		memcpy(dst, src, d->size);
 	}
-	return JM_ERR_OK;
+	return app_param_commit(&shadow);
 }
 
 /* ---- 批量读参数 0xE2: 复用 s_param_tbl, 按 [type:u8][value] 顺序打包 ----
  * 应答体布局: [start_id:u16][count:u8][[type:u8][value]...] (count 为实际读到的个数,
  * 越界或超单帧容量时截断; 主机据每个 type 的字节数顺序解析至帧尾)。*/
+/** @brief 按连续运行参数 ID 打包类型及字段值，容量不足时截断读取。 */
 static jm_err_e app_param_read_bulk(uint16_t start_id, uint16_t count,
                                     uint8_t *out, uint16_t *out_len)
 {
@@ -1487,6 +2219,7 @@ static jm_err_e app_param_read_bulk(uint16_t start_id, uint16_t count,
 	{
 		return JM_ERR_BAD_PARAM_ID;
 	}
+	motor_profile_sync_cogging_diagnostics(&usr.motor_param[M1]);
 	/* 头部: start_id(2) + count(1), count 字节稍后回填 */
 	jm_wr_u16(&out[0], start_id);
 	n = 3;
@@ -1518,7 +2251,8 @@ static jm_err_e app_param_read_bulk(uint16_t start_id, uint16_t count,
 
 /* ---- 批量写参数 0xE3: values 为按参数表类型逐个拼接的原始字节 ----
  * 每个值长度由 (start_id+i) 的类型决定(字符串亦按完整 size=16); 不足则 LENGTH。
- * 任一参数越界则整体失败回 BAD_PARAM_ID(已写入的前序值不回滚, 由主机重读校正)。*/
+ * 参数 ID、长度或范围校验失败时不提交副本；全部通过后一次提交整批运行参数。*/
+/** @brief 在运行参数副本上完成整批解码和校验，全部通过后提交。 */
 static jm_err_e app_param_write_bulk(uint16_t start_id, uint16_t count,
                                      const uint8_t *values, uint16_t len)
 {
@@ -1540,6 +2274,7 @@ static jm_err_e app_param_write_bulk(uint16_t start_id, uint16_t count,
 		{
 			return JM_ERR_BAD_PARAM_ID;
 		}
+		if (app_param_readonly(pid)) return JM_ERR_READ_ONLY;
 		d = &s_param_tbl[pid];
 		if ((uint32_t)off + d->size > len)
 		{
@@ -1552,8 +2287,7 @@ static jm_err_e app_param_write_bulk(uint16_t start_id, uint16_t count,
 		return JM_ERR_LENGTH;
 	if (motor_param_validate(&shadow) != 0)
 		return JM_ERR_OUT_OF_RANGE;
-	app_param_commit(&shadow);
-	return JM_ERR_OK;
+	return app_param_commit(&shadow);
 }
 
 /* ============================================================================
@@ -1564,14 +2298,21 @@ static jm_err_e app_param_write_bulk(uint16_t start_id, uint16_t count,
 #define JM_VER_PACK(maj, min, pat, bld) \
 	(((uint32_t)(maj) << 24) | ((uint32_t)(min) << 16) | ((uint32_t)(pat) << 8) | (uint32_t)(bld))
 
+/** @brief 读取硬件版本、固件版本和 96 位 MCU UID。 */
 static jm_err_e app_get_dev_info(uint32_t *hw_ver, uint32_t *fw_ver, uint8_t uid[12])
 {
+#if defined(JM_OTA_CE)
+	*hw_ver = jm_ota_app_identity.hardware_version;
+	*fw_ver = jm_ota_app_identity.app_version;
+#else
 	*hw_ver = JM_VER_PACK(HW_VERSION_MAJOR, HW_VERSION_MINOR, HW_VERSION_PATCH, HW_VERSION_BUILD);
 	*fw_ver = JM_VER_PACK(APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_VERSION_PATCH, APP_VERSION_BUILD);
+#endif
 	memcpy(uid, usr.sys.info.device_uid, sizeof(usr.sys.info.device_uid));
 	return JM_ERR_OK;
 }
 
+/** @brief 取得编译配置中的设备名称字符串。 */
 static const char *app_get_dev_name(void)
 {
 	const char *name = (&usr.motor_param[M1])->motor_instance.motor_name;
@@ -1591,9 +2332,10 @@ static uint8_t s_tlm_enable = 0u;     /* 周期上报总开关: 0=停止, 1=启�
 static uint16_t s_tlm_mask = 0xFFFFu; /* 默认订阅全部组 */
 static uint16_t s_tlm_period_ms = 0u; /* 0 表示沿用绑定层默认周期 */
 
+/** @brief 更新遥测使能、订阅位掩码及发送周期。 */
 static jm_err_e app_set_telemetry(uint8_t enable, uint16_t mask, uint16_t period_ms)
 {
-	const uint16_t supported_mask = (uint16_t)(JM_TLM_POS_VEL | JM_TLM_DQ | JM_TLM_PHASE | JM_TLM_BUS | JM_TLM_TEMP | JM_TLM_MULTITURN | JM_TLM_TORQUE | JM_TLM_FAULT | JM_TLM_STATE | JM_TLM_DEBUG | JM_TLM_CURRENT_TARGET | JM_TLM_MOTION_TARGET);
+	const uint16_t supported_mask = (uint16_t)(JM_TLM_POS_VEL | JM_TLM_DQ | JM_TLM_PHASE | JM_TLM_BUS | JM_TLM_TEMP | JM_TLM_MULTITURN | JM_TLM_TORQUE | JM_TLM_FAULT | JM_TLM_STATE | JM_TLM_DEBUG | JM_TLM_CURRENT_TARGET | JM_TLM_MOTION_TARGET | JM_TLM_CYCLIC);
 	if ((mask & (uint16_t)~supported_mask) != 0u)
 	{
 		return JM_ERR_OUT_OF_RANGE;
@@ -1611,16 +2353,19 @@ static jm_err_e app_set_telemetry(uint8_t enable, uint16_t mask, uint16_t period
 	return JM_ERR_OK;
 }
 
+/** @brief 周期遥测上报总开关(SET_TELEMETRY 0xCB 的 enable 字段写入) */
 uint8_t jm_app_telemetry_enabled(void)
 {
 	return s_tlm_enable;
 }
 
+/** @brief 当前遥测订阅掩码(SET_TELEMETRY 0xCB 写入), 0 表示订阅全部 */
 uint16_t jm_app_telemetry_mask(void)
 {
 	return s_tlm_mask;
 }
 
+/** @brief 当前遥测上报周期(ms, SET_TELEMETRY 0xCB 写入), 0 表示沿用默认 */
 uint16_t jm_app_telemetry_period_ms(void)
 {
 	return s_tlm_period_ms;
@@ -1630,8 +2375,12 @@ uint16_t jm_app_telemetry_period_ms(void)
  *  6) 调试通道: CMD 0xC9  ->  get_debug
  *     直接读 jm_dbg[JM_DBG_CH](任意处可写的观测点), 与 0xCA 遥测 DEBUG 组同源。
  * ==========================================================================*/
+/** @brief 读取调试浮点通道，输出数量不超过调用方提供的容量。 */
 static jm_err_e app_get_debug(float *out, uint8_t *out_count, uint8_t max_count)
 {
+#if JM_DEBUG_DWT_ISR_TRACE
+	dev_dwt_isr_trace_export(jm_dbg);
+#endif
 	uint8_t i;
 	uint8_t cnt = JM_DBG_CH;
 
@@ -1647,6 +2396,7 @@ static jm_err_e app_get_debug(float *out, uint8_t *out_count, uint8_t max_count)
 	return JM_ERR_OK;
 }
 
+/** @brief 校验 TRACE 配置并启停观测会话，返回实际采样配置。 */
 static jm_err_e app_trace_config(uint8_t enable, uint16_t session_id,
                                  uint32_t channel_mask, uint32_t rate_hz, uint8_t packet_samples,
                                  uint8_t flags, uint8_t *out, uint16_t *out_len)
@@ -1658,16 +2408,22 @@ static jm_err_e app_trace_config(uint8_t enable, uint16_t session_id,
 		return JM_ERR_STATE_DENY;
 	if (!enable)
 	{
+#if (JM_ENABLE_BODE_SWEEP == 1)
 		if (motor_sweep_is_active(&motor_loop_get()->sys.motor))
 			return JM_ERR_BUSY;
+#endif
 		motor_observer_trace_stop();
 		*out_len = 0u;
 		return JM_ERR_OK;
 	}
-	if (motor_observer_trace_is_busy() || motor_sweep_is_active(&motor_loop_get()->sys.motor))
+	if (motor_observer_trace_is_busy()
+#if (JM_ENABLE_BODE_SWEEP == 1)
+	    || motor_sweep_is_active(&motor_loop_get()->sys.motor)
+#endif
+	)
 		return JM_ERR_BUSY;
 	if (motor_observer_trace_start(channel_mask, rate_hz, packet_samples,
-	                               1.0f / loop->current.dt, session_id, &status)
+	                               1.0f / loop->current.dt, session_id, &status, NULL)
 	    != 0)
 		return motor_observer_trace_is_busy() ? JM_ERR_BUSY : JM_ERR_OUT_OF_RANGE;
 	jm_wr_u16(&out[0], status.session_id);
@@ -1678,17 +2434,99 @@ static jm_err_e app_trace_config(uint8_t enable, uint16_t session_id,
 	return JM_ERR_OK;
 }
 
+/** @brief TRACE 通信服务从环形缓冲取一批数据。返回 JM_ERR_STATE_DENY 表示当前无完整数据包。 */
 jm_err_e jm_app_trace_pop(uint8_t *out, uint16_t *out_len)
 {
 	return (motor_observer_trace_pop(out, out_len) == 0) ? JM_ERR_OK : JM_ERR_STATE_DENY;
 }
 
+#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+/* 0xBB v1: 10B 状态头，READ 后附一拍 84B，字段按声明顺序小端编码。 */
+static void app_pack_phase_capture_row(uint8_t *out, const motor_phase_capture_row_t *row)
+{
+	unsigned i;
+	jm_wr_u32(out, row->control_tick);
+	jm_wr_u16(out + 4, row->sample_flags);
+	jm_wr_u16(out + 6, row->adc_read_tick);
+	for (i = 0u; i < 3u; ++i)
+	{
+		unsigned shift = 2u * i;
+		jm_wr_u16(out + 8 + shift, row->adc[i]);
+		jm_wr_u16(out + 14 + shift, row->offset[i]);
+		jm_wr_u16(out + 20 + shift, row->ccr_before[i]);
+		jm_wr_u16(out + 26 + shift, row->ccr_after[i]);
+		jm_wr_u16(out + 32 + shift, row->ccr_required[i]);
+		jm_wr_u16(out + 38 + shift, row->ccr_submitted[i]);
+	}
+	jm_wr_f32(out + 44, row->id_ref);
+	jm_wr_f32(out + 48, row->id);
+	jm_wr_f32(out + 52, row->iq_ref);
+	jm_wr_f32(out + 56, row->iq);
+	jm_wr_f32(out + 60, row->electrical_angle_rad);
+	jm_wr_f32(out + 64, row->vel_ref);
+	jm_wr_f32(out + 68, row->vel);
+	jm_wr_f32(out + 72, row->ud);
+	jm_wr_f32(out + 76, row->uq);
+	jm_wr_f32(out + 80, row->vbus);
+}
+
+static jm_err_e app_phase_current_capture(const uint8_t *payload, uint16_t len,
+		uint8_t *out, uint16_t *out_len)
+{
+	static const uint8_t request_lengths[] = {1u, 3u, 3u, 4u};
+	motor_phase_capture_status_t status;
+	motor_phase_capture_row_t row;
+	uint16_t token = 0u, period_us = 0u;
+	uint8_t op, index = UINT8_MAX;
+	int result;
+	if (len == 0u)
+		return JM_ERR_LENGTH;
+	op = payload[0];
+	if (op > MOTOR_PHASE_CAPTURE_READ)
+		return JM_ERR_OUT_OF_RANGE;
+	if (len != request_lengths[op])
+		return JM_ERR_LENGTH;
+	if (op != MOTOR_PHASE_CAPTURE_STATUS)
+		token = jm_rd_u16(payload + 1);
+	if (op == MOTOR_PHASE_CAPTURE_READ)
+		index = payload[3];
+	if (op == MOTOR_PHASE_CAPTURE_ARM)
+	{
+		float dt = motor_loop_get()->current.dt;
+		if (dt <= 0.0f)
+			return JM_ERR_STATE_DENY;
+		period_us = (uint16_t)(dt * 1000000.0f + 0.5f);
+	}
+	result = motor_observer_phase_capture(op, token, index, period_us, &status, &row);
+	if (result == MOTOR_PHASE_CAPTURE_BUSY)
+		return JM_ERR_BUSY;
+	if (result == MOTOR_PHASE_CAPTURE_STATE)
+		return JM_ERR_STATE_DENY;
+	if (result == MOTOR_PHASE_CAPTURE_RANGE)
+		return JM_ERR_OUT_OF_RANGE;
+	*out_len = 10u;
+	out[0] = (uint8_t)(op | 0x80u);
+	out[1] = 1u;
+	out[2] = status.state;
+	out[3] = status.count;
+	out[4] = status.trigger_index;
+	out[5] = index;
+	jm_wr_u16(out + 6, status.token);
+	jm_wr_u16(out + 8, status.period_us);
+	if (op == MOTOR_PHASE_CAPTURE_READ)
+	{
+		app_pack_phase_capture_row(out + 10, &row);
+		*out_len += 84u;
+	}
+	return JM_ERR_OK;
+}
+#endif
+
 /* ============================================================================
  *  7) CAN 管理: CMD 0xF0/0xF1  ->  set_can_id / set_baudrate
  *     CAN ID 原子写入 motor_info Flash, 由 CAN 绑定层在下次启动时加载。
  * ==========================================================================*/
-static uint8_t s_can_baud_code = 0u; /* 0=1M(默认) 1=500K 2=250K 3=125K */
-
+/** @brief 在 IDLE 状态校验新 CAN 地址，持久化成功后更新链路地址。 */
 static jm_err_e app_set_can_id(uint8_t new_id)
 {
 	if (motor_loop_get()->sys.top_state != TOP_FSM_IDLE)
@@ -1734,6 +2572,7 @@ static jm_err_e app_set_can_id(uint8_t new_id)
 #endif
 }
 
+/** @brief 请求状态灯进行指定时长的物理识别指示。 */
 static jm_err_e app_identify_can_device(uint8_t duration_100ms)
 {
 #if defined(USE_DEV_LED) || defined(USE_DEV_RGB_LED)
@@ -1745,31 +2584,29 @@ static jm_err_e app_identify_can_device(uint8_t duration_100ms)
 #endif
 }
 
+/** @brief 对波特率设置请求限频并应答；当前不改变底层串口配置。 */
 static jm_err_e app_set_baudrate(uint8_t baud_code)
 {
 	/* 速率限制: 0xF1 SET_BAUDRATE 复用 PARAM_WRITE 间隔 */
 	if (!JM_RATE_CHECK(&s_last_tick_param_write, JM_RATE_MIN_INTERVAL_PARAM_WRITE_MS))
 		return JM_ERR_RATE_LIMIT;
 
-	s_can_baud_code = baud_code;
+	(void)baud_code;
 	return JM_ERR_OK;
 }
 
-uint8_t jm_app_can_baudrate(void)
-{
-	return s_can_baud_code;
-}
-
-/* 0xF3 SET_FD_MODE: 切换 CAN FD 运行期模式(纯软件操作, 不重新初始化 FDCAN 外设)。
+/**
+ * @brief 0xF3 SET_FD_MODE: 切换 CAN FD 运行期模式(纯软件操作, 不重新初始化 FDCAN 外设)。
  * - CAN 模式(USE_DEV_COMMUN_CAN): 调用 jm_proto_can_set_fd_mode, 同步 dev_commun_can.use_fd_runtime
  * - UART 模式或未启用 CAN: 返回 cap=0
  * ACK 时序: jm_proto_can_set_fd_mode 在 c->use_fd_runtime 写入后立即返回,
- *           但 ACK 由 can_emit_payload 用旧模式发出(因 ACK 在 dispatch 中设置 reply 后才发送,
- *           而 jm_can_tx 读取的是已切换后的 use_fd_runtime)。
- *           为保证"ACK 用旧模式发出", 这里在调用 set_fd_mode 前先记录 ack_enable,
- *           然后延迟到 ACK 发送完成后再切换 —— 但当前架构 ACK 发送在 dispatch 返回后,
- *           无法在 ACK 发送后回调。简化: 双方都遵循"收到 ACK 后切换自身模式",
- *           切换瞬间收发模式短暂不一致由 FD 控制器硬件兼容性兜底(FD 控制器可收经典帧)。*/
+ * 但 ACK 由 can_emit_payload 用旧模式发出(因 ACK 在 dispatch 中设置 reply 后才发送,
+ * 而 jm_can_tx 读取的是已切换后的 use_fd_runtime)。
+ * 为保证"ACK 用旧模式发出", 这里在调用 set_fd_mode 前先记录 ack_enable,
+ * 然后延迟到 ACK 发送完成后再切换 —— 但当前架构 ACK 发送在 dispatch 返回后,
+ * 无法在 ACK 发送后回调。简化: 双方都遵循"收到 ACK 后切换自身模式",
+ * 切换瞬间收发模式短暂不一致由 FD 控制器硬件兼容性兜底(FD 控制器可收经典帧)。
+ */
 static jm_err_e app_set_fd_mode(uint8_t enable, uint8_t *out_ack_enable, uint8_t *out_cap)
 {
 	if (out_ack_enable == NULL || out_cap == NULL)
@@ -1816,6 +2653,7 @@ __attribute__((weak))
 #elif defined(__CC_ARM) || defined(__ARMCC_VERSION)
 __weak
 #endif
+/** @brief 提供 motor_info 固化弱钩子；默认只校验，真实存储由同名强实现覆盖。 */
 motor_info_storage_status_t jm_app_motor_info_storage_save(const motor_info_t *cfg, uint32_t flags)
 {
 	(void)flags;
@@ -1823,7 +2661,7 @@ motor_info_storage_status_t jm_app_motor_info_storage_save(const motor_info_t *c
 }
 #endif                                                            /* USE_DEV_FLASH */
 
-/* dispatch 返回码 -> jm_err_e */
+/** @brief dispatch 返回码 -> jm_err_e */
 static jm_err_e mi_dispatch_to_err(int rc)
 {
 	switch (rc)
@@ -1846,8 +2684,10 @@ static jm_err_e mi_dispatch_to_err(int rc)
  *      jm_proto_dispatch 对 ops->motor_info_xxx 已做 NULL 检查并返回 NACK。---- */
 #if defined(USE_DEV_FLASH)
 
-/* motor_info 写线程与电流环 ISR 并发运行；补偿参数成组更新时暂时屏蔽
- * 中断，避免 ISR 看到新旧字段混合的配置。 */
+/**
+ * @brief motor_info 写线程与电流环 ISR 并发运行；补偿参数成组更新时暂时屏蔽
+ * 中断，避免 ISR 看到新旧字段混合的配置。
+ */
 static void app_motor_info_sync_control(void)
 {
 	uint32_t primask = __get_PRIMASK();
@@ -1856,8 +2696,10 @@ static void app_motor_info_sync_control(void)
 	__set_PRIMASK(primask);
 }
 
-/* motor_info 的板级标定字段也被电流环直接读取；E7/E9/EB 热修改后
- * 立即镜像到 motor_param，保证自动死区补偿不必等到下次重启。 */
+/**
+ * @brief motor_info 的板级标定字段也被电流环直接读取；E7/E9/EB 热修改后
+ * 立即镜像到 motor_param，保证自动死区补偿不必等到下次重启。
+ */
 static void app_motor_info_sync_timing(void)
 {
 	const motor_info_t *info = motor_info_storage_get();
@@ -1876,6 +2718,7 @@ static void app_motor_info_sync_timing(void)
 }
 
 /* ---- 0xE6 读单个电机配置 ---- */
+/** @brief 按 motor_info 参数 ID 读取字段类型、长度及小端值。 */
 static jm_err_e app_motor_info_read(uint16_t param_id, uint8_t *value4,
                                     uint8_t *out_type, uint8_t *out_len)
 {
@@ -1884,9 +2727,79 @@ static jm_err_e app_motor_info_read(uint16_t param_id, uint8_t *value4,
 	return mi_dispatch_to_err(rc);
 }
 
+/** @brief 判断 motor_info 参数是否影响设备坐标，供写入/重置入口统一热同步。 */
+static bool app_position_info_pid(uint16_t pid)
+{
+	return pid == MOTOR_INFO_PID_DEVICE_ZERO || pid == MOTOR_INFO_PID_GEAR_RATIO ||
+		pid == MOTOR_INFO_PID_GEAR_EFFICIENCY || pid == MOTOR_INFO_PID_ENC_OFFSET || pid == MOTOR_INFO_PID_ENC_DIRECTION;
+}
+
+/**
+ * @brief 将 motor_info 坐标参数同步到运行期，不执行持久化。
+ * @param pid 已写入/重置的参数 ID；编码器参数变化时重建单圈原点。
+ * @note 保留配置零位，稳定后按新参数直接计算位置，不强制重新设零。
+ */
+static void app_position_sync_info(uint16_t pid)
+{
+	motor_info_t *info = motor_info_storage_get();
+	motor_loop_t *m = motor_loop_get();
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	usr.motor_param[M1].gearbox_param.gear_efficiency = info->blocks.motor_calib.gear_efficiency;
+	if (pid == MOTOR_INFO_PID_GEAR_EFFICIENCY)
+	{
+		__set_PRIMASK(primask);
+		return;
+	}
+	usr.motor_param[M1].gearbox_param.gear_ratio = info->blocks.motor_calib.gear_ratio;
+	if (pid == MOTOR_INFO_PID_DEVICE_ZERO)
+		info->blocks.device.device_zero_reference = m->position.source == MOTOR_POSITION_SOURCE_ABSOLUTE ?
+			MOTOR_POSITION_REF_ABSOLUTE : MOTOR_POSITION_REF_SINGLE_TURN;
+	else if (pid == MOTOR_INFO_PID_GEAR_RATIO)
+		info->blocks.device.device_zero = m->position.zero *
+			(m->position.gear_ratio / info->blocks.motor_calib.gear_ratio);
+	if (pid == MOTOR_INFO_PID_ENC_OFFSET || pid == MOTOR_INFO_PID_ENC_DIRECTION)
+	{
+		m->position.ready = false;
+		usr.motor_param[M1].encoder_param.enc_offset = info->blocks.motor_calib.enc_offset;
+		usr.motor_param[M1].encoder_param.enc_direction = (int8_t)info->blocks.motor_calib.enc_direction;
+		if (m->motor.encoder.set_offset != NULL)
+			m->motor.encoder.set_offset(&m->motor.encoder, info->blocks.motor_calib.enc_offset);
+		if (m->motor.encoder.set_dir != NULL)
+			m->motor.encoder.set_dir(&m->motor.encoder,
+				info->blocks.motor_calib.enc_direction ? (int8_t)info->blocks.motor_calib.enc_direction : 1);
+	}
+	motor_loop_position_reload(info->blocks.motor_calib.gear_ratio,
+		info->blocks.device.device_zero, info->blocks.device.device_zero_reference, false);
+	if (m->position.configured)
+		info->blocks.device.device_zero = m->position.zero;
+	s_pp_last_seq_valid = 0u;
+	__set_PRIMASK(primask);
+}
+
 /* ---- 0xE7 写单个电机配置(RAM, 需 0xEA 固化) ---- */
+/** @brief 识别本次写入是否涉及已有故障分级阈值。 */
+static bool app_motor_info_fault_pid(uint16_t pid)
+{
+	return pid >= MOTOR_INFO_PID_OV_MID_V && pid <= MOTOR_INFO_PID_TEMP_UNDER_D;
+}
+
+/** @brief 已有保护阈值写入、批量写入和恢复默认后立即同步，回差使用程序宏。 */
+static void app_motor_info_sync_fault_cfg(void)
+{
+#if defined(JM_BOARD_V1) || defined(JM_BOARD_V2) || defined(JM_BOARD_SFOC_V2)
+	uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	motor_profile_sync_fault_cfg_reload(motor_info_storage_get());
+	__set_PRIMASK(primask);
+#endif
+}
+
+/** @brief 校验 motor_info 单项写入，并同步相关控制及坐标状态。 */
 static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, uint8_t len)
 {
+	if (motor_loop_get()->position_config_busy)
+		return JM_ERR_BUSY;
 	/* 速率限制: 0xE7 MOTOR_INFO_WRITE 100ms 间隔 */
 	if (!JM_RATE_CHECK(&s_last_tick_motor_info_w, JM_RATE_MIN_INTERVAL_MOTOR_INFO_W_MS))
 		return JM_ERR_RATE_LIMIT;
@@ -1896,13 +2809,32 @@ static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, u
 	if (motor_info_param_size(param_id, &psize) != MOTOR_INFO_DISPATCH_OK ||
 		len != psize)
 		return JM_ERR_LENGTH;
+	if (app_position_info_pid(param_id))
+	{
+		jm_err_e e = app_position_idle_check();
+		if (e != JM_ERR_OK)
+			return e;
+		if ((param_id == MOTOR_INFO_PID_DEVICE_ZERO || param_id == MOTOR_INFO_PID_GEAR_RATIO ||
+			param_id == MOTOR_INFO_PID_GEAR_EFFICIENCY || param_id == MOTOR_INFO_PID_ENC_OFFSET) && !app_float_is_finite(jm_rd_f32(value4)))
+			return JM_ERR_OUT_OF_RANGE;
+		if (param_id == MOTOR_INFO_PID_GEAR_RATIO && motor_loop_get()->position.configured &&
+			!app_float_is_finite(motor_loop_get()->position.zero *
+			(motor_loop_get()->position.gear_ratio / jm_rd_f32(value4))))
+			return JM_ERR_OUT_OF_RANGE;
+	}
 
 	int rc = motor_info_dispatch_write(param_id, motor_info_storage_get(), value4, len);
 	if (rc != MOTOR_INFO_DISPATCH_OK)
 		return mi_dispatch_to_err(rc);
+	if (app_position_info_pid(param_id))
+		app_position_sync_info(param_id);
+	if (app_motor_info_fault_pid(param_id))
+		app_motor_info_sync_fault_cfg();
 	/* 电流环 ISR 读取 motor_param；E7 修改 motor_info 后同步补偿字段，
 	 * 使上位机切换解耦/BEMF 开关无需重启即可生效。 */
 	if (param_id == MOTOR_INFO_PID_DECOUPLING_GAIN ||
+		param_id == MOTOR_INFO_PID_VFF ||
+		param_id == MOTOR_INFO_PID_MIT_MAX_CURRENT ||
 		param_id == MOTOR_INFO_PID_COMP_DU_V ||
 		param_id == MOTOR_INFO_PID_DECOUPLE_ALGO ||
 		param_id == MOTOR_INFO_PID_BEMF_FF_ENABLE ||
@@ -1918,15 +2850,14 @@ static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, u
 		app_motor_info_sync_timing();
 	}
 
-	/* softstart PID 写后同步到运行时 smooth_cfg（valid=1 才应用，
-	 * 与 0xA3/启动加载共用同一应用函数，保证两条写入路径语义一致） */
+	/* 配置表写入保留用户指定的 valid；0 恢复运行时默认，1 应用镜像。
+	 * 专用缓启页 0xA3 仍在成功写参数后自动置 valid=1。 */
 	if (param_id >= MOTOR_INFO_PID_SOFTSTART_VALID &&
 		param_id <= MOTOR_INFO_PID_SOFTSTART_CURRENT_RATE)
 	{
 		transition_mgr_apply_softstart(&motor_loop_get()->sys.trans_mgr,
 										motor_info_storage_get());
 	}
-
 
 	/* 三级故障使能掩码(ID 148~153, 低/高32位对拼 u64): 写后热应用到 fault_mgr。
 	 * 0=关闭该级别，非0=启用；全零也是合法配置。 */
@@ -1951,8 +2882,11 @@ static jm_err_e app_motor_info_write(uint16_t param_id, const uint8_t *value4, u
 /* ---- 0xEA 把 motor_info 固化到 EEPROM(默认) / 追加 Flash 备份 ----
  * flags: 协议载荷字节, bit0(JM_MOTOR_INFO_SAVE_FLAG_FLASH)=1 追加写 Flash 备份,
  *        默认仅写 EEPROM(上电优先加载)。 */
+/** @brief 按协议保存标志固化 motor_info，并上报存储结果。 */
 static jm_err_e app_motor_info_save(uint8_t flags)
 {
+	if (motor_loop_get()->position_config_busy)
+		return JM_ERR_BUSY;
 	/* 速率限制: 0xEA MOTOR_INFO_SAVE 1s 间隔 (防存储频繁写入) */
 	if (!JM_RATE_CHECK(&s_last_tick_motor_info_s, JM_RATE_MIN_INTERVAL_MOTOR_INFO_S_MS))
 		return JM_ERR_RATE_LIMIT;
@@ -1963,6 +2897,10 @@ static jm_err_e app_motor_info_save(uint8_t flags)
 	motor_info_storage_status_t rc = jm_app_motor_info_storage_save(motor_info_storage_get(), sf);
 	if (rc == MOTOR_INFO_STORAGE_OK)
 	{
+		motor_loop_get()->position.saved =
+			motor_loop_get()->position.configured &&
+			motor_loop_get()->position.zero == motor_info_storage_get()->blocks.device.device_zero &&
+			motor_loop_get()->position.zero_reference == motor_info_storage_get()->blocks.device.device_zero_reference;
 		return JM_ERR_OK;
 	}
 	/* 详细错误码映射:
@@ -1987,7 +2925,133 @@ static jm_err_e app_motor_info_save(uint8_t flags)
 	return (rc > 0) ? JM_ERR_OUT_OF_RANGE : JM_ERR_FLASH;
 }
 
+/**
+ * @brief 处理 0x08 零位/坐标操作，设零先保存并校验临时配置，再提交运行期坐标。
+ * @param pl 逻辑载荷：op0/1 为 1B，op2/3 为 op:u8 + 输出轴位置:f32，共 5B。
+ * @param len 载荷长度，必须与操作类型严格匹配。
+ * @param out 固定 8B 应答：op、flags、2B 保留零、float32 值，均按协议小端编码。
+ * @return JM_ERR_OK 成功；其他值由协议层返回 NACK，保存失败不改当前零位。
+ * @note op0/1/2 返回零位偏移(rad)，op3 返回恢复后的当前位置(rad)。
+ *       存储写入期间通过 position_config_busy 阻止运动，短临界区只保护坐标提交。
+ */
+static jm_err_e app_position_config(const uint8_t *pl, uint16_t len, uint8_t out[8])
+{
+	static motor_info_t staged;
+	motor_loop_t *m = motor_loop_get();
+	motor_info_t *info = motor_info_storage_get();
+	uint8_t op;
+	float value = 0.0f;
+	motor_position_zero_plan_t plan;
+	uint32_t primask;
+	jm_err_e e;
+	if (pl == NULL || len == 0u)
+		return JM_ERR_LENGTH;
+	op = pl[0];
+	if (op > 3u)
+		return JM_ERR_OUT_OF_RANGE;
+	if (len != ((op >= 2u) ? 5u : 1u))
+		return JM_ERR_LENGTH;
+	if (op >= 2u)
+	{
+		value = jm_rd_f32(&pl[1]);
+		if (!app_float_is_finite(value))
+			return JM_ERR_OUT_OF_RANGE;
+	}
+	if (op != 0u)
+	{
+		e = op == 1u ? app_position_stopped_check() : app_position_idle_check();
+		if (e != JM_ERR_OK)
+			return e;
+	}
+	if (op == 1u || op == 2u)
+	{
+#if defined(USE_DEV_FLASH)
+		motor_info_storage_status_t rc;
+		primask = __get_PRIMASK();
+		__disable_irq();
+		e = op == 1u ? app_position_stopped_check() : app_position_idle_check();
+		if (e != JM_ERR_OK)
+		{
+			__set_PRIMASK(primask);
+			return e;
+		}
+		if (!motor_position_prepare_zero(&m->position, op == 1u, value, &plan))
+		{
+			__set_PRIMASK(primask);
+			return JM_ERR_STATE_DENY;
+		}
+		m->position_config_busy = true;
+		memcpy(&staged, info, sizeof(staged));
+		__set_PRIMASK(primask);
+		if (motor_info_write_f32(&staged, MOTOR_INFO_PID_DEVICE_ZERO, plan.zero) != MOTOR_INFO_DISPATCH_OK)
+		{
+			m->position_config_busy = false;
+			return JM_ERR_OUT_OF_RANGE;
+		}
+		staged.blocks.device.device_zero_reference = plan.reference;
+		if (!JM_RATE_CHECK(&s_last_tick_motor_info_s, JM_RATE_MIN_INTERVAL_MOTOR_INFO_S_MS))
+		{
+			m->position_config_busy = false;
+			return JM_ERR_RATE_LIMIT;
+		}
+		rc = jm_app_motor_info_storage_save(&staged, 0u);
+		if (rc != MOTOR_INFO_STORAGE_OK)
+		{
+			m->position_config_busy = false;
+			if (rc == MOTOR_INFO_STORAGE_ERR_EEPROM_VERIFY)
+				return JM_ERR_EEPROM_VERIFY;
+			if (rc == MOTOR_INFO_STORAGE_ERR_EEPROM_WRITE)
+				return JM_ERR_EEPROM_WRITE;
+			if (rc == MOTOR_INFO_STORAGE_ERR_ARG || rc == MOTOR_INFO_STORAGE_ERR_INIT)
+				return JM_ERR_STORAGE_NOT_INIT;
+			if (rc == MOTOR_INFO_STORAGE_ERR_FLASH_VERIFY)
+				return JM_ERR_FLASH_VERIFY;
+			if (rc == MOTOR_INFO_STORAGE_ERR_SAVE_LIMIT)
+				return JM_ERR_SAVE_LIMIT;
+			return rc > 0 ? JM_ERR_OUT_OF_RANGE : JM_ERR_FLASH_WRITE;
+		}
+		primask = __get_PRIMASK();
+		__disable_irq();
+		info->blocks.device.device_zero = plan.zero;
+		info->blocks.device.device_zero_reference = plan.reference;
+		motor_loop_position_commit_zero(&plan);
+		s_pp_last_seq_valid = 0u;
+		m->position_config_busy = false;
+		__set_PRIMASK(primask);
+#else
+		(void)staged;
+		(void)plan;
+		return JM_ERR_NOT_SUPPORTED;
+#endif
+	}
+	else if (op == 3u)
+	{
+		primask = __get_PRIMASK();
+		__disable_irq();
+		e = app_position_idle_check();
+		if (e != JM_ERR_OK)
+		{
+			__set_PRIMASK(primask);
+			return e;
+		}
+		if (!motor_position_restore(&m->position, value))
+		{
+			__set_PRIMASK(primask);
+			return JM_ERR_STATE_DENY;
+		}
+		motor_loop_position_resync();
+		s_pp_last_seq_valid = 0u;
+		__set_PRIMASK(primask);
+	}
+	out[0] = op;
+	out[1] = motor_position_flags(&m->position);
+	out[2] = out[3] = 0u;
+	jm_wr_f32(&out[4], op == 3u ? m->position.pos : m->position.zero);
+	return JM_ERR_OK;
+}
+
 /* ---- 0xE8 批量读(块内连续ID有效, 跨块间隔返回 BAD_PARAM_ID) ---- */
+/** @brief 按连续 motor_info 参数 ID 序列打包批量读取结果。 */
 static jm_err_e app_motor_info_read_bulk(uint16_t start_id, uint16_t count,
                                          uint8_t *out, uint16_t *out_len)
 {
@@ -2034,6 +3098,7 @@ static jm_err_e app_motor_info_read_bulk(uint16_t start_id, uint16_t count,
 }
 
 /* ---- 0xE9 批量写(块内连续ID有效) ---- */
+/** @brief 校验 motor_info 批量载荷后事务性写入，并同步控制配置。 */
 static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
                                           const uint8_t *values, uint16_t len)
 {
@@ -2042,6 +3107,9 @@ static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
 	bool softstart_touched = false;
 	bool current_comp_touched = false;
 	bool timing_touched = false;
+	bool fault_cfg_touched = false;
+	if (motor_loop_get()->position_config_busy)
+		return JM_ERR_BUSY;
 
 	/* 边界检查: 防止整数溢出和越界读取 */
 	if (values == NULL)
@@ -2060,6 +3128,27 @@ static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
 
 	if (count > (uint16_t)(MOTOR_INFO_MAX_PID - start_id + 1u))
 		return JM_ERR_BAD_PARAM_ID;
+	for (i = 0u; i < count; i++)
+	{
+		uint16_t pid = (uint16_t)(start_id + i);
+		/* 先检查整批权限和范围，避免遇到只读项时留下前半批修改。 */
+		int rc = motor_info_check_write(pid, &values[i * 4u], 4u);
+		if (rc != MOTOR_INFO_DISPATCH_OK)
+			return mi_dispatch_to_err(rc);
+		if (app_position_info_pid(pid))
+		{
+			jm_err_e e = app_position_idle_check();
+			if (e != JM_ERR_OK)
+				return e;
+			if ((pid == MOTOR_INFO_PID_DEVICE_ZERO || pid == MOTOR_INFO_PID_GEAR_RATIO ||
+				pid == MOTOR_INFO_PID_GEAR_EFFICIENCY || pid == MOTOR_INFO_PID_ENC_OFFSET) && !app_float_is_finite(jm_rd_f32(&values[i * 4u])))
+				return JM_ERR_OUT_OF_RANGE;
+			if (pid == MOTOR_INFO_PID_GEAR_RATIO && motor_loop_get()->position.configured &&
+				!app_float_is_finite(motor_loop_get()->position.zero *
+				(motor_loop_get()->position.gear_ratio / jm_rd_f32(&values[i * 4u]))))
+				return JM_ERR_OUT_OF_RANGE;
+		}
+	}
 
 	for (i = 0; i < count; i++)
 	{
@@ -2067,9 +3156,13 @@ static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
 		int rc = motor_info_dispatch_write(pid, cfg, &values[i * 4u], 4u);
 		if (rc != MOTOR_INFO_DISPATCH_OK)
 		{
-			/* 首个失败即终止, 返回对应错误码(已写部分保留) */
+			/* 正常情况已通过整批预检；防御性处理分发表错误。 */
 			return mi_dispatch_to_err(rc);
 		}
+		if (app_position_info_pid(pid))
+			app_position_sync_info(pid);
+		if (app_motor_info_fault_pid(pid))
+			fault_cfg_touched = true;
 		if (pid >= MOTOR_INFO_PID_SOFTSTART_VALID &&
 			pid <= MOTOR_INFO_PID_SOFTSTART_CURRENT_RATE)
 			softstart_touched = true;
@@ -2087,21 +3180,35 @@ static jm_err_e app_motor_info_write_bulk(uint16_t start_id, uint16_t count,
 		app_motor_info_sync_control();
 	if (timing_touched)
 		app_motor_info_sync_timing();
-	/* 涉及 softstart PID 时同步运行时（valid=1 才应用） */
+	if (fault_cfg_touched)
+		app_motor_info_sync_fault_cfg();
+	/* 整批写完再按 valid 同步；不覆盖批内显式写入的 0/1。 */
 	if (softstart_touched)
+	{
 		transition_mgr_apply_softstart(&motor_loop_get()->sys.trans_mgr, cfg);
+	}
 	return JM_ERR_OK;
 }
 
 /* ---- 0xEB 恢复默认(param_id=0xFFFF 全部; 单参从默认实例回写) ---- */
+/** @brief 恢复指定 motor_info 字段或整份配置，并同步运行期参数。 */
 static jm_err_e app_motor_info_reset(uint16_t param_id)
 {
 	motor_info_t *cfg = motor_info_storage_get();
+	if (motor_loop_get()->position_config_busy)
+		return JM_ERR_BUSY;
+	if (param_id == 0xFFFFu || app_position_info_pid(param_id))
+	{
+		jm_err_e e = app_position_idle_check();
+		if (e != JM_ERR_OK)
+			return e;
+	}
 
 	if (param_id == 0xFFFFu)
 	{
-		motor_info_init(cfg);
-		motor_profile_apply_info_default(cfg);
+		motor_profile_reset_info_config(cfg);
+		app_position_sync_info(MOTOR_INFO_PID_ENC_OFFSET);
+		app_motor_info_sync_fault_cfg();
 		app_motor_info_sync_control();
 		app_motor_info_sync_timing();
 		/* 全部恢复默认后 softstart_valid 回 0：运行时同步恢复编译期默认 */
@@ -2125,10 +3232,14 @@ static jm_err_e app_motor_info_reset(uint16_t param_id)
 			return mi_dispatch_to_err(rc);
 		}
 		rc = motor_info_dispatch_write(param_id, cfg, v8, vlen);
+		if (rc == MOTOR_INFO_DISPATCH_OK && app_position_info_pid(param_id))
+			app_position_sync_info(param_id);
 		if (rc != MOTOR_INFO_DISPATCH_OK)
 		{
 			return mi_dispatch_to_err(rc);
 		}
+		if (app_motor_info_fault_pid(param_id))
+			app_motor_info_sync_fault_cfg();
 		if (param_id == MOTOR_INFO_PID_DECOUPLING_GAIN ||
 			param_id == MOTOR_INFO_PID_COMP_DU_V ||
 			param_id == MOTOR_INFO_PID_DECOUPLE_ALGO ||
@@ -2142,7 +3253,7 @@ static jm_err_e app_motor_info_reset(uint16_t param_id)
 		{
 			app_motor_info_sync_timing();
 		}
-		/* softstart PID 恢复默认后同步（单参恢复 valid 仍为 1 时按默认值应用） */
+		/* valid 单项恢复为 0 时立即恢复运行时默认；其余项按现有 valid 应用。 */
 		if (param_id >= MOTOR_INFO_PID_SOFTSTART_VALID &&
 			param_id <= MOTOR_INFO_PID_SOFTSTART_CURRENT_RATE)
 		{
@@ -2155,8 +3266,12 @@ static jm_err_e app_motor_info_reset(uint16_t param_id)
 /* ---- 0xEC 清除标定状态以便重新标定（保留电机本体参数）----
  * 清除 is_calibrated + 编码器字段（enc_offset/elec_angle_bias/enc_direction），
  * 保留电气字段和限幅字段。仅清 RAM，不自动落盘，上位机需随后发 0xEA 固化。*/
+/** @brief 清除标定状态和编码器字段，保留电机身份参数；仅更新 RAM。 */
 static jm_err_e app_motor_info_recalib_reset(void)
 {
+	jm_err_e e = app_position_idle_check();
+	if (e != JM_ERR_OK)
+		return e;
 	int rc = motor_info_calib_reset_for_recalibration();
 	if (rc != 0)
 		return JM_ERR_FLASH;
@@ -2166,20 +3281,25 @@ static jm_err_e app_motor_info_recalib_reset(void)
 /* ---- 0xED 固化清零: 擦除 EEPROM 全部参数(魔数由协议层校验) ----
  * 擦除后下次上电 magic 不符, 走路径B(默认值重建); RAM 同步恢复默认,
  * 与下次上电状态一致(免重启即可重新配置)。 */
+/** @brief 清除持久化参数并重建 RAM 默认配置，供重新配置使用。 */
 static jm_err_e app_motor_info_erase(void)
 {
 #if defined(USE_DEV_EEPROM)
+	jm_err_e e = app_position_idle_check();
+	if (e != JM_ERR_OK)
+		return e;
 	dev_eeprom_t *dev = g_motor_info_storage.eeprom_dev;
 	if (dev == NULL || !dev->is_ready(dev))
 		return JM_ERR_STORAGE_NOT_INIT;
 	if (dev->erase_all(dev) != DEV_EOK)
 		return JM_ERR_EEPROM_WRITE;
+	motor_info_storage_on_eeprom_erased();
 
 	/* RAM 同步恢复默认: init(清零+块索引) + apply_info(零值fallback+版本标记) */
 	{
 		motor_info_t *cfg = motor_info_storage_get();
-		(void)motor_info_init(cfg);
-		motor_profile_apply_info_default(cfg);
+		motor_profile_reset_info_config(cfg);
+		app_position_sync_info(MOTOR_INFO_PID_ENC_OFFSET);
 		app_motor_info_sync_control();
 		app_motor_info_sync_timing();
 		ref_smooth_cfg_init_defaults(&motor_loop_get()->sys.trans_mgr.smooth_cfg);
@@ -2208,12 +3328,15 @@ static jm_err_e app_motor_info_erase(void)
 static uint8_t s_reset_pending = 0u;
 static uint32_t s_reset_deadline = 0u;
 
+/** @brief 校验复位口令，安全停机并登记延迟复位请求以留出 ACK 发送时间。 */
 static jm_err_e app_soft_reset(uint32_t magic)
 {
 	uint32_t primask;
 
 	if (magic != JM_MAGIC_SOFT_RESET)
 		return JM_ERR_UNAUTHORIZED;
+	if (motor_loop_get()->position_config_busy)
+		return JM_ERR_BUSY;
 
 	/* 立即安全停机: 临界区内切 IDLE(RUN→READY→IDLE, 逐级许可表)。
 	 * FAULT/SAFETY/CALIB 等态被状态机忽略也无妨, 200ms 后硬复位兜底。 */
@@ -2227,6 +3350,7 @@ static jm_err_e app_soft_reset(uint32_t magic)
 	return JM_ERR_OK;
 }
 
+/** @brief 软件复位执行检查: 通信线程每拍调用, 0x07 命令置位并到期后 NVIC_SystemReset。 */
 void jm_app_soft_reset_poll(void)
 {
 	if (s_reset_pending && (int32_t)(HAL_GetTick() - s_reset_deadline) >= 0)
@@ -2239,9 +3363,86 @@ void jm_app_soft_reset_poll(void)
 /* ============================================================================
  *  回调集单例
  * ==========================================================================*/
+#if defined(USE_DEV_FLASH) && COGGING_COMP_EN
+/* 0x99: all integers LE; samples are bin-centered int16 mA, never demo data. */
+static jm_err_e app_cogging_result(const uint8_t *pl, uint16_t len,
+	uint8_t *out, uint16_t *out_len)
+{
+	if (pl == NULL || len < 1u) return JM_ERR_LENGTH;
+	if (pl[0] == 0u)
+	{
+		cogging_result_info_t info;
+		if (len != 2u) return JM_ERR_LENGTH;
+		if (pl[1] > 1u) return JM_ERR_OUT_OF_RANGE;
+		cogging_comp_result_info(pl[1], &info);
+		out[0] = 0x80u; out[1] = 1u; out[2] = pl[1]; out[3] = info.state;
+		jm_wr_u32(out + 4, info.token); jm_wr_u16(out + 8, info.count);
+		out[10] = info.method; out[11] = COGGING_VER;
+		jm_wr_u32(out + 12, info.rms_ma); jm_wr_u32(out + 16, info.asym_ma);
+		jm_wr_u32(out + 20, info.data_crc32); jm_wr_u32(out + 24, info.record_crc32);
+		jm_wr_u32(out + 28, info.flags);
+		jm_wr_u32(out + 32, pl[1] ? 1u : usr.motor_param[M1].position_loop.cogging_comp_enable);
+		jm_wr_f32(out + 36, pl[1] ? 1.0f : usr.motor_param[M1].position_loop.cogging_comp_gain);
+		*out_len = 40u;
+		return JM_ERR_OK;
+	}
+	if (pl[0] == 1u)
+	{
+		int16_t values[100];
+		if (len != 9u) return JM_ERR_LENGTH;
+		if (pl[1] > 1u || pl[8] == 0u || pl[8] > 100u) return JM_ERR_OUT_OF_RANGE;
+		if (!cogging_comp_result_read(pl[1], jm_rd_u32(pl + 2), jm_rd_u16(pl + 6), pl[8], values))
+			return JM_ERR_STATE_DENY;
+		out[0] = 0x81u; out[1] = 1u; out[2] = pl[1]; out[3] = 0u;
+		jm_wr_u32(out + 4, jm_rd_u32(pl + 2)); jm_wr_u16(out + 8, jm_rd_u16(pl + 6));
+		out[10] = pl[8];
+		for (uint8_t i = 0u; i < pl[8]; ++i) jm_wr_u16(out + 11u + 2u * i, (uint16_t)values[i]);
+		*out_len = (uint16_t)(11u + 2u * pl[8]);
+		return JM_ERR_OK;
+	}
+	if (pl[0] >= 2u && pl[0] <= 4u)
+	{
+		uint8_t ok;
+		uint32_t token = 0u;
+		if (len != (pl[0] == 2u ? 6u : 5u)) return JM_ERR_LENGTH;
+#if !CALIB_CFG_L5_COG_STATIC_ENABLE
+		if (pl[0] == 2u && pl[1] == CALIB_COG_STATIC_POINT) return JM_ERR_NOT_SUPPORTED;
+#endif
+		uint32_t primask = __get_PRIMASK();
+		__disable_irq();
+		if (pl[0] == 2u) {
+			token = jm_rd_u32(pl + 2); /* Echo host nonce to reject delayed ARM replies. */
+			calib_status_t st = calib_mgr_get_status();
+			ok = st.state != CALIB_STATE_RUNNING && cogging_comp_review_prepare(pl[1]);
+		} else {
+			token = jm_rd_u32(pl + 1);
+			/* Acceptance only in IDLE; arming/reading/discarding never changes mode. */
+			ok = pl[0] == 3u ? (motor_loop_get()->sys.top_state == TOP_FSM_IDLE &&
+				cogging_comp_review_commit(token)) : cogging_comp_review_discard(token);
+		}
+		__set_PRIMASK(primask);
+		if (!ok) return JM_ERR_STATE_DENY;
+		out[0] = pl[0] | 0x80u; out[1] = 1u;
+		out[2] = cogging_comp_get_write_state(); out[3] = 0u;
+		jm_wr_u32(out + 4, token); *out_len = 8u;
+		return JM_ERR_OK;
+	}
+	return JM_ERR_OUT_OF_RANGE;
+}
+#endif
+
 static const jm_proto_ops_t s_app_ops = {
 	.set_mode = app_set_mode,
+	.cyclic_setpoint = app_cyclic_setpoint,
+	.cyclic_cancel = app_cyclic_cancel,
+	.cyclic_sync = app_cyclic_sync,
+	.profile_config = app_profile_config,
+#if defined(USE_DEV_FLASH)
+	.position_config = app_position_config,
+#endif
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	.test_sweep = app_test_sweep,
+#endif
 	.get_feedback = app_get_feedback,
 	.param_read = app_param_read,
 	.param_write = app_param_write,
@@ -2253,6 +3454,9 @@ static const jm_proto_ops_t s_app_ops = {
 	.get_debug = app_get_debug,
 	.trace_config = app_trace_config,
 	.trace_pop = jm_app_trace_pop,
+#if defined(JM_ENABLE_PHASE_CURRENT_CAPTURE) && JM_ENABLE_PHASE_CURRENT_CAPTURE
+	.phase_current_capture = app_phase_current_capture,
+#endif
 	.param_read_bulk = app_param_read_bulk,
 	.param_write_bulk = app_param_write_bulk,
 	.set_can_id = app_set_can_id,
@@ -2280,8 +3484,12 @@ static const jm_proto_ops_t s_app_ops = {
 	.pid_param_get = app_pid_param_get,
 	/* 系统控制 0x07 */
 	.soft_reset = app_soft_reset,
+#if defined(USE_DEV_FLASH) && COGGING_COMP_EN
+	.cogging_result = app_cogging_result,
+#endif
 };
 
+/** @brief 获取应用层业务回调集(单例) */
 const jm_proto_ops_t *jm_app_ops_get(void)
 {
 	return &s_app_ops;

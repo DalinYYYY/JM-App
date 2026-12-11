@@ -40,7 +40,7 @@ extern "C"
 	/* 主版本: 不兼容变更(命令码重排/载荷语义改); 次版本: 兼容追加(新命令/新字段);
 	 * 补丁: bug 修复。0xD0 READ_DEV_INFO 应答(FD 模式)携带此版本号。 */
 #define JM_PROTO_VERSION_MAJOR 1
-#define JM_PROTO_VERSION_MINOR 12 /* 1.12: 新增 JM_PT_U64, 0xE6/0xE7 value 按类型定长(1/2/4/8B); FaultParam 块取消, 阈值/三级使能掩码(低/高32位对 PID148~153)融合进 ProtectComm; softstart 精简 */
+#define JM_PROTO_VERSION_MINOR 18 /* 1.18: 0xAB 故障详情追加首次触发值 */
 #define JM_PROTO_VERSION_PATCH 0
 #define JM_PROTO_VERSION       ((uint16_t)(((JM_PROTO_VERSION_MAJOR) << 8) | (JM_PROTO_VERSION_MINOR)))
 
@@ -48,7 +48,7 @@ extern "C"
 	 * 0xD0 READ_DEV_INFO 应答(28B 扩展格式)携带的特性位图(u16), 上位机据此自适应。
 	 * bit0=CAN_FD 支持 | bit1=AUTH 鉴权启用 | bit2=AUTOTUNE 自整定 | bit3=BODE_SWEEP 扫频
 	 * bit4=DUAL_CHANNEL_ARB 双通道仲裁 | bit5=CAN_LOSS_TIMER 通信中断降级 | bit6=LOAD_SIM 负载模拟
-	 bit7=FAULT_MGR 故障管理器(0xAA/0xAB 诊断+三级使能掩码) */
+	 * bit7=FAULT_MGR 故障管理器(0xAA/0xAB 诊断+三级使能掩码) | bit8=CYCLIC_SYNC 周期同步模式 */
 #define JM_FEAT_CAN_FD         (1u << 0)
 #define JM_FEAT_AUTH           (1u << 1)
 #define JM_FEAT_AUTOTUNE       (1u << 2)
@@ -57,9 +57,17 @@ extern "C"
 #define JM_FEAT_CAN_LOSS_TIMER (1u << 5)
 #define JM_FEAT_LOAD_SIM       (1u << 6)
 #define JM_FEAT_FAULT_MGR      (1u << 7)
+#define JM_FEAT_CYCLIC_SYNC    (1u << 8)
 
+/* 扫频(0x76)编译裁剪开关: 默认按板级裁剪(SFOC_V2 Flash 紧张, 其余板开启)。
+ * JM_BOARD_* 来自编译命令行, 全编译单元可见, 不受 include 顺序影响;
+ * 需为某板重开时在包含本头之前显式 #define JM_ENABLE_BODE_SWEEP 1。 */
 #ifndef JM_ENABLE_BODE_SWEEP
+#ifdef JM_BOARD_SFOC_V2
+#define JM_ENABLE_BODE_SWEEP 0
+#else
 #define JM_ENABLE_BODE_SWEEP 1
+#endif
 #endif
 #ifndef JM_SWEEP_LEGACY_FLOAT_COMPAT
 #define JM_SWEEP_LEGACY_FLOAT_COMPAT 1
@@ -67,15 +75,15 @@ extern "C"
 
 #if defined(USE_CAN_FD_MODE) && (USE_CAN_FD_MODE == 1)
 #if (JM_ENABLE_BODE_SWEEP == 1)
-#define JM_FEATURE_FLAGS_LO (JM_FEAT_CAN_FD | JM_FEAT_AUTOTUNE | JM_FEAT_BODE_SWEEP | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR)
+#define JM_FEATURE_FLAGS_LO (JM_FEAT_CAN_FD | JM_FEAT_AUTOTUNE | JM_FEAT_BODE_SWEEP | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR | JM_FEAT_CYCLIC_SYNC)
 #else
-#define JM_FEATURE_FLAGS_LO (JM_FEAT_CAN_FD | JM_FEAT_AUTOTUNE | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR)
+#define JM_FEATURE_FLAGS_LO (JM_FEAT_CAN_FD | JM_FEAT_AUTOTUNE | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR | JM_FEAT_CYCLIC_SYNC)
 #endif
 #else
 #if (JM_ENABLE_BODE_SWEEP == 1)
-#define JM_FEATURE_FLAGS_LO (JM_FEAT_AUTOTUNE | JM_FEAT_BODE_SWEEP | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR)
+#define JM_FEATURE_FLAGS_LO (JM_FEAT_AUTOTUNE | JM_FEAT_BODE_SWEEP | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR | JM_FEAT_CYCLIC_SYNC)
 #else
-#define JM_FEATURE_FLAGS_LO (JM_FEAT_AUTOTUNE | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR)
+#define JM_FEATURE_FLAGS_LO (JM_FEAT_AUTOTUNE | JM_FEAT_CAN_LOSS_TIMER | JM_FEAT_LOAD_SIM | JM_FEAT_FAULT_MGR | JM_FEAT_CYCLIC_SYNC)
 #endif
 #endif
 
@@ -103,6 +111,32 @@ extern "C"
 #define JM_SWEEP_MODE_STEP                 2u /* 1Hz固定步进, 频点数由起止频率决定 */
 #define JM_SWEEP_MAX_POINTS                1024u
 
+/* 交接版运动模式载荷（小端 IEEE754 float） */
+#define JM_PP_PAYLOAD_LEN 8u /* flags:u8,pos:f32,profile_rev:u16,seq:u8 */
+#define JM_PP_FLAG_RELATIVE (1u << 0)
+#define JM_PP_FLAG_S_CURVE  (1u << 1)
+#define JM_PP_FLAG_MASK     (JM_PP_FLAG_RELATIVE | JM_PP_FLAG_S_CURVE)
+#define JM_JOG_PAYLOAD_LEN 5u
+#define JM_JOG_EXT_PAYLOAD_LEN 13u
+/* 0x5F 运行期轮廓参数配置: 不切模式、不触发运动、不固化 Flash。 */
+#define JM_PROFILE_CFG_WRITE  1u /* [op,field,token:u16,value:f32] 8B */
+#define JM_PROFILE_CFG_COMMIT 2u /* [op,token:u16] 3B */
+#define JM_PROFILE_CFG_READ   3u /* [op,field] 2B */
+#define JM_PROFILE_CFG_STATUS 4u /* [op] 1B */
+#define JM_PROFILE_CFG_ABORT  5u /* [op,token:u16] 3B */
+#define JM_PROFILE_PP_VEL       1u
+#define JM_PROFILE_PP_ACC       2u
+#define JM_PROFILE_PP_DEC       3u
+#define JM_PROFILE_PP_JERK      4u
+#define JM_PROFILE_PV_DEC       5u
+#define JM_PROFILE_PV_CURRENT   6u
+#define JM_PROFILE_PT_CURRENT   7u
+#define JM_PROFILE_PT_VEL       8u
+#define JM_PROFILE_JOG_ACC      9u
+#define JM_PROFILE_JOG_DEC      10u
+#define JM_PROFILE_FIELD_MAX    JM_PROFILE_JOG_DEC
+#define JM_JOG_WATCHDOG_MS 350u /* 连续点动需刷新，失联后由过渡模块减速 */
+
 	/* ===================== 命令码 CMD ===================== */
 	typedef enum
 	{
@@ -115,6 +149,7 @@ extern "C"
 		JM_CMD_DISABLE = 0x05, /* 下使能 */
 		JM_CMD_STOP = 0x06,    /* 停止运行 */
 		JM_CMD_SOFT_RESET = 0x07, /* 软件复位: {magic:u32} 应答ACK后延迟复位(防误触魔数) */
+		JM_CMD_POSITION_CONFIG = 0x08, /* 关节零位/坐标管理，配置命令，不触发运动 */
 
 		/* 运动控制 0x10~0x2F */
 		JM_CMD_OPEN_LOOP = 0x10,         /* 开环电压 ud,uq */
@@ -149,7 +184,7 @@ extern "C"
 		JM_CMD_CUBIC_SPLINE = 0x51,
 		JM_CMD_TRAPEZOIDAL_TRAJ = 0x52,
 		JM_CMD_S_CURVE_TRAJ = 0x53,
-		JM_CMD_HOMING = 0x54,
+		JM_CMD_HOMING = 0x54, /* method=0: 运动到已有输出轴零点，不重设零位 */
 		JM_CMD_CANOPEN_SYNC = 0x55,
 		JM_CMD_ETHERCAT_CSP = 0x56,
 		JM_CMD_ETHERCAT_CSV = 0x57,
@@ -159,6 +194,7 @@ extern "C"
 		JM_CMD_PT = 0x5B,
 		JM_CMD_ELECTRONIC_GEAR = 0x5C,
 		JM_CMD_ELECTRONIC_CAM = 0x5D,
+		JM_CMD_PROFILE_CONFIG = 0x5F, /* 单帧运行期轮廓参数配置/查询 */
 
 		/* 负载模拟 0x60~0x6F (0x68~0x6F 预留扩展)
 		 * 码值顺序即实施顺序: 0x60 第一版 → 0x61~0x64 第二版 → 0x65~0x67 按需 */
@@ -204,6 +240,7 @@ extern "C"
 		JM_CMD_CALIB_LEVEL7 = 0x96, /* L7 自动化集成 */
 		JM_CMD_CALIB_QUERY = 0x97,  /* 进度查询 */
 		JM_CMD_CALIB_ABORT = 0x98,  /* 中止标定 */
+		JM_CMD_COGGING_RESULT = 0x99, /* 齿槽曲线读回及候选结果确认/放弃 */
 
 		/* PID 管理 0xA0~0xAF: 三环独立参数来源管理 + 实时调试*/
          JM_CMD_PID_AUTOTUNE = 0xA0,   /* PID 理论估计 */
@@ -216,7 +253,7 @@ extern "C"
 
 		/* 故障诊断 0xAA~0xAF (fault_mgr 分级故障管理) */
 		JM_CMD_FAULT_SUMMARY = 0xAA, /* 故障摘要: 无载荷; 回18B 掩码/级别活动/最高优先级/降功率档 */
-		JM_CMD_FAULT_DETAIL = 0xAB,  /* 故障详情: type(0=活动优先级序/1=历史时间倒序)+idx; 回20B 记录 */
+		JM_CMD_FAULT_DETAIL = 0xAB,  /* 故障详情: type(0=活动优先级序/1=历史时间倒序)+idx; 回24B，前20B兼容 */
 		JM_CMD_FAULT_EVENT = 0xAC,   /* 故障事件主动上报(M->H 无应答, 二期实现): 8B code+count+ts */
 		JM_CMD_FAULT_DEBUG_SET = 0xAD, /* 保留: 逐故障调试屏蔽已废弃，统一使用 PID191~193 */
 		JM_CMD_FAULT_DEBUG_GET = 0xAE, /* 保留: 逐故障调试屏蔽已废弃，统一使用 PID191~193 */
@@ -234,6 +271,7 @@ extern "C"
 		JM_CMD_SINGLE_STEP = 0xB8,
 		JM_CMD_TRACE_CONFIG = 0xB9, /* Host->Motor: TRACE配置/停止 */
 		JM_CMD_TRACE_DATA = 0xBA,   /* Motor->Host: TRACE批量数据, 无应答 */
+		JM_CMD_PHASE_CURRENT_CAPTURE = 0xBB, /* 相电流异常录波控制及冻结数据读回 */
 
 		/* 反馈查询 0xC0~0xCB (已用), 0xCC~0xCF OTA 预留 (仅定义不实现) */
 		JM_CMD_READ_FEEDBACK = 0xC0, /* 主实时反馈 */
@@ -329,6 +367,7 @@ extern "C"
 		JM_TLM_DEBUG = (1u << 9),           /* jm_dbg[JM_DBG_CH](f32), 变长组始终最后 */
 		JM_TLM_CURRENT_TARGET = (1u << 10), /* idRef,iqRef(f32)        8B */
 		JM_TLM_MOTION_TARGET = (1u << 11),  /* velRef,posRef(f32)      8B */
+		JM_TLM_CYCLIC = (1u << 12),        /* state/mode + rx/drop/timeout/underrun/age/sync(u16), 14B */
 	} jm_telemetry_bit_e;
 
 	/* ===================== 0xEA MOTOR_INFO_SAVE 载荷 flags 位定义 =====================

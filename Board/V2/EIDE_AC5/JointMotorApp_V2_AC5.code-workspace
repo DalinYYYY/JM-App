@@ -1,0 +1,24 @@
+{
+    "folders": [
+        {
+            "path": ".",
+            "name": "JointMotor V2 AC5"
+        }
+    ],
+    "extensions": {
+        "recommendations": [
+            "cl.eide"
+        ]
+    },
+    "settings": {
+        "files.exclude": {
+            "build_eide": true
+        },
+        "search.exclude": {
+            "build_eide": true
+        }
+	},
+	"trae": {
+		"workspaceId": "d1319a428d85db7468d4a645cb506eda"
+	}
+}

@@ -62,9 +62,10 @@ typedef struct multiturn
 	volatile float position;		   // 累计位置 (rad，按模式：软件累圈或绝对多圈)
 	int32_t turns;					   // 绝对整圈数
 	volatile float multiturn_position; // 绝对多圈位置 (rad，与 position 对齐)
+	bool absolute_valid;              // 仅真实多齿轮绝对样本成功后为 true，软件累圈/缺路回退为 false
 
 	/* ---- SOFT 模式状态 ---- */
-	float last_single_rad;	 // 上一次单圈弧度
+	float last_single_rad;	 // 与 position 同一有效样本的主轴单圈弧度；SOFT 同时用作增量历史
 	uint16_t pos_settle_ticks; // 上电稳定计数
 
 	/* ---- 接口 ---- */

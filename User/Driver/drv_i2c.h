@@ -117,5 +117,12 @@ int drv_i2c_master_recv(i2cDrv_t drv, uint8_t *data, uint16_t len);
  */
 int drv_i2c_ready(i2cDrv_t drv, uint8_t trials);
 
+/**
+ * @brief       恢复I2C总线(9脉冲SCL解锁+STOP+外设复位重载)
+ * @param        hi2c_id           : I2C外设编号
+ * @return       : DRV_EOK成功，DRV_ERROR失败
+ */
+int drv_i2c_recover(i2cNumber_e hi2c_id);
+
 #endif /* USE_I2C_DRIVER */
 #endif /* _DRV_I2_H_ */

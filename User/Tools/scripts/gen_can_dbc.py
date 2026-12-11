@@ -37,6 +37,8 @@ CMDS = [
     (0x06, "STOP",            "Host", 0, [], "停止运行 RUN->READY", False),
     (0x07, "SOFT_RESET",      "Host", 4, [U32("magic",0)], "软件复位 magic=0x5E7E7E5E ACK后延迟约200ms复位 广播不开放", False),
 
+    (0x08, "POSITION_CONFIG", "Host", 5, [U8("op",0), F("value",8)], "关节坐标管理 op0/1请求1B op2/3请求5B;应答8B op/flags/reserved/value", False),
+
     # ---- 运动控制 0x10~0x1C ----
     (0x10, "OPEN_LOOP",       "Host", 8, [F("ud",0), F("uq",32)], "开环电压", False),
     (0x11, "CURRENT",         "Host", 8, [F("id_ref",0), F("iq_ref",32)], "电流环", False),
@@ -68,20 +70,21 @@ CMDS = [
     (0x3A, "LANDING_BUFFER",  "Host", 8, [F("stiffness",0), F("damp",32)], "落地缓冲", False),
 
     # ---- 轨迹同步 0x50~0x5D ----
-    (0x50, "PVT",             "Host", 8, [], "PVT插补 多帧(12B): pos/vel/time_ms", True),
+    (0x50, "PVT",             "Host", 8, [], "PVT Hermite 12B: pos:f32/vel:f32/dt_ms:u16/seq:u8/flags:u8;每点ACK;START=1 END=2 PRELOAD=4仅首点;协议1.17收齐END后执行预装载;经典分包 FD单帧", True),
     (0x51, "CUBIC_SPLINE",    "Host", 8, [], "三次样条 多帧(18B): seg_idx/coef[4]", True),
     (0x52, "TRAPEZOIDAL",     "Host", 8, [], "梯形轨迹 多帧(12B): target/vmax/acc", True),
     (0x53, "S_CURVE",         "Host", 8, [], "S型轨迹 多帧(16B): target/vmax/acc/jerk", True),
     (0x54, "HOMING",          "Host", 1, [U8("method",0)], "回零", False),
     (0x55, "CANOPEN_SYNC",    "Host", 0, [], "CANopen同步 SYNC对象", False),
-    (0x56, "ETHERCAT_CSP",    "Host", 4, [F("pos",0)], "EtherCAT CSP 周期同步位置", False),
-    (0x57, "ETHERCAT_CSV",    "Host", 4, [F("vel",0)], "EtherCAT CSV", False),
-    (0x58, "ETHERCAT_CST",    "Host", 4, [F("torque",0)], "EtherCAT CST", False),
-    (0x59, "PP",              "Host", 8, [F("pos",0), F("vel",32)], "轮廓位置", False),
+    (0x56, "ETHERCAT_CSP",    "Host", 4, [F("pos",0)], "CAN CSP 4B或8B(pos+vel_ff);首帧ACK 后续无ACK;20ms断流停机", False),
+    (0x57, "ETHERCAT_CSV",    "Host", 4, [F("vel",0)], "CAN CSV 4B或8B(vel+acc);首帧ACK 后续无ACK", False),
+    (0x58, "ETHERCAT_CST",    "Host", 4, [F("torque",0)], "CAN CST 4B或8B(torque+slope);首帧ACK 后续无ACK", False),
+    (0x59, "PP",              "Host", 8, [U8("flags",0), F("pos",8), U16("profile_rev",40), U8("seq",56)], "轮廓位置 单帧8B;速度/加减速/jerk由0x5F配置", False),
     (0x5A, "PV",              "Host", 8, [F("vel",0), F("acc",32)], "轮廓速度", False),
     (0x5B, "PT",              "Host", 8, [F("torque",0), F("slope",32)], "轮廓力矩", False),
     (0x5C, "ELECTRONIC_GEAR", "Host", 8, [I32("ratio_num",0), I32("ratio_den",32)], "电子齿轮", False),
     (0x5D, "ELECTRONIC_CAM",  "Host", 2, [U16("cam_table_id",0)], "电子凸轮", False),
+    (0x5F, "PROFILE_CONFIG",  "Host", 8, [U8("op",0), U8("field",8), U16("token",16), F("value",32)], "轮廓参数配置WRITE单帧8B;COMMIT/READ/STATUS/ABORT见协议文档", False),
 
     # ---- 特殊应用与测试 0x70~0x7B ----
     (0x70, "STEP_DIR",        "Host", 4, [U32("pulse_per_rev",0)], "脉冲方向", False),
@@ -98,7 +101,7 @@ CMDS = [
     (0x7B, "TEST_VEL_LOOP",   "Host", 8, [F("amp",0), F("freq",32)], "速度环测试", False),
 
     # ---- 多电机同步(预留) 0x80~0x82 ----
-    (0x80, "SYNC_FRAME",      "Host", 0, [], "周期同步帧 预留 回NACK(NOT_SUPPORTED)", False),
+    (0x80, "SYNC_FRAME",      "Host", 1, [U8("counter",0)], "周期同步 0或1B计数;广播ID=0;无ACK;缓存模式锁存", False),
     (0x81, "PRESET_CMD",      "Host", 0, [], "预存指令 预留 回NACK(NOT_SUPPORTED)", False),
     (0x82, "TRIGGER",         "Host", 0, [], "广播触发 预留 ID=0广播 回NACK(NOT_SUPPORTED)", False),
 
@@ -151,7 +154,7 @@ CMDS = [
      "读电机状态应答", False),
     (0xC2, "PHASE_CURRENT_ACK","Motor",8, [], "读相电流应答 多帧(12B): ia/ib/ic f32", True),
     (0xC3, "DQ_CURRENT_ACK",  "Motor",8, [F("id",0), F("iq",32)], "读DQ电流应答", False),
-    (0xC4, "BUS_INFO_ACK",    "Motor",8, [], "读母线信息应答 多帧(12B): vbus/ibus/power", True),
+    (0xC4, "BUS_INFO_ACK",    "Motor",8, [F("vbus",0), F("ibus",32)], "读母线信息应答8B单帧 上位机计算功率", False),
     (0xC5, "TEMP_ACK",        "Motor",8, [F("temp_fet",0), F("temp_motor",32)], "读温度应答", False),
     (0xC6, "POS_VEL_ACK",     "Motor",8, [F("pos",0), F("vel",32)], "读位置速度应答", False),
     (0xC7, "MULTITURN_ACK",   "Motor",8, [I32("multiturn",0), F("single",32)], "读多圈位置应答", False),

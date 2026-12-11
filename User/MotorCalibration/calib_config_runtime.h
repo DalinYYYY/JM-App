@@ -9,8 +9,8 @@
  *          未启用 USE_DEV_FLASH 的板：回退到 motor_profile.h 的 MOTOR_* 编译期值，
  *          行为与改造前完全一致（不支持运行期切换电机型号）。
  *
- * @note 线程模型：所有函数可安全在 ISR 上下文调用（仅读取全局 motor_info 单例）。
- *       电机参数在标定 start 时由上位机写入，标定过程中保持不变。
+ * @note 由标定执行路径调用，无阻塞操作；身份快照使用静态存储。
+ *       调用方须保证派生计算期间电气参数不被并发修改。
  */
 #ifndef __CALIB_CONFIG_RUNTIME_H__
 #define __CALIB_CONFIG_RUNTIME_H__
@@ -34,80 +34,245 @@ typedef struct
 	float pwm_freq_hz;    /* PWM载波频率(Hz) 死区电压派生用 */
 } calib_motor_ident_t;
 
-/* 获取当前电机身份快照（const 指针，全局单例，无需释放）。
+/**
+ * @brief 获取当前电机身份快照（const 指针，全局单例，无需释放）。
  * 启用 USE_DEV_FLASH: 从 motor_info_storage_get() 读取
- * 未启用: 从 MOTOR_* 宏构造的静态实例返回 */
+ * 未启用: 从 MOTOR_* 宏构造的静态实例返回
+ * @return : 内部电机身份快照指针，不得释放；再次调用可能刷新同一快照。
+ * @note 由标定执行路径使用，不保证多个并发调用的快照一致性。
+ */
 const calib_motor_ident_t *calib_motor_ident_get(void);
 
 /* ===================== 基础派生参数 ===================== */
-float calib_tau_s(void);                /* 时间常数 τ = Ld/R (秒) */
-bool  calib_is_low_r(void);             /* 低阻电机判断 R < 0.5Ω */
-float calib_test_current_a(void);       /* 标准测试电流 = min(peak×0.3, 1.5A) */
-float calib_test_current_actual_a(void); /* 实际测试电流(低阻电机提高至 peak×0.5) */
-float calib_deadtime_voltage_v(void);   /* 实测死区电压 = t_dt×f_pwm×Vbus (V) */
+/**
+ * @brief 计算当前电机 d 轴电气时间常数 Ld/R，单位 s。
+ * @return : 当前派生值，单位：s。
+ */
+float calib_tau_s(void);
+/**
+ * @brief 按 CALIB_LOW_R_THRESHOLD 判断是否采用低阻电机标定参数。
+ * @return : true=低阻电机；false=普通阻值电机。
+ */
+bool  calib_is_low_r(void);
+/**
+ * @brief 由峰值电流派生标准标定电流，并按电机阻值选择电流上限。
+ * @return : 当前派生值，单位：A。
+ */
+float calib_test_current_a(void);
+/**
+ * @brief 派生电压辨识使用的电流设计值；低阻电机采用更高比例。
+ * @return : 当前派生值，单位：A。
+ */
+float calib_test_current_actual_a(void);
+/**
+ * @brief 由死区时间、PWM 频率和母线电压估计每相死区压降。
+ * @return : 当前派生值，单位：V。
+ */
+float calib_deadtime_voltage_v(void);
 
 /* ===================== L2 R 辨识参数 ===================== */
-float   calib_cfg_l2_r_test_voltage_v(void);      /* 高档电压 V2 = I×R */
-float   calib_cfg_l2_r_test_voltage_lo_v(void);   /* 低档电压 V1 = max(V2×0.4, V_dt×2) */
-uint32_t calib_cfg_l2_r_test_ticks(void);         /* R 测试时间 tick = τ×750×10kHz */
-uint32_t calib_cfg_l2_r_sample_count(void);       /* 每档采样次数 = 500 */
+/**
+ * @brief 由设计测试电流和当前相电阻派生 R 辨识高档电压。
+ * @return : 当前派生值，单位：V。
+ */
+float   calib_cfg_l2_r_test_voltage_v(void);
+/**
+ * @brief 派生 R 辨识低档电压，并保留死区压降余量。
+ * @return : 当前派生值，单位：V。
+ */
+float   calib_cfg_l2_r_test_voltage_lo_v(void);
+/**
+ * @brief 按电气时间常数派生电阻测试等待拍数。
+ * @return : 当前派生值，单位：标定拍数，基准为 CALIB_TICKS_PER_SEC。
+ */
+uint32_t calib_cfg_l2_r_test_ticks(void);
+/**
+ * @brief 取得电阻辨识的采样次数配置。
+ * @return : 当前派生值，单位：采样次数。
+ */
+uint32_t calib_cfg_l2_r_sample_count(void);
 
 /* ===================== L2 Ld 辨识参数 ===================== */
-float   calib_cfg_l2_ld_test_voltage_v(void);     /* Ld 阶跃电压 = V_R×1.3 */
-uint32_t calib_cfg_l2_ld_test_ticks(void);        /* Ld 暂态窗口 = τ×3×10kHz */
-uint32_t calib_cfg_l2_ld_sample_count(void);      /* Ld 采样点数 = 30 */
-uint32_t calib_cfg_l2_ld_skip_ticks(void);        /* Ld 跳拍 = 2 */
+/**
+ * @brief 派生普通阻值电机 d 轴电感高频交流电压幅值。
+ * @return : 当前派生值，单位：V。
+ */
+float   calib_cfg_l2_ld_test_voltage_v(void);
+/**
+ * @brief 取得 d 轴电感辨识的采样次数配置。
+ * @return : 当前派生值，单位：采样次数。
+ */
+uint32_t calib_cfg_l2_ld_sample_count(void);
 
 /* ===================== L2 Lq 辨识参数 ===================== */
-float   calib_cfg_l2_lq_test_voltage_v(void);     /* Lq 阶跃电压 = V_R×1.3 */
-uint32_t calib_cfg_l2_lq_test_ticks(void);        /* Lq 暂态窗口 = τ×3×10kHz */
-uint32_t calib_cfg_l2_lq_sample_count(void);      /* Lq 采样点数 = 30 */
-uint32_t calib_cfg_l2_lq_skip_ticks(void);        /* Lq 跳拍 = 2 */
+/**
+ * @brief 派生普通阻值电机 q 轴电感高频交流电压幅值。
+ * @return : 当前派生值，单位：V。
+ */
+float   calib_cfg_l2_lq_test_voltage_v(void);
+/**
+ * @brief 取得 q 轴电感辨识的采样次数配置。
+ * @return : 当前派生值，单位：采样次数。
+ */
+uint32_t calib_cfg_l2_lq_sample_count(void);
 
 /* ===================== L2 flux 辨识参数 ===================== */
-float   calib_cfg_l2_flux_target_speed_clamped_rad_s(void); /* 目标转速(限幅) */
-float   calib_cfg_l2_flux_spin_voltage_v(void);             /* 稳速旋转电压 */
-uint32_t calib_cfg_l2_flux_spin_ticks(void);                /* 稳速时间 = 2s×10kHz */
-uint32_t calib_cfg_l2_flux_sample_count(void);              /* 稳态采样 = 200 */
+/**
+ * @brief 由最大转速派生磁链辨识的电机轴目标速度并限幅。
+ * @return : 当前派生值，单位：电机轴 rad/s。
+ */
+float   calib_cfg_l2_flux_target_speed_clamped_rad_s(void);
+/**
+ * @brief 取得磁链辨识的采样次数配置。
+ * @return : 当前派生值，单位：采样次数。
+ */
+uint32_t calib_cfg_l2_flux_sample_count(void);
 
 /* ===================== 交流注入法参数 ===================== */
-float   calib_cfg_ac_inject_freq_hz(void);        /* 注入频率 = 0.3/(2π×τ) */
-float   calib_cfg_ac_inject_amp_v(void);          /* 交流幅值 = I×R×0.5 */
-float   calib_cfg_ac_inject_dc_v(void);           /* 直流偏置 = I×R */
-uint32_t calib_cfg_ac_inject_warmup_ticks(void);  /* 预热 = τ×10×10kHz */
-uint32_t calib_cfg_ac_inject_total_ticks(void);   /* 采样总 tick = 5/freq×10kHz */
-uint32_t calib_cfg_ac_inject_sample_count(void);  /* 采样次数 = 200 */
+/**
+ * @brief 按 Ld/R 派生交流注入频率，并限制在 5 至 200 Hz。
+ * @return : 当前派生值，单位：Hz。
+ */
+float   calib_cfg_ac_inject_freq_hz(void);
+/**
+ * @brief 派生交流注入幅值，低阻电机保留有效电压下限。
+ * @return : 当前派生值，单位：V。
+ */
+float   calib_cfg_ac_inject_amp_v(void);
+/**
+ * @brief 派生交流注入的直流偏置，低阻电机保留死区余量。
+ * @return : 当前派生值，单位：V。
+ */
+float   calib_cfg_ac_inject_dc_v(void);
+/**
+ * @brief 按电气时间常数派生交流注入预热拍数。
+ * @return : 当前派生值，单位：标定拍数，基准为 CALIB_TICKS_PER_SEC。
+ */
+uint32_t calib_cfg_ac_inject_warmup_ticks(void);
+/**
+ * @brief 将交流注入采样窗口量化为近似整周期，抑制直流泄漏。
+ * @return : 当前派生值，单位：标定拍数，基准为 CALIB_TICKS_PER_SEC。
+ */
+uint32_t calib_cfg_ac_inject_total_ticks(void);
 
 /* ===================== L2 相序识别参数 ===================== */
-float   calib_cfg_l2_phase_seq_voltage_v(void);            /* 对齐电压 = I×R */
-uint32_t calib_cfg_l2_phase_seq_align_ticks(void);         /* 对齐等待 = 1s×10kHz */
-float   calib_cfg_l2_phase_seq_scan_target_rad(void);      /* 开环扫描目标 = 2×2π */
+/**
+ * @brief 取得含死区余量的相序扫描电压。
+ * @return : 当前派生值，单位：V。
+ */
+float   calib_cfg_l2_phase_seq_voltage_v(void);
+/**
+ * @brief 将相序对齐等待时间换算为标定拍数。
+ * @return : 当前派生值，单位：标定拍数，基准为 CALIB_TICKS_PER_SEC。
+ */
+uint32_t calib_cfg_l2_phase_seq_align_ticks(void);
+/**
+ * @brief 取得相序扫描需要累积的电角度 rad。
+ * @return : 当前派生值，单位：电角度 rad。
+ */
+float   calib_cfg_l2_phase_seq_scan_target_rad(void);
 
 /* ===================== L2 极对数辨识参数 ===================== */
-float   calib_cfg_l2_pole_pairs_voltage_v(void);           /* 锁定电压 = I×R */
-uint32_t calib_cfg_l2_pole_pairs_align_ticks(void);        /* 对齐等待 = 1s×10kHz */
-float   calib_cfg_l2_pole_pairs_dtheta_rad(void);          /* 每 tick 电角度增量 */
-float   calib_cfg_l2_pole_pairs_target_rad(void);          /* 扫描目标 = 8×2π */
+/**
+ * @brief 取得含死区余量的极对数扫描电压。
+ * @return : 当前派生值，单位：V。
+ */
+float   calib_cfg_l2_pole_pairs_voltage_v(void);
+/**
+ * @brief 将极对数对齐等待时间换算为标定拍数。
+ * @return : 当前派生值，单位：标定拍数，基准为 CALIB_TICKS_PER_SEC。
+ */
+uint32_t calib_cfg_l2_pole_pairs_align_ticks(void);
+/**
+ * @brief 取得极对数扫描每拍电角度增量 rad。
+ * @return : 当前派生值，单位：电角度 rad。
+ */
+float   calib_cfg_l2_pole_pairs_dtheta_rad(void);
+/**
+ * @brief 派生极对数扫描总电角度，覆盖配置要求的最低电周期数。
+ * @return : 当前派生值，单位：电角度 rad。
+ */
+float   calib_cfg_l2_pole_pairs_target_rad(void);
 
 /* ===================== L3 编码器校准参数 ===================== */
-float   calib_cfg_l3_align_voltage_v(void);       /* 对齐电压 = I×R */
-uint32_t calib_cfg_l3_align_ticks(void);          /* 对齐时间 = 2s×10kHz */
-uint32_t calib_cfg_l3_sample_count(void);         /* 零位采样次数 = 100 */
-float   calib_cfg_l3_dir_voltage_v(void);         /* 方向电压 = I×R×0.7 */
-uint32_t calib_cfg_l3_dir_ticks(void);            /* 方向测试时间 = 1s×10kHz */
+/**
+ * @brief 取得编码器零位对齐电压，含绕组电阻需求和死区余量。
+ * @return : 当前派生值，单位：V。
+ */
+float   calib_cfg_l3_align_voltage_v(void);
+/**
+ * @brief 将编码器零位对齐时间换算为标定拍数。
+ * @return : 当前派生值，单位：标定拍数，基准为 CALIB_TICKS_PER_SEC。
+ */
+uint32_t calib_cfg_l3_align_ticks(void);
+/**
+ * @brief 取得编码器零位采样次数配置。
+ * @return : 当前派生值，单位：采样次数。
+ */
+uint32_t calib_cfg_l3_sample_count(void);
+/**
+ * @brief 取得编码器方向辨识使用的 q 轴电压。
+ * @return : 当前派生值，单位：V。
+ */
+float   calib_cfg_l3_dir_voltage_v(void);
+/**
+ * @brief 将编码器方向辨识时间换算为标定拍数。
+ * @return : 当前派生值，单位：标定拍数，基准为 CALIB_TICKS_PER_SEC。
+ */
+uint32_t calib_cfg_l3_dir_ticks(void);
 
 /* ===================== L6 惯量辨识参数 ===================== */
-float calib_cfg_l6_inertia_test_current_a(void);   /* 测试电流 = clamp(peak×0.3, 0.3, 6A) */
-float calib_cfg_l6_inertia_speed_limit_rad_s(void); /* 加速目标转速 = clamp(max_speed×0.3, 5, 50) */
+/**
+ * @brief 按峰值电流比例派生惯量辨识电流，并限制在配置上下限内。
+ * @return : 当前派生值，单位：A。
+ */
+float calib_cfg_l6_inertia_test_current_a(void);
+/**
+ * @brief 派生惯量辨识电机轴转速阈值并限制在配置上下限内。
+ * @return : 当前派生值，单位：电机轴 rad/s。
+ */
+float calib_cfg_l6_inertia_speed_limit_rad_s(void);
 
 /* ===================== 标定结果合理性范围 ===================== */
-float calib_cfg_r_min_ohm(void);     /* R 下限 = max(R×0.2, 0.01) */
-float calib_cfg_r_max_ohm(void);     /* R 上限 = R×5 */
-float calib_cfg_ld_min_h(void);      /* Ld 下限 = Ld×0.2 */
-float calib_cfg_ld_max_h(void);      /* Ld 上限 = Ld×3 */
-float calib_cfg_lq_min_h(void);      /* Lq 下限 = Lq×0.2 */
-float calib_cfg_lq_max_h(void);      /* Lq 上限 = Lq×3 */
-float calib_cfg_flux_min_wb(void);   /* flux 下限 = flux×0.2 */
-float calib_cfg_flux_max_wb(void);   /* flux 上限 = flux×3 */
+/**
+ * @brief 取得相电阻标定下限，兼顾当前电机比例和绝对安全下限。
+ * @return : 当前派生值，单位：ohm。
+ */
+float calib_cfg_r_min_ohm(void);
+/**
+ * @brief 取得相电阻标定上限，单位 ohm。
+ * @return : 当前派生值，单位：ohm。
+ */
+float calib_cfg_r_max_ohm(void);
+/**
+ * @brief 取得 d 轴电感标定下限，单位 H。
+ * @return : 当前派生值，单位：H。
+ */
+float calib_cfg_ld_min_h(void);
+/**
+ * @brief 取得 d 轴电感标定上限，单位 H。
+ * @return : 当前派生值，单位：H。
+ */
+float calib_cfg_ld_max_h(void);
+/**
+ * @brief 取得 q 轴电感标定下限，单位 H。
+ * @return : 当前派生值，单位：H。
+ */
+float calib_cfg_lq_min_h(void);
+/**
+ * @brief 取得 q 轴电感标定上限，单位 H。
+ * @return : 当前派生值，单位：H。
+ */
+float calib_cfg_lq_max_h(void);
+/**
+ * @brief 取得磁链标定下限，单位 Wb。
+ * @return : 当前派生值，单位：Wb。
+ */
+float calib_cfg_flux_min_wb(void);
+/**
+ * @brief 取得磁链标定上限，单位 Wb。
+ * @return : 当前派生值，单位：Wb。
+ */
+float calib_cfg_flux_max_wb(void);
 
 #endif /* __CALIB_CONFIG_RUNTIME_H__ */

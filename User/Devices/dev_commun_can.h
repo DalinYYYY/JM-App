@@ -117,6 +117,7 @@ extern "C"
 		uint8_t ide;
 		uint8_t use_fd;          /* 板级配置(编译期) */
 		uint8_t use_fd_runtime;  /* 运行期模式(由 0xF3 命令切换, 默认0=经典) */
+		uint8_t tx_nonblocking;  /* 周期反馈置1时发送失败立即返回，不忙等Tx FIFO */
 		uint8_t started;
 		uint8_t can_uid[12];
 		uint8_t can_di56[7];

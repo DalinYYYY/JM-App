@@ -1,10 +1,16 @@
+/**
+ * @file motor_control.h
+ * @brief 控制模式分发和控制上下文初始化。
+ */
 #ifndef __MOTOR_CONTROL_H__
 #define __MOTOR_CONTROL_H__
 
 #include <stdint.h>
+#include <stdbool.h>
 #include "motor_param.h"
 #include "motor_pid_profile.h"
 #include "state_define.h"
+#include "motor_cyclic.h"
 #include "utils.h"
 
 /**
@@ -14,16 +20,36 @@
  */
 typedef struct
 {
-	float pos;
-	float vel;
-	float torque;
-	float id;
-	float iq;
-	float kp;
-	float kd;
-	float torque_ff;
-	float vel_ff;
+	float pos; /**< 输出轴目标位置 rad，相对设备零位。 */
+	float vel; /**< 输出轴目标速度 rad/s。 */
+	float torque; /**< 常规目标力矩 Nm；开环模式复用为 Uq(V)，占空比模式复用为无量纲目标。 */
+	float id; /**< d 轴电流目标 A；开环模式复用为 Ud(V)。 */
+	float iq; /**< q 轴电流目标 A。 */
+	float kp; /**< MIT 刚度 Nm/rad。 */
+	float kd; /**< MIT 阻尼 Nm/(rad/s)。 */
+	float torque_ff; /**< 输出轴力矩前馈 Nm。 */
+	float vel_ff; /**< 输出轴速度前馈 rad/s。 */
+	/* PP/PV/PT 专用命令参数；由协议在临界区一次性提交 */
+	float acc; /**< PP/PV 加速度限制，输出轴 rad/s^2。 */
+	float dec; /**< PP/PV 减速度限制，输出轴 rad/s^2。 */
+	float jerk; /**< PP S 曲线加加速度限制，输出轴 rad/s^3。 */
+	float pv_current_lim; /**< PV 运行期电流限制 A。 */
+	float pt_slope; /**< PT 力矩变化率 Nm/s。 */
+	float pt_current_lim; /**< PT 运行期电流限制 A。 */
+	float pt_vel_lim; /**< PT 输出轴速度限制 rad/s。 */
+	float jog_acc; /**< JOG 加速度限制，输出轴 rad/s^2。 */
+	float jog_dec; /**< JOG 减速度限制，输出轴 rad/s^2。 */
+	uint8_t pp_flags; /**< PP 相对位置/S 曲线等标志，位定义见 JM_PP_FLAG_*。 */
+	uint8_t pp_seq; /**< PP 指令序号，变化时重新规划轨迹。 */
+	uint8_t pv_curve; /**< PV 曲线选择，见 motor_pv_curve_e。 */
 } motor_cmd_t;
+
+typedef enum
+{
+	MOTOR_PV_CURVE_TRAPEZOID = 0,
+	MOTOR_PV_CURVE_QUADRATIC = 1, /* 预留 */
+} motor_pv_curve_e;
+
 
 /**
  * @brief 负载模拟 (0x60~0x67)
@@ -73,22 +99,23 @@ typedef struct
  */
 typedef struct
 {
-	float pos;
-	float vel;
-	float ia;
-	float ib;
-	float ic;
-	float id;
-	float iq;
-	float bus_voltage;
-	float temperature;
-	float torque;
+	float pos; /**< 输出轴反馈位置 rad，相对设备零位。 */
+	float vel; /**< 输出轴反馈速度 rad/s。 */
+	float ia; /**< U 相电流 A。 */
+	float ib; /**< V 相电流 A。 */
+	float ic; /**< W 相电流 A。 */
+	float id; /**< d 轴电流 A。 */
+	float iq; /**< q 轴电流 A。 */
+	float bus_voltage; /**< 母线电压 V。 */
+	float temperature; /**< 温度反馈缓存，单位 degC；有效性取决于采样接入。 */
+	float torque; /**< 由 iq、Kt、减速比及效率估算的输出轴力矩 Nm。 */
 	uint8_t gate_driver_fault; /*!< 栅极驱动器硬件故障(nFAULT): 1=故障, 0=正常; 无此硬件的板型恒 0 */
 
 	/* 编码器健康信息(motor_loop 每拍刷新, 供故障检测) */
 	float mech_angle_deg;      /*!< 单圈机械角度 ° [0,360) */
 	uint16_t enc_err_cnt;      /*!< 连续坏帧计数(CRC 失败累计, 有效帧清零) */
 	uint8_t enc_health;        /*!< 健康位图: bit0=位置无效 bit1=磁场过弱 bit2=磁场过强 */
+	bool position_valid;      /*!< 输出轴位置坐标已建立，可用于位置控制 */
 } motor_fb_t;
 
 /**
@@ -111,7 +138,7 @@ typedef enum
  * @brief 电机控制参考输出
  * @details 本模块的唯一对外输出。下游三环模块每个控制周期读取此结构，
  *          根据 ctrl_type 决定从哪一级环路开始级联计算。
- *          所有目标值在本模块内已完成物理限幅。
+ *          模式入口完成基础限幅，下游继续执行电流、速度及软限位保护。
  */
 typedef struct
 {
@@ -119,6 +146,8 @@ typedef struct
 	float pos;                 // 目标位置(rad)
 	float vel;                 // 目标速度(rad/s)
 	float accel;               // 参考加速度(rad/s²) 解析生成(PV斜坡/过渡导数/扫频)，速度环惯量前馈用
+	float current_lim;         // 可选运行期电流限幅(A)，0=电机峰值限幅
+	float speed_lim;           // 可选运行期限速(rad/s)，0=max_speed；与 vel 使用相同轴侧
 	float torque;              // 目标力矩(N·m)
 	float id;                  // 目标d轴电流(A)
 	float iq;                  // 目标q轴电流(A)
@@ -144,30 +173,42 @@ typedef enum
 	MOTOR_SWEEP_STATE_ABORTED
 } motor_sweep_state_e;
 
+#define MOTOR_SWEEP_MAX_POINTS 1024u
+
+typedef struct motor_sweep_point_s
+{
+	uint32_t phase_inc;
+	uint32_t freq_mhz;
+} motor_sweep_point_t;
+
 typedef struct
 {
-	uint8_t test_mode;
-	uint8_t sweep_mode;
-	uint8_t point_cfg;
-	uint8_t flags;
-	uint16_t f_start_x10;
-	uint16_t f_end_x10;
-	uint16_t amp_raw;
-	int16_t bias_raw;
-	uint16_t session_id;
+	uint8_t test_mode; /**< 测试对象编号，范围 0~6，决定参考入口和幅值单位。 */
+	uint8_t sweep_mode; /**< 0=线性频点，1=对数频点，2=1 Hz 步进。 */
+	uint8_t point_cfg; /**< 线性模式频点数/对数模式每 decade 点数。 */
+	uint8_t flags; /**< 预留字段，当前须为 0。 */
+	uint16_t f_start_x10; /**< 起始频率，单位 0.1 Hz。 */
+	uint16_t f_end_x10; /**< 结束频率，单位 0.1 Hz。 */
+	uint16_t amp_raw; /**< 协议幅值：模式 3~5 乘 0.01，其他模式乘 0.001。 */
+	int16_t bias_raw; /**< 协议有符号偏置，缩放规则同 amp_raw。 */
+	uint16_t session_id; /**< 与 TRACE 数据对应的会话编号。 */
 } motor_sweep_config_t;
 
-/**
- * @brief PV 速度轮廓运行时状态（斜坡发生器）
- * @details 斜坡输出与解析加速度同拍生成（accel=±rate 或 0），
- *          供速度环惯量前馈使用。模式进入时经 motor_profile_vel_reset
- *          复位，下次调用从实测速度无扰起步。
- */
+/* PP 模式内部轨迹状态，运行时实例化于 motor_ctrl_t。 */
 typedef struct
 {
-	float vel;      /* 当前斜坡输出(rad/s) */
-	uint8_t active; /* 模式激活标志：0=下次调用从 fb.vel 起步 */
-} motor_profile_vel_t;
+	uint8_t active; /**< 轨迹已初始化标志。 */
+	uint8_t seq; /**< 最近处理的 PP 指令序号。 */
+	uint8_t s_curve; /**< 是否启用 S 曲线。 */
+	float pos; /**< 本拍轨迹位置，输出轴 rad。 */
+	float vel; /**< 本拍轨迹速度，输出轴 rad/s。 */
+	float acc; /**< 本拍轨迹加速度，输出轴 rad/s^2。 */
+	float target; /**< 规划终点，输出轴 rad。 */
+	float vmax; /**< 速度上限，输出轴 rad/s。 */
+	float acc_l; /**< 加速度上限，输出轴 rad/s^2。 */
+	float dec_l; /**< 减速度上限，输出轴 rad/s^2。 */
+	float jerk_l; /**< 加加速度上限，输出轴 rad/s^3。 */
+} motor_pp_state_t;
 
 /**
  * @brief 电机控制核心
@@ -197,25 +238,23 @@ typedef struct
 	uint16_t sweep_trace_point;
 	uint32_t sweep_phase_acc;
 	uint32_t sweep_phase_inc;
-	uint32_t sweep_trace_phase_inc;
-	uint32_t sweep_trace_freq_mhz;
 	uint32_t sweep_state_ticks;
 	uint32_t sweep_settle_ticks;
 	uint32_t sweep_measure_ticks;
 	uint32_t sweep_total_ticks;
-	/* TRACE 采样率逐频点钳制范围: 低频点按 20*f 降到 min, 高频点封顶 start */
+	/* TRACE 采样率逐频点钳制范围: 低频点按 16*f 降到 min, 高频点封顶 start */
 	uint32_t sweep_trace_rate_min;
 	uint32_t sweep_trace_rate_start;
 	float sweep_amp;
 	float sweep_bias;
-	uint32_t sweep_phase_inc_table[1024];
-	uint32_t sweep_freq_mhz_table[1024];
+	const motor_sweep_point_t *sweep_points;
 
 	/* 负载模拟 (0x60~0x67): 指令参数 + 运行时状态内聚, 见 motor_load_sim_t */
 	motor_load_sim_t load_sim;
+	motor_pp_state_t pp;
+	motor_cyclic_rt_t cyclic; /* CSP/CSV/CST 周期同步运行态 */
+	uint32_t jog_keepalive_ticks; /* JOG 控制周期倒计数，失联自动减速停下 */
 
-	/* PV 速度轮廓斜坡状态（实例化，禁止文件级 static 运行态） */
-	motor_profile_vel_t profile_vel;
 } motor_ctrl_t;
 
 /**
@@ -234,13 +273,39 @@ void motor_ctrl_init(motor_ctrl_t *ctrl, motor_param_t *param, float dt);
  */
 void motor_ctrl_dispatch(motor_ctrl_t *ctrl);
 
-/* 扫频配置在通信线程调用，逐拍参考生成由 motor_ctrl_dispatch 调用。
- * trace_rate_min/start 为 TRACE 采样率逐频点钳制范围(协议层按测试对象确定)。 */
+/**
+ * @brief 扫频配置在通信线程调用，逐拍参考生成由 motor_ctrl_dispatch 调用。
+ * trace_rate_min/start 为 TRACE 采样率逐频点钳制范围(协议层按测试对象确定)。
+ * @param ctrl : 已初始化的控制上下文及有效 dt。
+ * @param cfg : 扫频协议配置，字段缩放见 motor_sweep_config_t。
+ * @param points : 本次 TRACE 会话提供的 MOTOR_SWEEP_MAX_POINTS 个频点。
+ * @param trace_rate_min : 逐频点 TRACE 采样率下限，单位 Hz。
+ * @param trace_rate_start : 会话起始 TRACE 采样率上限，单位 Hz。
+ * @param point_count : 输出实际频点数，须非空。
+ * @param duration_x100 : 输出预估总时长，单位 0.01 s，须非空。
+ * @return : 0=配置完成；-1=指针、频率、幅值、点数或总时长非法。
+ * @note 通信路径在进入扫频运行态前填写频点，TRACE 排空期间保留其值。
+ */
 int motor_sweep_configure(motor_ctrl_t *ctrl, const motor_sweep_config_t *cfg,
+                          motor_sweep_point_t *points,
                           uint32_t trace_rate_min, uint32_t trace_rate_start,
                           uint16_t *point_count, uint32_t *duration_x100);
+/**
+ * @brief 终止当前扫频，复位扫频采样和状态标志。
+ * @param ctrl : 扫频控制上下文；NULL 时无操作。
+ */
 void motor_sweep_abort(motor_ctrl_t *ctrl);
+/**
+ * @brief 查询是否处于扫频稳定段或测量段。
+ * @param ctrl : 扫频控制上下文；NULL 返回 0。
+ * @return : 1=扫频仍在执行，0=其他状态。
+ */
 int motor_sweep_is_active(const motor_ctrl_t *ctrl);
+/**
+ * @brief 查询扫频是否已完成或被中止。
+ * @param ctrl : 扫频控制上下文；NULL 返回 0。
+ * @return : 1=DONE 或 ABORTED；0=尚未结束或上下文为空。
+ */
 int motor_sweep_is_complete(const motor_ctrl_t *ctrl);
 
 #endif /* __MOTOR_CONTROL_H__ */

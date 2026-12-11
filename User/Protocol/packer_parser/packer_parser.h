@@ -60,10 +60,39 @@ extern "C"
 	} upacker_inst;
 	typedef upacker_inst *upacker_inst_t;
 
-	// 函数声明
+	/**
+	 * @brief 初始化解包状态；动态缓冲模式下同时申请数据区。
+	 *
+	 * 函数声明
+	 * @param packer : 解析器实例；NULL 返回失败。
+	 * @param size : 动态模式数据区申请字节数；静态模式不使用。
+	 * @return : 0=成功；-1=实例无效、长度无效或动态申请失败。
+	 */
 	int upacker_init(upacker_inst_t packer, uint16_t size);
+	/** @brief 接收流中断后丢弃半帧，保留缓冲与收发回调。 */
+	void upacker_reset_rx(upacker_inst_t packer);
+	/**
+	 * @brief 绑定完整数据区接收回调与完整帧发送回调。
+	 * @param packer : 解析器实例，调用方保证非空。
+	 * @param cb : 整帧解码成功回调，收到 CMD+DATA；可为 NULL。
+	 * @param send : 完整编码帧发送回调；未绑定时无法发送。
+	 */
 	void upacker_set_cb(upacker_inst_t packer, PACKER_CB cb, PACKER_CB send);
+	/**
+	 * @brief 将 CMD 和数据区封装为完整串口帧并同步调用发送回调。
+	 * @param packer : 解析器实例。
+	 * @param buff : CMD+DATA 数据区；size 非零时必须非空。
+	 * @param size : 数据区字节数，不得超过 MAX_PACK_SIZE。
+	 * @note 共享静态发送缓冲，不可重入；发送回调须在缓冲被复用前消费或复制数据。
+	 */
 	void upacker_pack(upacker_inst_t packer, uint8_t *buff, uint16_t size);
+	/**
+	 * @brief 逐字节解包，完整帧校验成功时同步调用接收回调。
+	 * @param packer : 已初始化的解析器实例。
+	 * @param buff : 本批收到的原始字节。
+	 * @param size : 本批字节数，可跨多次调用完成一帧。
+	 * @note 接收回调在本调用上下文同步执行；同一实例的 feed 调用须串行。
+	 */
 	void upacker_unpack(upacker_inst_t packer, uint8_t *buff, uint16_t size);
 
 #ifdef __cplusplus

@@ -41,10 +41,11 @@ for _stream in (sys.stdout, sys.stderr):
 PARAM_AREA_SIZE = 1024
 MAX_BLOCK_COUNT = 6
 HEADER_SIZE = 64
-TAIL_RESERVED_SIZE = 256  # FaultParam 块取消后 0x0400~0x04FF 预留
+TAIL_RESERVED_OFFSET = 0x0380  # AdvancedAlgoParam ends at 0x0300 + 128
+TAIL_RESERVED_SIZE = PARAM_AREA_SIZE - TAIL_RESERVED_OFFSET
 
 # Category -> (结构体类型名, 成员名, 块大小B, 块偏移)
-# 块偏移/块大小必须让自然累加 = 1024：64+64+128+64+320+128+256 = 1024
+# 头部 + 六块 + 尾部 = 1024：64+64+128+64+320+128+128+128
 CATEGORY_MAP = {
     'SystemParam':       ('SystemParam_t',       'system',       64,  0x0040),
     'MotorCalibParam':  ('MotorCalibParam_t',  'motor_calib', 128, 0x0080),
@@ -107,6 +108,8 @@ TYPE_CODE = {
 # ----------------------------------------------------------------------------
 def format_float(val_str):
     """格式化浮点字面量，整数值补 .0f，其余补 f（兼容科学计数法）"""
+    if 'e' in val_str.lower():
+        return f'{val_str}f'
     num_val = float(val_str)
     if num_val.is_integer():
         return f'{int(num_val)}.0f'
@@ -407,9 +410,10 @@ def generate_h(params, grouped, layout, output_h, module_name, config_type):
         struct_name, member_name, block_size, block_offset = CATEGORY_MAP[cat]
         L.append(f'        {struct_name:<20} {member_name:<14}; /* 0x{block_offset:04X}  {block_size}B  {CATEGORY_COMMENTS[cat]} */')
     if TAIL_RESERVED_SIZE > 0:
-        L.append(f'        uint8_t reserved[{TAIL_RESERVED_SIZE}];            /* 0x0340  {TAIL_RESERVED_SIZE}B  末尾预留 */')
+        L.append(f'        uint8_t reserved[{TAIL_RESERVED_SIZE}];            /* 0x{TAIL_RESERVED_OFFSET:04X}  {TAIL_RESERVED_SIZE}B  末尾预留 */')
     L.append(f'    }} blocks;')
     L.append(f'}} {config_type};  /* {PARAM_AREA_SIZE}B */')
+    L.append(f'typedef char {module_name}_area_size_check[(sizeof({config_type}) == PARAM_AREA_SIZE) ? 1 : -1];')
     L.append('')
 
     # Parameter ID macros: keep call sites off hard-coded CSV indexes.
@@ -715,6 +719,9 @@ def build_dispatch_h_lines(params, module_name, config_type):
     L.append(f'int {module_name}_dispatch_write(uint16_t pid, {config_type} *cfg, '
              f'const uint8_t in8[8], uint8_t len);')
     L.append('')
+    L.append('/** @brief 检查写权限、长度及范围，不修改配置；用于批量写入预检。 */')
+    L.append(f'int {module_name}_check_write(uint16_t pid, const uint8_t in8[8], uint8_t len);')
+    L.append('')
     L.append('/* Generic typed accessors for internal code paths. No field-level get/set API is generated. */')
     L.append(f'int {module_name}_param_size(uint16_t pid, uint8_t *size);')
     L.append('')
@@ -800,7 +807,7 @@ def build_dispatch_c_lines(params, module_name, config_type):
 # 主流程
 # ----------------------------------------------------------------------------
 def build_dispatch_c_lines(params, module_name, config_type):
-    """Build table-driven dispatch code. This overrides the legacy switch generator above."""
+    """Specialize private dispatch metadata to the schema, keeping the wire/storage layout."""
     L = []
     prefix = module_name.upper()
     max_pid = max(int(p['Index']) for p in params)
@@ -809,6 +816,11 @@ def build_dispatch_c_lines(params, module_name, config_type):
         pid_to_idx[int(p['Index'])] = idx
 
     type_suffix = {0: 'U8', 1: 'I8', 2: 'U16', 3: 'I16', 4: 'U32', 5: 'I32', 6: 'F32', 7: 'STR', 8: 'U64'}
+    used_types = {TYPE_CODE.get(p['DataType'], 6) for p in params}
+    sizes = {SCALAR_TYPES.get(p['DataType'], 4) for p in params}
+    fixed_size = next(iter(sizes)) if len(sizes) == 1 else None
+    size_expr = f'{fixed_size}u' if fixed_size is not None else 'desc->size'
+    needs_range_flag = any(not has_range_check(p) for p in params)
 
     L.append('/******************************************************************************')
     L.append(' * Table-driven param_id dispatch. Field-level get/set functions are not generated.')
@@ -821,7 +833,8 @@ def build_dispatch_c_lines(params, module_name, config_type):
     L.append('')
     L.append('typedef union')
     L.append('{')
-    L.append('    uint64_t u64;')
+    if 8 in used_types:
+        L.append('    uint64_t u64;')
     L.append('    uint32_t u32;')
     L.append('    int32_t i32;')
     L.append('    float f32;')
@@ -829,12 +842,13 @@ def build_dispatch_c_lines(params, module_name, config_type):
     L.append('')
     L.append('typedef struct')
     L.append('{')
-    L.append('    uint16_t pid;')
     L.append('    uint16_t offset;')
     L.append('    uint8_t type;')
     L.append('    uint8_t access;')
-    L.append('    uint8_t size;')
-    L.append('    uint8_t flags;')
+    if fixed_size is None:
+        L.append('    uint8_t size;')
+    if needs_range_flag:
+        L.append('    uint8_t flags;')
     L.append('    motor_info_word_t min;')
     L.append('    motor_info_word_t max;')
     L.append('} motor_info_param_desc_t;')
@@ -858,13 +872,15 @@ def build_dispatch_c_lines(params, module_name, config_type):
         tcode = TYPE_CODE.get(dt, 6)
         size = SCALAR_TYPES.get(dt, 4)
         L.append(f'    /* {p["VariableName"]} */')
-        L.append(
-            f'    {{ {int(p["Index"])}u, (uint16_t){field_offset_expr(config_type, p)}, '
-            f'{prefix}_TYPE_{type_suffix[tcode]}, '
-            f'{"MOTOR_INFO_ACCESS_RO" if is_readonly(p) else "MOTOR_INFO_ACCESS_RW"}, '
-            f'{size}u, {"MOTOR_INFO_DESC_HAS_RANGE" if has_range_check(p) else "0u"}, '
-            f'{desc_value_initializer(dt, p["Min"])}, {desc_value_initializer(dt, p["Max"])} }},'
-        )
+        fields = [f'(uint16_t){field_offset_expr(config_type, p)}',
+                  f'{prefix}_TYPE_{type_suffix[tcode]}',
+                  'MOTOR_INFO_ACCESS_RO' if is_readonly(p) else 'MOTOR_INFO_ACCESS_RW']
+        if fixed_size is None:
+            fields.append(f'{size}u')
+        if needs_range_flag:
+            fields.append('MOTOR_INFO_DESC_HAS_RANGE' if has_range_check(p) else '0u')
+        fields += [desc_value_initializer(dt, p['Min']), desc_value_initializer(dt, p['Max'])]
+        L.append('    { ' + ', '.join(fields) + ' },')
     L.append('};')
     L.append('')
     L.append('static const motor_info_param_desc_t *motor_info_find_desc(uint16_t pid)')
@@ -879,18 +895,24 @@ def build_dispatch_c_lines(params, module_name, config_type):
     L.append('')
     L.append('static int motor_info_raw_in_range(const motor_info_param_desc_t *desc, const uint8_t *raw)')
     L.append('{')
-    L.append('    if ((desc->flags & MOTOR_INFO_DESC_HAS_RANGE) == 0u)')
-    L.append('        return 1;')
+    if needs_range_flag:
+        L.append('    if ((desc->flags & MOTOR_INFO_DESC_HAS_RANGE) == 0u)')
+        L.append('        return 1;')
     L.append('    switch (desc->type)')
     L.append('    {')
-    L.append(f'    case {prefix}_TYPE_U8: {{ uint8_t v; memcpy(&v, raw, sizeof(v)); return (v >= (uint8_t)desc->min.u32 && v <= (uint8_t)desc->max.u32); }}')
-    L.append(f'    case {prefix}_TYPE_I8: {{ int8_t v; memcpy(&v, raw, sizeof(v)); return (v >= (int8_t)desc->min.i32 && v <= (int8_t)desc->max.i32); }}')
-    L.append(f'    case {prefix}_TYPE_U16: {{ uint16_t v; memcpy(&v, raw, sizeof(v)); return (v >= (uint16_t)desc->min.u32 && v <= (uint16_t)desc->max.u32); }}')
-    L.append(f'    case {prefix}_TYPE_I16: {{ int16_t v; memcpy(&v, raw, sizeof(v)); return (v >= (int16_t)desc->min.i32 && v <= (int16_t)desc->max.i32); }}')
-    L.append(f'    case {prefix}_TYPE_U32: {{ uint32_t v; memcpy(&v, raw, sizeof(v)); return (v >= desc->min.u32 && v <= desc->max.u32); }}')
-    L.append(f'    case {prefix}_TYPE_I32: {{ int32_t v; memcpy(&v, raw, sizeof(v)); return (v >= desc->min.i32 && v <= desc->max.i32); }}')
-    L.append(f'    case {prefix}_TYPE_F32: {{ float v; memcpy(&v, raw, sizeof(v)); return (v >= desc->min.f32 && v <= desc->max.f32); }}')
-    L.append(f'    case {prefix}_TYPE_U64: {{ uint64_t v; memcpy(&v, raw, sizeof(v)); return (v >= desc->min.u64 && v <= desc->max.u64); }}')
+    range_cases = {
+        0: 'uint8_t v; memcpy(&v, raw, sizeof(v)); return (v >= (uint8_t)desc->min.u32 && v <= (uint8_t)desc->max.u32);',
+        1: 'int8_t v; memcpy(&v, raw, sizeof(v)); return (v >= (int8_t)desc->min.i32 && v <= (int8_t)desc->max.i32);',
+        2: 'uint16_t v; memcpy(&v, raw, sizeof(v)); return (v >= (uint16_t)desc->min.u32 && v <= (uint16_t)desc->max.u32);',
+        3: 'int16_t v; memcpy(&v, raw, sizeof(v)); return (v >= (int16_t)desc->min.i32 && v <= (int16_t)desc->max.i32);',
+        4: 'uint32_t v; memcpy(&v, raw, sizeof(v)); return (v >= desc->min.u32 && v <= desc->max.u32);',
+        5: 'int32_t v; memcpy(&v, raw, sizeof(v)); return (v >= desc->min.i32 && v <= desc->max.i32);',
+        6: 'float v; memcpy(&v, raw, sizeof(v)); return (v >= desc->min.f32 && v <= desc->max.f32);',
+        8: 'uint64_t v; memcpy(&v, raw, sizeof(v)); return (v >= desc->min.u64 && v <= desc->max.u64);',
+    }
+    for tcode in sorted(used_types):
+        if tcode in range_cases:
+            L.append(f'    case {prefix}_TYPE_{type_suffix[tcode]}: {{ {range_cases[tcode]} }}')
     L.append('    default:')
     L.append('        return 0;')
     L.append('    }')
@@ -905,26 +927,36 @@ def build_dispatch_c_lines(params, module_name, config_type):
     L.append(f'        return {DISPATCH_E_BAD_ID};')
     L.append('    out8[0] = out8[1] = out8[2] = out8[3] = 0;')
     L.append('    out8[4] = out8[5] = out8[6] = out8[7] = 0;')
-    L.append('    memcpy(out8, &cfg->raw[desc->offset], desc->size);')
+    L.append(f'    memcpy(out8, &cfg->raw[desc->offset], {size_expr});')
     L.append('    *out_type = desc->type;')
-    L.append('    *out_len = desc->size;')
+    L.append(f'    *out_len = {size_expr};')
     L.append(f'    return {DISPATCH_OK};')
     L.append('}')
     L.append('')
-    L.append(f'int {module_name}_dispatch_write(uint16_t pid, {config_type} *cfg, const uint8_t in8[8], uint8_t len)')
+    L.append(f'int {module_name}_check_write(uint16_t pid, const uint8_t in8[8], uint8_t len)')
     L.append('{')
-    L.append('    if (cfg == NULL || in8 == NULL)')
+    L.append('    if (in8 == NULL)')
     L.append(f'        return {DISPATCH_E_BAD_ID};')
     L.append('    const motor_info_param_desc_t *desc = motor_info_find_desc(pid);')
     L.append('    if (desc == NULL)')
     L.append(f'        return {DISPATCH_E_BAD_ID};')
     L.append('    if (desc->access == MOTOR_INFO_ACCESS_RO)')
     L.append(f'        return {DISPATCH_E_RO};')
-    L.append('    if (len < desc->size)')
+    L.append(f'    if (len < {size_expr})')
     L.append(f'        return {DISPATCH_E_BOUNDS};')
     L.append('    if (!motor_info_raw_in_range(desc, in8))')
     L.append(f'        return {DISPATCH_E_BOUNDS};')
-    L.append('    memcpy(&cfg->raw[desc->offset], in8, desc->size);')
+    L.append(f'    return {DISPATCH_OK};')
+    L.append('}')
+    L.append('')
+    L.append(f'int {module_name}_dispatch_write(uint16_t pid, {config_type} *cfg, const uint8_t in8[8], uint8_t len)')
+    L.append('{')
+    L.append('    if (cfg == NULL)')
+    L.append(f'        return {DISPATCH_E_BAD_ID};')
+    L.append(f'    int rc = {module_name}_check_write(pid, in8, len);')
+    L.append(f'    if (rc != {DISPATCH_OK}) return rc;')
+    L.append('    const motor_info_param_desc_t *desc = motor_info_find_desc(pid);')
+    L.append(f'    memcpy(&cfg->raw[desc->offset], in8, {size_expr});')
     L.append(f'    return {DISPATCH_OK};')
     L.append('}')
     L.append('')
@@ -935,7 +967,7 @@ def build_dispatch_c_lines(params, module_name, config_type):
     L.append('    const motor_info_param_desc_t *desc = motor_info_find_desc(pid);')
     L.append('    if (desc == NULL)')
     L.append(f'        return {DISPATCH_E_BAD_ID};')
-    L.append('    *size = desc->size;')
+    L.append(f'    *size = {size_expr};')
     L.append(f'    return {DISPATCH_OK};')
     L.append('}')
     L.append('')

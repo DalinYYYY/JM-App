@@ -16,6 +16,7 @@
  * @note        本文件遵循《嵌入式C代码规范V1.0》开发
  */
 #include "drv_tim.h"
+#include "drv_tim_pwm.h"
 
 #if defined(USE_TIM_PWM_DRIVER) || defined(USE_TIM_ENCODER_DRIVER)
 #define USE_TIM_DRIVER
@@ -282,6 +283,42 @@ int drv_pwm_set_dutycycle(timNumber_e tim, timChannel_e channel, uint32_t duty)
 	/* 直接改写CCR寄存器，热路径不触发HAL重配置 */
 	__HAL_TIM_SET_COMPARE(handle, get_tim_channel(channel), duty);
 
+	return DRV_EOK;
+}
+
+int drv_pwm_set_3dutycycle(timNumber_e tim,
+                          timChannel_e phase_u, uint32_t duty_u,
+                          timChannel_e phase_v, uint32_t duty_v,
+                          timChannel_e phase_w, uint32_t duty_w)
+{
+	TIM_HandleTypeDef *handle = get_tim_handle(tim);
+	uint32_t primask;
+	uint32_t update_disabled;
+	uint32_t channel_u, channel_v, channel_w;
+	if (handle == NULL || handle->Instance == NULL ||
+	    (uint32_t)phase_u >= TIM_CH_ALL || (uint32_t)phase_v >= TIM_CH_ALL ||
+	    (uint32_t)phase_w >= TIM_CH_ALL || phase_u == phase_v ||
+	    phase_u == phase_w || phase_v == phase_w)
+		return DRV_ERROR;
+	/* HAL 宏会多次求值通道参数；映射在临界区外各做一次。 */
+	channel_u = get_tim_channel(phase_u);
+	channel_v = get_tim_channel(phase_v);
+	channel_w = get_tim_channel(phase_w);
+
+	/* PRIMASK 只防止软件写者互相穿插，不能阻止硬件 UEV。
+	 * UDIS 在三次 preload 写入期间禁止影子寄存器更新，保证三相同拍生效。
+	 * 不发 UG：UG 会重置中心对齐计数器并移动 ADC 的采样时刻。 */
+	primask = __get_PRIMASK();
+	__disable_irq();
+	update_disabled = handle->Instance->CR1 & TIM_CR1_UDIS;
+	SET_BIT(handle->Instance->CR1, TIM_CR1_UDIS);
+	__HAL_TIM_SET_COMPARE(handle, channel_u, duty_u);
+	__HAL_TIM_SET_COMPARE(handle, channel_v, duty_v);
+	__HAL_TIM_SET_COMPARE(handle, channel_w, duty_w);
+	__DMB();
+	if (update_disabled == 0u)
+		CLEAR_BIT(handle->Instance->CR1, TIM_CR1_UDIS);
+	__set_PRIMASK(primask);
 	return DRV_EOK;
 }
 

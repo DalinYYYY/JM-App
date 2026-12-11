@@ -1,0 +1,2 @@
+user_script: .eide/pyocd_gdb_ready.py
+load.post_reset: sysresetreq

@@ -41,51 +41,38 @@
 #define FDET_NTC_DEBOUNCE_MS 100u
 #define FDET_NTC_BAD_CONFIRM ((uint32_t)(FDET_NTC_DEBOUNCE_MS / THREAD_DELAY_PERIOD))
 
+/** @brief 取故障判据使用的浮点绝对值。 */
 static float fdet_absf(float v)
 {
 	return (v < 0.0f) ? -v : v;
 }
 
 #if defined(USE_DEV_POWER_MONITOR) && FAULT_DET_EN_THERMAL
-/* NTC 通道采样有效性检查: raw 越界持续 100ms 判异常
- * 返回: 1=通道健康或未配置(不检测), 0=采样异常(温度判据须跳过) */
+/**
+ * @brief NTC 通道采样有效性检查: raw 越界持续 100ms 判异常
+ * 返回: 1=采样健康, 0=采样异常或确认中(温度判据须跳过)
+ */
 static uint8_t fdet_ntc_check(pm_channel_type_e ch, uint16_t code,
-                              uint8_t *bad_cycles, float temp)
+                              uint8_t *bad_cycles)
 {
-	/* 检查故障是否使能 */
-	if (!fault_mgr_is_enabled(code))
+	uint32_t raw = dev_power_monitor.get_channel_raw(&dev_power_monitor, ch);
+	if (raw < FDET_NTC_RAW_MIN || raw > FDET_NTC_RAW_MAX)
 	{
-		*bad_cycles = 0u;
-		fault_mgr_internal_clear(code);
-		return 1u;
-	}
-
-	if (temp != 0.0f && dev_power_monitor_has_channel(ch))
-	{
-		uint32_t raw = dev_power_monitor.get_channel_raw(&dev_power_monitor, ch);
-		if (raw < FDET_NTC_RAW_MIN || raw > FDET_NTC_RAW_MAX)
+		if (*bad_cycles < 0xFFu)
+			(*bad_cycles)++;
+		if (*bad_cycles >= FDET_NTC_BAD_CONFIRM)
 		{
-			if (*bad_cycles < 0xFFu)
-				(*bad_cycles)++;
-			if (*bad_cycles >= FDET_NTC_BAD_CONFIRM)
-			{
-				fault_mgr_internal_set(code, (float)raw);
-				return 0u;
-			}
-			return 1u; /* 消抖期: 温度值暂不可信但未确认, 先跳过判据 */
+			fault_mgr_internal_set(code, (float)raw);
 		}
-		*bad_cycles = 0u;
-		fault_mgr_internal_clear(code);
+		return 0u;
 	}
-	else
-	{
-		*bad_cycles = 0u;
-		fault_mgr_internal_clear(code);
-	}
+	*bad_cycles = 0u;
+	fault_mgr_internal_clear(code);
 	return 1u;
 }
 #endif /* USE_DEV_POWER_MONITOR && FAULT_DET_EN_THERMAL */
 
+/** @brief 在线程节拍执行温度、持续过流和堵转等慢速检测。 */
 void fault_detect_slow(fault_mgr_t *fm)
 {
 	const fault_cfg_t *cfg = &fm->cfg;
@@ -96,100 +83,47 @@ void fault_detect_slow(fault_mgr_t *fm)
 #if FAULT_DET_EN_THERMAL
 	const float temp_fet = st->thermal.temp_fet;
 	const float temp_motor = st->thermal.temp_motor;
-	uint8_t fet_sample_ok = 1u, motor_sample_ok = 1u;
+	uint8_t fet_sample_ok = 0u, motor_sample_ok = 0u;
 
-	/* ---- 0x3205/0x4205 NTC 采样异常(先于温度判据; 占位通道 temp=0 跳过) ---- */
+	/* ---- 0x3205/0x4205 NTC 采样异常(先于温度判据; 未接传感器不检测) ---- */
 #if defined(USE_DEV_POWER_MONITOR)
-	fet_sample_ok = fdet_ntc_check(PM_CH_TEMP_DRIVER, FAULT_FET_TEMP_SAMPLE,
-	                               &fm->ntc_fet_bad_cycles, temp_fet);
-	motor_sample_ok = fdet_ntc_check(PM_CH_TEMP_MOTOR, FAULT_MOTOR_TEMP_SAMPLE,
-	                                 &fm->ntc_motor_bad_cycles, temp_motor);
+	if (dev_power_monitor_has_temp_sensor(PM_CH_TEMP_DRIVER))
+		fet_sample_ok = fdet_ntc_check(PM_CH_TEMP_DRIVER, FAULT_FET_TEMP_SAMPLE,
+		                               &fm->ntc_fet_bad_cycles);
+	if (dev_power_monitor_has_temp_sensor(PM_CH_TEMP_MOTOR))
+		motor_sample_ok = fdet_ntc_check(PM_CH_TEMP_MOTOR, FAULT_MOTOR_TEMP_SAMPLE,
+		                                 &fm->ntc_motor_bad_cycles);
 #endif /* USE_DEV_POWER_MONITOR */
 
-	/* ---- 驱动器温度两级: 0x3303 预警 / 0x3201 过温降功率 ---- */
+	/* ---- 驱动器温度两级: 0x3303 预警 / 0x3201 过温上报 ---- */
 	if (fet_sample_ok != 0u)
 	{
-		/* 0x3201 驱动器过温 */
-		if (fault_mgr_is_enabled(FAULT_FET_OVER_TEMP))
-		{
-			if (temp_fet > cfg->temp_fet_over_d)
-				fault_mgr_internal_set(FAULT_FET_OVER_TEMP, temp_fet);
-			else
-				fault_mgr_internal_clear(FAULT_FET_OVER_TEMP);
-		}
-		else
-		{
-			fault_mgr_internal_clear(FAULT_FET_OVER_TEMP);
-		}
-
-		/* 0x3303 驱动器温度预警 */
-		if (fault_mgr_is_enabled(FAULT_FET_TEMP_WARN))
-		{
-			if (temp_fet > (cfg->temp_fet_over_d - cfg->temp_warn_offset_d))
-				fault_mgr_internal_set(FAULT_FET_TEMP_WARN, temp_fet);
-			else
-				fault_mgr_internal_clear(FAULT_FET_TEMP_WARN);
-		}
-		else
-		{
-			fault_mgr_internal_clear(FAULT_FET_TEMP_WARN);
-		}
-
-		/* ---- 0x3202 驱动器低温(DENY 禁止运行, 预热后解除) ---- */
-		if (fault_mgr_is_enabled(FAULT_FET_UNDER_TEMP))
-		{
-			if (temp_fet < cfg->temp_under_d)
-				fault_mgr_internal_set(FAULT_FET_UNDER_TEMP, temp_fet);
-			else
-				fault_mgr_internal_clear(FAULT_FET_UNDER_TEMP);
-		}
-		else
-		{
-			fault_mgr_internal_clear(FAULT_FET_UNDER_TEMP);
-		}
+		const float warn = cfg->temp_fet_over_d - cfg->temp_warn_offset_d;
+		/* 0x3201 过温上报：冷却越过恢复线才解除，区间内保持活动。 */
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_FET_OVER_TEMP,
+			temp_fet > cfg->temp_fet_over_d,
+			temp_fet < cfg->temp_fet_over_d - FAULT_TEMP_HYST_D, temp_fet);
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_FET_TEMP_WARN,
+			temp_fet > warn, temp_fet < warn - FAULT_TEMP_WARN_HYST_D, temp_fet);
+		/* 0x3202 低温禁止运行：预热越过恢复线才允许使能。 */
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_FET_UNDER_TEMP,
+			temp_fet < cfg->temp_under_d,
+			temp_fet > cfg->temp_under_d + FAULT_TEMP_UNDER_HYST_D, temp_fet);
 	}
 
-	/* ---- 电机温度三级: 0x4302 预警 / 0x4204 绕组过热降功率 / 0x4101 熔断 ---- */
+	/* ---- 绕组三级: 0x4302 预警 / 0x4204 过热上报 / 0x4101 故障渐停 ---- */
 	if (motor_sample_ok != 0u)
 	{
-		/* 0x4101 电机熔断级过温 */
-		if (fault_mgr_is_enabled(FAULT_MOTOR_OVER_TEMP))
-		{
-			if (temp_motor > cfg->temp_motor_over_d)
-				fault_mgr_internal_set(FAULT_MOTOR_OVER_TEMP, temp_motor);
-			else
-				fault_mgr_internal_clear(FAULT_MOTOR_OVER_TEMP);
-		}
-		else
-		{
-			fault_mgr_internal_clear(FAULT_MOTOR_OVER_TEMP);
-		}
-
-		/* 0x4204 绕组过热 */
-		if (fault_mgr_is_enabled(FAULT_WINDING_HOT))
-		{
-			if (temp_motor > cfg->temp_motor_hot_d)
-				fault_mgr_internal_set(FAULT_WINDING_HOT, temp_motor);
-			else
-				fault_mgr_internal_clear(FAULT_WINDING_HOT);
-		}
-		else
-		{
-			fault_mgr_internal_clear(FAULT_WINDING_HOT);
-		}
-
-		/* 0x4302 电机温度预警 */
-		if (fault_mgr_is_enabled(FAULT_MOTOR_TEMP_WARN))
-		{
-			if (temp_motor > (cfg->temp_motor_hot_d - cfg->temp_warn_offset_d))
-				fault_mgr_internal_set(FAULT_MOTOR_TEMP_WARN, temp_motor);
-			else
-				fault_mgr_internal_clear(FAULT_MOTOR_TEMP_WARN);
-		}
-		else
-		{
-			fault_mgr_internal_clear(FAULT_MOTOR_TEMP_WARN);
-		}
+		const float warn = cfg->temp_motor_hot_d - cfg->temp_warn_offset_d;
+		/* 0x4101 保持 STOP_RAMP 锁存：冷却后仍需停机完成并人工清障。 */
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_MOTOR_OVER_TEMP,
+			temp_motor > cfg->temp_motor_over_d,
+			temp_motor < cfg->temp_motor_over_d - FAULT_TEMP_HYST_D, temp_motor);
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_WINDING_HOT,
+			temp_motor > cfg->temp_motor_hot_d,
+			temp_motor < cfg->temp_motor_hot_d - FAULT_TEMP_HYST_D, temp_motor);
+		fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_MOTOR_TEMP_WARN,
+			temp_motor > warn, temp_motor < warn - FAULT_TEMP_WARN_HYST_D, temp_motor);
 	}
 #endif /* FAULT_DET_EN_THERMAL */
 
@@ -217,15 +151,16 @@ void fault_detect_slow(fault_mgr_t *fm)
 			{
 				if (fm->ibus_cont_cycles < 0xFFFFFFFFu)
 					fm->ibus_cont_cycles++;
-				/* 拍数 = 时长(s) / 拍周期 */
-				if (fm->ibus_cont_cycles >= (uint32_t)(cfg->ibus_cont_time_s / FDET_SLOW_DT_S))
-					fault_mgr_internal_set(FAULT_IBUS_CONT, ibus);
 			}
 			else
 			{
 				fm->ibus_cont_cycles = 0u;
-				fault_mgr_internal_clear(FAULT_IBUS_CONT);
 			}
+			/* 连续超限满时长后上报。计时归零后记录仍保持活动，
+			 * 直到电流绝对值低于恢复线。正反向/回馈同样处理。 */
+			fault_mgr_internal_check_hysteresis_idx(FAULT_IDX_IBUS_CONT,
+				fm->ibus_cont_cycles >= (uint32_t)(cfg->ibus_cont_time_s / FDET_SLOW_DT_S),
+				fdet_absf(ibus) < cfg->ibus_cont_A * (1.0f - FAULT_IBUS_CONT_HYST_RATIO), ibus);
 		}
 		else
 		{
@@ -239,7 +174,7 @@ void fault_detect_slow(fault_mgr_t *fm)
 	{
 		if (fault_mgr_is_enabled(FAULT_MOTOR_STALL))
 		{
-			if (fdet_absf(st->motion.velocity_rad_s) < cfg->stall_vel && fdet_absf(st->electrical.iq_meas) > cfg->stall_current_A)
+			if (fdet_absf(st->motion.velocity_rad_s) * sys->motor.param->gearbox_param.gear_ratio < cfg->stall_vel && fdet_absf(st->electrical.iq_meas) > cfg->stall_current_A)
 			{
 				if (fm->stall_cycles < 0xFFFFFFFFu)
 					fm->stall_cycles++;

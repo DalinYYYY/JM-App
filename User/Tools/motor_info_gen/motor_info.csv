@@ -1,11 +1,11 @@
 VariableName,NameZh,Category,Access,DataType,DefaultValue,Min,Max,Unit,BlockOffset,Index,Remarks
-config_version,配置版本号,SystemParam,RW,uint32_t,65536,0,4294967295,,0x0040,0,参数表版本号 主.次=(高16位.低16位) 升级时比对校验
+config_version,配置版本号,SystemParam,RO,uint32_t,65536,0,4294967295,,0x0040,0,配置格式版本由固件维护 仅供读取 不允许上位机改写
 enable_uart,接口使能,SystemParam,RW,u32_bool,0,0,15,,0x0040,1,通信接口使能掩码 bit0:UART bit1:CAN bit2:CANFD bit3:USB
 enable_bus_sensor,总线传感器使能,SystemParam,RW,u32_bool,1,0,1,,0x0040,2,使能母线传感器(母线电压/电流监测反馈)
 safety_limit,安全限制使能,SystemParam,RW,u32_bool,1,0,1,,0x0040,3,安全限幅使能 0禁1启 调试期建议关闭
-total_runtime_s,累计运行时间,SystemParam,RW,uint32_t,0,0,4294967295,s,0x0040,4,累计运行时间 掉电保存 运维统计 定期写入防频繁擦写
-save_count,固化次数,SystemParam,RW,uint32_t,0,0,4294967295,,0x0040,5,固化(保存)次数 每次0xEA保存成功自增 达寿命阈值拒绝写入
-is_calibrated,电机是否校准,MotorCalibParam,RW,u32_bool,0,0,1,,0x0080,16,电机标定标记 0未校准 1已校准
+total_runtime_s,累计运行时间,SystemParam,RO,uint32_t,0,0,4294967295,s,0x0040,4,累计电机运行时间 RUN和CALIB态按秒累计 固化时掉电保存 上位机只读
+save_count,固化次数,SystemParam,RO,uint32_t,0,0,4294967295,,0x0040,5,成功固化次数由存储服务维护 每次保存成功自增 上位机只读
+is_calibrated,电机是否校准,MotorCalibParam,RW,u32_bool,0,0,1,,0x0080,16,标定状态可手动设置 0未标定 1已标定 L7完成自动置1 修改后需0xEA固化 不修改标定参数
 pole_pairs,电机极对数 p,MotorCalibParam,RW,uint32_t,7,1,128,pairs,0x0080,17,电机极对数 电角度=机械角×极对数
 motor_type,电机类型,MotorCalibParam,RW,uint32_t,0,0,2,,0x0080,18,电机类型 0:SPMSM 1:IPMSM 2:BLDC
 direction,电机方向,MotorCalibParam,RW,uint32_t,0,0,1,,0x0080,19,电机输出方向 0正向 1反向
@@ -34,7 +34,7 @@ shunt_resistance,电流采样电阻 Rsh,MotorCalibParam,RW,float,0.01,0.0001,1,o
 current_amp_gain,电流放大增益 G,MotorCalibParam,RW,float,50,1,10000,,0x0080,42,电流采样运放增益 电流计算依赖
 peak_current,峰值电流 Ipk,MotorCalibParam,RW,float,3.7,0.1,200,A,0x0080,43,电机峰值电流限幅 切换电机型号需同步
 max_speed,最大转速 ωmax,MotorCalibParam,RW,float,200,10,1000,rad/s,0x0080,44,电机最大转速限幅 切换电机型号需同步
-device_zero,设备零度,DeviceParam,RW,float,0,-12.566,12.566,rad,0x0100,48,设备机械零点位置
+device_zero,关节零位偏移,DeviceParam,RW,float,0,-3.4028234663852886e38,3.4028234663852886e38,rad,0x0100,48,输出轴rad 单圈源保存机械相位除以减速比 绝对多圈源保留完整偏移 参考类型由固件维护
 device_time,设备生产日期,DeviceParam,RW,uint32_t,0,0,99999999,,0x0100,49,设备生产日期 YYYYMMDD格式
 can_id,CAN节点ID,DeviceParam,RW,uint32_t,1,1,127,,0x0100,50,CAN节点ID 0保留为广播
 can_baudrate,CAN波特率,DeviceParam,RW,uint32_t,1000000,10000,8000000,bps,0x0100,51,CAN经典帧波特率
@@ -42,6 +42,7 @@ can_timeout_s,CAN通信超时,DeviceParam,RW,float,0.5,0,60,s,0x0100,52,CAN通�
 can_fd_enable,CAN FD使能,DeviceParam,RW,u32_bool,0,0,1,,0x0100,53,CAN FD使能 0传统CAN 1:CAN FD
 can_fd_baudrate,CAN FD数据波特率,DeviceParam,RW,uint32_t,8000000,100000,8000000,bps,0x0100,54,CAN FD数据段波特率
 uart_baudrate,UART波特率,DeviceParam,RW,uint32_t,115200,1200,8000000,bps,0x0100,55,UART串口波特率
+device_zero_reference,零位参考类型,DeviceParam,RO,uint32_t,0,0,1297350657,,0x0100,56,固件维护 0为单圈相位 0x4D540001为可靠绝对多圈参考 旧预留字段保持偏移兼容
 kp_ld,d轴比例增益 Kp_d,ControlParam,RW,float,0.5,0,1000,V/A,0x0140,64,电流环d轴P增益 autotune默认Kp=ωc·Ld
 ki_ld,d轴积分增益 Ki_d,ControlParam,RW,float,10,0,100000,V/(A·s),0x0140,65,电流环d轴I增益 autotune默认Ki=ωc·R
 kp_lq,q轴比例增益 Kp_q,ControlParam,RW,float,0.5,0,1000,V/A,0x0140,66,电流环q轴P增益 autotune默认Kp=ωc·Lq
@@ -67,7 +68,7 @@ following_error_limit,跟随误差限制,ControlParam,RW,float,1000,0,1000000,P,
 decouple_algo,交叉解耦算法,ControlParam,RW,uint32_t,1,0,2,,0x0140,86,交叉解耦算法 0:NONE 1:FEEDFORWARD 2:FEEDBACK
 bemf_ff_enable,反电势前馈使能,ControlParam,RW,u32_bool,1,0,1,,0x0140,87,反电势前馈使能 0禁1启
 deadtime_comp_enable,死区补偿使能,ControlParam,RW,u32_bool,1,0,1,,0x0140,88,死区补偿使能 0禁1启
-pid_source_mask,PID来源位掩码,ControlParam,RW,u32_bool,0,0,4294967295,,0x0140,127,PID来源掩码 bit[3:0]电流环 bit[7:4]速度环 bit[11:8]位置环 0默认 1Flash 2理论
+pid_source_mask,PID来源位掩码,ControlParam,RO,u32_bool,0,0,4294967295,,0x0140,127,PID来源配置由0xA1专用接口维护 bit[3:0]电流环 bit[7:4]速度环 bit[11:8]位置环 上位机配置表只读
 protect_enable,保护总使能,ProtectCommParam,RW,u32_bool,1,0,1,,0x0280,128,保护功能总使能(块首) 0=全部禁用 1=启用
 over_current_A,过流保护阈值,ProtectCommParam,RW,float,20,0.1,1000,A,0x0280,129,过流保护阈值 母线/相电流超此值触发
 over_voltage_V,过压保护阈值,ProtectCommParam,RW,float,58,5,120,V,0x0280,130,过压保护阈值 母线电压超此值触发
@@ -76,14 +77,14 @@ over_speed_rad_s,过速保护阈值,ProtectCommParam,RW,float,400,1,20000,rad/s,
 position_following_error_p,位置跟随误差保护,ProtectCommParam,RW,int32_t,1000,1,1000000,P,0x0280,133,位置跟随误差保护阈值(编码器计数)
 pos_limit_min,位置下限,ProtectCommParam,RW,int32_t,-1000000,-10000000,0,P,0x0280,134,硬件位置下限
 pos_limit_max,位置上限,ProtectCommParam,RW,int32_t,1000000,0,10000000,P,0x0280,135,硬件位置上限
-ov_mid_v,中度过压阈值,ProtectCommParam,RW,float,56,20,100,V,0x0280,136,超过此值且低于故障阈值触发中度过压(异常级降功率)
-uv_mid_v,中度欠压阈值,ProtectCommParam,RW,float,17,5,30,V,0x0280,137,低于此值且高于故障阈值触发中度欠压
+ov_mid_v,中度过压阈值,ProtectCommParam,RW,float,56,20,100,V,0x0280,136,中度过压仅上报(检测预留)
+uv_mid_v,中度欠压阈值,ProtectCommParam,RW,float,17,5,30,V,0x0280,137,中度欠压仅上报(检测预留)
 ibus_over_A,母线过流阈值,ProtectCommParam,RW,float,30,1,200,A,0x0280,138,母线电流瞬时过流(故障级停机)
-ibus_cont_A,持续过流阈值,ProtectCommParam,RW,float,15,1,200,A,0x0280,139,母线电流持续过流(异常级降功率)
+ibus_cont_A,持续过流阈值,ProtectCommParam,RW,float,15,1,200,A,0x0280,139,母线电流持续过流时上报(异常级)
 ibus_cont_time_s,持续过流时长,ProtectCommParam,RW,float,10,0.5,60,s,0x0280,140,持续过流判定时间
-temp_fet_over_d,驱动器过温阈值,ProtectCommParam,RW,float,85,50,120,℃,0x0280,141,驱动器过温降功率(异常级)
-temp_motor_over_d,电机过温熔断阈值,ProtectCommParam,RW,float,120,50,200,℃,0x0280,142,电机过温熔断(故障级停机)
-temp_motor_hot_d,绕组过热阈值,ProtectCommParam,RW,float,90,50,200,℃,0x0280,143,绕组过热降功率(异常级)
+temp_fet_over_d,驱动器过温阈值,ProtectCommParam,RW,float,85,50,120,℃,0x0280,141,驱动器过温时上报(异常级)
+temp_motor_over_d,绕组过热故障阈值,ProtectCommParam,RW,float,120,50,200,℃,0x0280,142,绕组故障级过热时渐停并锁存 应高于绕组过热上报阈值
+temp_motor_hot_d,绕组过热阈值,ProtectCommParam,RW,float,90,50,200,℃,0x0280,143,绕组过热时上报(异常级)
 temp_under_d,低温阈值,ProtectCommParam,RW,float,-20,-40,10,℃,0x0280,144,低于此值禁止使能(预热解除)
 mask_critical1,故障级使能掩码低32位,ProtectCommParam,RW,u32_bool,4294967295,0,4294967295,,0x0280,154,故障级检测使能掩码 bit0-31 与mask_critical2合成64bit 非0=启用
 mask_critical2,故障级使能掩码高32位,ProtectCommParam,RW,u32_bool,4294967295,0,4294967295,,0x0280,155,故障级检测使能掩码 bit32-63 与mask_critical1合成64bit 非0=启用
@@ -99,10 +100,10 @@ force_kp,力控比例增益,AdvancedAlgoParam,RW,float,1,0,10000,A/Nm,0x0300,164
 force_ki,力控积分增益,AdvancedAlgoParam,RW,float,0.1,0,10000,A/(Nm·s),0x0300,165,力控积分增益 消除稳态力矩误差
 force_limit,力控力矩限制,AdvancedAlgoParam,RW,float,10,0,1000,Nm,0x0300,166,力控输出力矩上限
 force_control_enable,力控使能,AdvancedAlgoParam,RW,u32_bool,0,0,1,,0x0300,167,力控使能 0禁1启
-homing_method,回零方法,AdvancedAlgoParam,RW,uint32_t,0,0,10,,0x0300,168,回零方式 0当前位置回零 1限位回零
+homing_method,回零方法,AdvancedAlgoParam,RW,uint32_t,0,0,10,,0x0300,168,回零方式 0回到已有设备零点 1~10预留未实现
 homing_speed,回零速度,AdvancedAlgoParam,RW,float,10,0.001,500,rad/s,0x0300,169,回零运动速度
 homing_offset,回零偏移,AdvancedAlgoParam,RW,float,0,-6.283,6.283,rad,0x0300,170,回零后位置偏移补偿
-softstart_valid,缓启动配置有效标志,AdvancedAlgoParam,RW,u32_bool,0,0,1,,0x0300,176,缓启动配置迁移标志 0未配置(用编译期默认) 首次0xA3写入置1
+softstart_valid,缓启动配置有效标志,AdvancedAlgoParam,RW,u32_bool,0,0,1,,0x0300,176,0使用固件默认缓启配置 1使用本表缓启参数 支持上位机读写 缓启页写入成功自动置1
 softstart_enable,缓启动总开关,AdvancedAlgoParam,RW,u32_bool,1,0,1,,0x0300,177,缓启动渐变总开关 0禁用(目标直接透传) 1启用
 softstart_shape,缓启动渐变形状,AdvancedAlgoParam,RW,u32_bool,0,0,1,,0x0300,178,渐变形状 0线性恒斜率 1S曲线(起停柔和时长×1.5)
 softstart_duration,缓启动固定时长,AdvancedAlgoParam,RW,uint32_t,500,1,1000000,次,0x0300,179,兜底渐变时长(控制环调用次数) 仅rate全禁用时生效

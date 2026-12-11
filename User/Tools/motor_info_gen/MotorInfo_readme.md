@@ -15,8 +15,8 @@
 │ 子块3：设备参数 DeviceParam（64B）            0x0100
 │ 子块4：控制参数 ControlParam（320B）          0x0140  三环PID+前馈+滤波+预留
 │ 子块5：保护与通信参数 ProtectCommParam（128B）0x0280
-│ 子块6：高级算法参数 AdvancedAlgoParam（64B）  0x0300
-│ 预留区（192B）                                0x0340
+│ 子块6：高级算法参数 AdvancedAlgoParam（128B） 0x0300
+│ 预留区（128B）                                0x0380
 └────────────────────────────
 ```
 
@@ -25,13 +25,13 @@
 | 子块 | 结构体 | 起始偏移 | 大小 | 已用 | 预留 |
 |------|--------|----------|------|------|------|
 | 头部 | ParamHeader_t | 0x0000 | 64B | 64B | 0 |
-| 1 | SystemParam_t | 0x0040 | 64B | 20B | 44B |
-| 2 | MotorCalibParam_t | 0x0080 | 128B | 108B | 20B |
-| 3 | DeviceParam_t | 0x0100 | 64B | 32B | 32B |
-| 4 | ControlParam_t | 0x0140 | 320B | 88B | 232B |
-| 5 | ProtectCommParam_t | 0x0280 | 128B | 44B | 84B |
-| 6 | AdvancedAlgoParam_t | 0x0300 | 64B | 44B | 20B |
-| — | reserved | 0x0340 | 192B | — | 192B |
+| 1 | SystemParam_t | 0x0040 | 64B | 24B | 40B |
+| 2 | MotorCalibParam_t | 0x0080 | 128B | 116B | 12B |
+| 3 | DeviceParam_t | 0x0100 | 64B | 36B | 28B |
+| 4 | ControlParam_t | 0x0140 | 320B | 104B | 216B |
+| 5 | ProtectCommParam_t | 0x0280 | 128B | 92B | 36B |
+| 6 | AdvancedAlgoParam_t | 0x0300 | 128B | 84B | 44B |
+| — | reserved | 0x0380 | 128B | — | 128B |
 
 > CSV 中 `BlockOffset` 列即对应每个参数所属子块的起始偏移（块级偏移）。
 > 单个参数的绝对偏移 = `BlockOffset` + 该参数在块内按 `DataType` 顺序累加的字节数（4字节对齐），由生成脚本计算。
@@ -235,7 +235,7 @@ typedef struct __ALIGNED_4 {
     uint32_t force_control_enable;  // 0:禁用 1:启用
 
     // 回零参数
-    uint32_t homing_method;         // 0:当前位置回零 1:限位回零
+    uint32_t homing_method;         // 0:回到已有设备零点；1~10:预留未实现
     float homing_speed;             // 回零速度 (rad/s)
     float homing_offset;            // 回零偏移 (rad)
 

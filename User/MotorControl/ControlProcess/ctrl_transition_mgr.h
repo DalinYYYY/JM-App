@@ -1,8 +1,13 @@
+/**
+ * @file ctrl_transition_mgr.h
+ * @brief 模式切换、软启动和停机参考过渡管理。
+ */
 #ifndef CTRL_TRANSITION_MGR_H
 #define CTRL_TRANSITION_MGR_H
 
 #include "ctrl_transition.h"
 #include "motor_control.h"
+#include "ctrl_transition_profile.h"
 #include "motor_info.h" /* motor_info_t: softstart 持久化镜像 */
 
 /* 前向声明打破与 system_state.h 的循环依赖。
@@ -23,6 +28,8 @@ typedef struct
 	run_state_e target_run_state; /* 模式切换过渡的目标 run_state */
 	float dt;					/* 控制周期(s)，默认 100µs，供 rate 模式算 duration，运行期可改 */
 	bool stop_pending;			/* STOP 延迟过渡标志：过渡完成后才真正切 READY */
+	bool force_stop_ramp;       /* 故障 STOP 强制按缓启动速率渐停 */
+	transition_profile_state_t profile; /* JOG/PV/PT 参考变化状态 */
 } transition_mgr_t;
 
 /**
@@ -44,7 +51,7 @@ void transition_mgr_on_top_fsm_change(transition_mgr_t *mgr, top_fsm_e new_state
  * @brief 模式切换请求（替代 run_state_switch 内的 transition_start）
  * @param mgr 管理器指针
  * @param new_state 目标运行子状态
- * @param trans_count 过渡时长(调用次数)
+ * @param trans_count 跨模式最少过渡时长(调用次数)
  * @param cur_ref 当前参考（作为过渡起点 old_ref）
  */
 void transition_mgr_on_mode_switch(transition_mgr_t *mgr,
@@ -68,19 +75,28 @@ void transition_mgr_on_mode_switch(transition_mgr_t *mgr,
 bool transition_mgr_on_stop(transition_mgr_t *mgr, system_state_t *sys);
 
 /**
+ * @brief 电机过温使用：复用 STOP 零目标，忽略同模式平滑开关/阈值，强制渐停。
+ * @param mgr : 过渡管理器，调用方保证非空。
+ * @param sys : 当前系统状态机，调用方保证非空。
+ * @return : true=启动或接管已有渐变停机；false=当前条件不支持渐变。
+ */
+bool transition_mgr_on_fault_stop(transition_mgr_t *mgr, system_state_t *sys);
+
+/**
  * @brief 取消停机渐变（STOP 后、渐变完成前收到新运动指令时调用）
+ * @param mgr : 过渡管理器，调用方保证非空；清除用户和故障渐停请求。
  * @details 仅清除 stop_pending：停机目标不再被强制清零，残留的 stop_pending
- *          也不会在切换过渡完成后误触发立即停机。进行中的减速渐变保持，
- *          新目标经"目标再变化检测"重启渐变平滑接管（同模式），或走
- *          模式切换过渡（不同模式）。
+ * 也不会在切换过渡完成后误触发立即停机。进行中的减速渐变保持，
+ * 新目标经"目标再变化检测"重启渐变平滑接管（同模式），或走
+ * 模式切换过渡（不同模式）。
  */
 void transition_mgr_cancel_stop(transition_mgr_t *mgr);
 
 /**
  * @brief motor_info → 运行时 smooth_cfg 全量应用
  * @details 启动加载 / 0xA3 镜像写 / 0xE7 写 softstart PID 后的同步 hook 三方共用。
- *          softstart_valid=0（老配置迁移或未配置）时跳过，保持编译期默认。
- *          含 g_run_state_trans_count（跨模式兜底时长）。
+ *          softstart_valid=0 时恢复编译期默认，=1 时使用配置表参数。
+ *          不修改进行中的过渡和独立的跨模式兜底时长。
  * @param mgr 管理器指针
  * @param info motor_info 持久化镜像（读 advanced 块 softstart 字段）
  */

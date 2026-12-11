@@ -33,7 +33,7 @@
 #endif
 #endif /* printf */
 
-/* 定义接收DMA缓存大小，根据实际修改 */
+/* 空闲中断 DMA 接收缓冲的长度上限。 */
 #define DMA_IDLE_LEN 256
 
 /**
@@ -75,6 +75,10 @@ typedef struct
 	uint32_t idle_count;
 	uint32_t get_count;
 	uint32_t rx_bytes;
+	volatile uint8_t recovery_pending;
+	uint32_t error_count;
+	uint32_t recovery_count;
+	uint32_t recovery_fail_count;
 	int last_error;
 	uint8_t *p;
 } idleData_t;
@@ -153,12 +157,13 @@ int drv_uart_dma_recv(usartNumber_e uart, uint8_t *data, uint16_t len);
 /************************************ DMA 空闲中断 **********************************/
 
 /**
- * @brief       创建空闲中断不定长接收并启动(内部malloc缓存)
+ * @brief       使用调用方缓冲启动空闲中断和环形 DMA 接收。
  * @param        uart              : 串口编号
+ * @param        buffer            : DMA 可访问的缓冲，须在接收及错误恢复期间保持有效
  * @param        len               : 缓存区大小
  * @return       : DRV_EOK成功，DRV_ERROR失败
  */
-int usart_idle_init(usartNumber_e uart, uint16_t len);
+int usart_idle_init(usartNumber_e uart, uint8_t *buffer, uint16_t len);
 
 /**
  * @brief       启动一次空闲中断+DMA接收

@@ -39,6 +39,14 @@ float pid_core_calculate_with_ff(pid_state_t *state,
 								 float feedforward,
 								 float dt)
 {
+	return pid_core_calculate_with_ff_conditional(state, param, target, actual,
+		feedforward, dt, true);
+}
+
+float pid_core_calculate_with_ff_conditional(
+	pid_state_t *state, const pid_param_t *param,
+	float target, float actual, float feedforward, float dt, bool integrate)
+{
 	float error = target - actual;
 	float output = feedforward;
 
@@ -50,11 +58,14 @@ float pid_core_calculate_with_ff(pid_state_t *state,
 	float i_term = 0.0f;
 	if (param->ki != 0.0f && dt > 0.0f)
 	{
-		bool enable_integral = true;
+		bool enable_integral = integrate;
 		if ((param->flags & PID_FLAG_ANTI_WINDUP) && (fabsf(state->prev_output) >= param->output_limit))
 		{
-			// 输出饱和时停止积分
-			enable_integral = false;
+			/* 仅阻止继续向饱和方向累积；反向误差必须允许退积分。
+			 * 否则积分大于输出限幅时，prev_output 会永远停在限幅值，
+			 * 小幅反向误差也无法让控制器退出饱和。 */
+			enable_integral = enable_integral &&
+				((state->prev_output > 0.0f) ? (error < 0.0f) : (error > 0.0f));
 		}
 
 		if (enable_integral)

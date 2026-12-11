@@ -1,3 +1,7 @@
+/**
+ * @file calib_types.h
+ * @brief 标定级别、子模式、状态和失败细节的共享类型。
+ */
 #ifndef __CALIB_TYPES_H__
 #define __CALIB_TYPES_H__
 
@@ -34,6 +38,36 @@ typedef enum
 	CALIB_FAIL_ABORTED,         /* 被中止 */
 } calib_fail_reason_e;
 
+/* 0x97 第 8 字节（原 reserved）的细节码，帧长度与主失败码保持不变。
+ * RUNNING 时可描述重采样原因，FAILED 时定位具体失败分支；0=无细节。 */
+typedef enum
+{
+	CALIB_DETAIL_NONE = 0,
+	CALIB_DETAIL_FLUX_SPEED_UNSTABLE = 1,
+	CALIB_DETAIL_FLUX_SPEED_LOW = 2,
+	CALIB_DETAIL_FLUX_NONFINITE = 3,
+	CALIB_DETAIL_FLUX_VOLTAGE_INVALID = 4,
+	CALIB_DETAIL_FLUX_EMF_NONPOSITIVE = 5,
+	CALIB_DETAIL_FLUX_VARIANCE_HIGH = 6,
+	CALIB_DETAIL_FLUX_D_AXIS_MISMATCH = 7,
+	CALIB_DETAIL_FLUX_PARAM_INVALID = 8,
+	CALIB_DETAIL_FLUX_POLE_PAIRS_MISMATCH = 9,
+	CALIB_DETAIL_FLUX_RESULT_INVALID = 10,
+	CALIB_DETAIL_FLUX_SUBMIT_FAILED = 11,
+	CALIB_DETAIL_FLUX_NOT_STABLE = 12,
+	CALIB_DETAIL_FLUX_DRIVE_LIMIT = 13, /* 限流/限压下无法达到目标转速 */
+	CALIB_DETAIL_COG_PARAM_INVALID = 14,
+	CALIB_DETAIL_COG_BIN_MISSING = 15,
+	CALIB_DETAIL_COG_POINT_TIMEOUT = 16,
+	CALIB_DETAIL_COG_DRIVE_LIMIT = 17,
+	CALIB_DETAIL_COG_NOT_STABLE = 18,
+	CALIB_DETAIL_COG_ENCODER_JUMP = 19,
+	CALIB_DETAIL_COG_SPEED_LIMIT = 20, /* PLL 机械速度连续超限 10 ms */
+	CALIB_DETAIL_ENCODER_SAMPLE = 21,       /* 原始角无效或对齐后仍不稳定 */
+	CALIB_DETAIL_ENCODER_TRAVEL = 22,       /* 正反位移与指令不符或回程未闭合 */
+	CALIB_DETAIL_ENCODER_PHASE_MISMATCH = 23, /* L3 与本轮 L2 相序结果相反 */
+} calib_detail_e;
+
 /* ===================== 标定级别常量 ===================== */
 #define CALIB_LEVEL1_DRIVER    1 /* 驱动硬件底层 */
 #define CALIB_LEVEL2_MOTOR     2 /* 电机电气身份 */
@@ -54,13 +88,13 @@ typedef enum
 
 /* ===================== L2 子模式: 电机电气身份 =====================
  * 原 CALIB_L2_RL_FLUX(3) 拆分为 4 个独立子模式：
- * R/Ld/Lq/flux 物理上需不同测试方法（DC法/阶跃响应/反电势法），
+ * R/Ld/Lq/flux 物理上需不同测试方法（DC法/高频交流/反电势法），
  * 拆分后可独立触发与重试。submode 编号 3-6 连续，协议层 payload[0] 透传无需改动。*/
 #define CALIB_L2_PHASE_SEQ    1 /* 相序识别 */
 #define CALIB_L2_POLE_PAIRS   2 /* 极对数 */
 #define CALIB_L2_RESISTANCE   3 /* R 相电阻辨识（DC法）*/
-#define CALIB_L2_INDUCTANCE_D 4 /* Ld d轴电感辨识（阶跃响应）*/
-#define CALIB_L2_INDUCTANCE_Q 5 /* Lq q轴电感辨识（阶跃响应）*/
+#define CALIB_L2_INDUCTANCE_D 4 /* Ld d轴电感辨识（高频交流）*/
+#define CALIB_L2_INDUCTANCE_Q 5 /* Lq q轴电感辨识（高频交流/低阻时复用 Ld）*/
 #define CALIB_L2_FLUX_LINKAGE 6 /* flux 磁链辨识（反电势法）*/
 
 /* ===================== L3 子模式: 编码器校准 ===================== */
@@ -79,6 +113,10 @@ typedef enum
 #define CALIB_L5_DEADTIME_COMP 3 /* 逆变器死区补偿 */
 #define CALIB_L5_SATURATION    4 /* 电感磁饱和补偿 */
 
+#define CALIB_COG_POSITION_CRAWL 1u
+#define CALIB_COG_STATIC_POINT   2u
+#define CALIB_COG_VELOCITY       3u
+
 /* ===================== L6 子模式: 负载系统级 ===================== */
 #define CALIB_L6_INERTIA      1 /* 负载惯量 */
 #define CALIB_L6_DAMPING      2 /* 负载阻尼 */
@@ -96,8 +134,9 @@ typedef struct
 	uint8_t progress;                /* 进度 0-100 */
 	uint8_t level;                   /* 当前标定级别（1-7） */
 	uint8_t submode;                 /* 当前子模式 */
-	uint8_t step;                    /* 当前步骤（L7 全自动用，单步标定为 0） */
+	uint8_t step;                    /* 当前步骤：单项为子模式内部步骤，L7 为序列索引，均从 0 开始 */
 	uint8_t step_total;              /* L7 全自动序列总步数（其他 level=0）*/
+	uint8_t detail;                  /* 辅助细节码，见 calib_detail_e */
 } calib_status_t;
 
 /* ===================== 级别模块 ops 函数表 =====================
@@ -106,8 +145,11 @@ typedef struct
  * start 返回 false 表示 submode 不支持，calib_mgr 据此拒绝启动。*/
 typedef struct
 {
+	/** @brief 接受子模式并初始化状态；true=接受，false=拒绝，dt 单位 s。 */
 	bool (*start)(uint8_t submode, motor_param_t *param, float dt);
+	/** @brief 每标定控制拍推进一次，返回当前状态；不得阻塞等待硬件。 */
 	calib_state_e (*poll)(void);
+	/** @brief 撤销该级输出并恢复临时修改的硬件/控制状态。 */
 	void (*abort)(void);
 } calib_level_ops_t;
 
@@ -120,6 +162,7 @@ typedef struct
 	struct dev_motor *motor; /* 底层电机设备（FOC/编码器/半桥） */
 	motor_param_t *param;    /* 电机参数（标定结果写入目标） */
 	float dt;                /* 控制周期(s) */
+	uint8_t method;          /* L5.1 方案；0=默认速度闭环，其余级别不用 */
 } calib_io_t;
 
 /* ===================== 标定完成标志位图 =====================
@@ -141,24 +184,5 @@ typedef struct
 #define CALIB_DONE_L3_LINEARITY      CALIB_DONE_BIT(3, 3)
 #define CALIB_DONE_L3_SINCOS         CALIB_DONE_BIT(3, 4)
 #define CALIB_DONE_L3_MULTITURN_ZERO CALIB_DONE_BIT(3, 5)
-
-/* ===================== 前置依赖表 =====================
- * calib_mgr_start 时查：若 s_calib_dep_table[level][submode] 对应的 done_mask 位未置，
- * 返回 false + fail_reason=CALIB_FAIL_DEP_NOT_MET。
- * 0 表示无前置依赖。索引 0 未用（level/submode 从 1 开始）。*/
-static const uint64_t s_calib_dep_table[8][8] = {
-	[0] = {0, 0, 0, 0, 0, 0, 0, 0},
-	[1] = {0, 0, 0, 0, 0, 0, 0, 0}, /* L1 无依赖 */
-	[2] = {0, 0, 0, 0,                             /* L2.1-3 无依赖 */
-           CALIB_DONE_L2_RESISTANCE,               /* L2.4 Ld 依赖 R */
-           CALIB_DONE_L2_RESISTANCE,               /* L2.5 Lq 依赖 R */
-           CALIB_DONE_L2_RESISTANCE, 0}, /* L2.6 flux 依赖 R */
-	[3] = {0, 0,                                   /* L3.1 零位无依赖 */
-           CALIB_DONE_L3_ZERO_OFFSET, 0, 0, 0, 0}, /* L3.2 方向依赖零位 */
-	[4] = {0, 0, 0, 0, 0, 0, 0, 0},
-	[5] = {0, 0, 0, 0, 0, 0, 0, 0},
-	[6] = {0, 0, 0, 0, 0, 0, 0, 0},
-	[7] = {0, 0, 0, 0, 0, 0, 0, 0},
-};
 
 #endif /* __CALIB_TYPES_H__ */

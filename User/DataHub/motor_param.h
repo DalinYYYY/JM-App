@@ -1,7 +1,7 @@
 /**
  * @file    motor_param.h
  * @brief   关节电机配置参数API接口
- * @date    2026-09-09
+ * @date    2026-10-14
  *
  * @warning 【自动生成文件，请勿手动修改】
  *          本文件由脚本 motor_param_generate_v9.py 根据配置表自动生成，
@@ -32,8 +32,13 @@ extern "C"
 #endif
 
 /* ===== 自动生成元信息 ===== */
-#define MOTOR_PARAM_GEN_DATE    "2026-09-09"
-#define MOTOR_PARAM_PARAM_COUNT 85
+#define MOTOR_PARAM_GEN_DATE                 "2026-10-14"
+#define MOTOR_PARAM_PARAM_COUNT              90
+#define MOTOR_PARAM_PID_COGGING_COMP_CRC32   85u
+#define MOTOR_PARAM_PID_COGGING_COMP_MODE    86u
+#define MOTOR_PARAM_PID_COGGING_COMP_RMS_MA  87u
+#define MOTOR_PARAM_PID_COGGING_COMP_ASYM_MA 88u
+#define MOTOR_PARAM_PID_COGGING_COMP_STATUS  89u
 
 	/* 配置结构体前向声明 */
 	typedef struct motor_param motor_param_t;
@@ -164,8 +169,8 @@ extern "C"
 		float speed_bandwidth_hz;      /* 速度环带宽 (Hz) */
 		float speed_filter_alpha;      /* 速度滤波系数 */
 		float position_bandwidth_hz;   /* 位置环带宽 (Hz) */
-		uint8_t cogging_comp_enable;   /* 齿槽补偿使能 (表CRC有效时生效) */
-		float cogging_comp_gain;       /* 齿槽补偿增益 (0~1.5, 现场微调) */
+		uint8_t cogging_comp_enable;   /* 齿槽使能，由持久配置 ID184 同步 */
+		float cogging_comp_gain;       /* 齿槽增益，由持久配置 ID185 同步 */
 	} position_loop_t;
 
 	/**
@@ -210,6 +215,18 @@ extern "C"
 	} load_sim_param_t;
 
 	/**
+ * @brief   齿槽运行时诊断（只读，不掉电保存）
+ */
+	typedef struct
+	{
+		uint32_t cogging_comp_crc32;   /* 齿槽表CRC32C */
+		uint32_t cogging_comp_mode;    /* 齿槽标定方案 */
+		uint32_t cogging_comp_rms_ma;  /* 齿槽表RMS (mA) */
+		uint32_t cogging_comp_asym_ma; /* 齿槽正反差 (mA) */
+		uint32_t cogging_comp_status;  /* 齿槽补偿状态 */
+	} cogging_diagnostics_t;
+
+	/**
  * @brief   关节电机完整配置结构体
  */
 	struct motor_param
@@ -226,6 +243,7 @@ extern "C"
 		thermal_model_t thermal_model;       /* 热模型参数 */
 		protection_param_t protection_param; /* 保护参数配置 */
 		load_sim_param_t load_sim_param;     /* 负载模拟参数 */
+		cogging_diagnostics_t cogging_diag;  /* 齿槽运行时诊断（只读，不掉电保存） */
 	};
 
 	/******************************************************************************

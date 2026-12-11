@@ -44,9 +44,14 @@ typedef struct
 	pid_state_t pid_iq; // q轴电流环 PID 运行状态
 
 	float dt; // 电流环控制周期(s)，由中断频率决定
+	uint16_t protection_fault; // 固件维护的驱动失控锁存；由编排层进入 FAULT
+	float protection_value; // 锁存停机拍的触发量；电流为 dq 矢量幅值(A)
+	float current_excess_time; // 实测电流明显超过给定的持续时间(s)
+	float overcurrent_time; // 超过 PID129 过流阈值的持续时间(s)
+	float overspeed_time; // 明显超速的持续时间(s)
 
 	/* 电流环补偿诊断快照: ISR 写入, 通信任务读取。保存 V 域量，
-	 * 避免真实硬件 SVPWM 归一化后无法判断补偿是否进入电压指令。 */
+	 * diag_ud/uq 为全部补偿及矢量限幅后的指令，其余项保留各自 V 域值。 */
 	volatile float diag_ud_pi;
 	volatile float diag_uq_pi;
 	volatile float diag_ud_cross;

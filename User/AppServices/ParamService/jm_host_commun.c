@@ -17,6 +17,9 @@
  *              - 数据帧不要求上位机逐帧应答; 仅 0xCB 开关回单次 ACK 供上位机确认。
  */
 #include "jm_host_commun.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#endif
 
 /* ---- 公共头文件(UART/CAN 共用遥测打包) ---- */
 #include "runtime_param.h" /* JM_DBG_CH, jm_dbg[] */
@@ -24,27 +27,32 @@
 #include "jm_proto_ops.h"  /* 共享协议操作与命令定义 */
 #include "motor_observer.h"
 #include "motor_loop.h"    /* motor_loop_get: 调试通道观测 sys.motor 内部量 */
+#include "main.h" /* HAL_GetTick: cyclic telemetry age on either transport */
+#if JM_DEBUG_DWT_TIMING
+#include "dev_dwt_counter.h"
+typedef char dwt_debug_channels_fit[(SYS_TIMER_RECORD_MAX_INDEX <= JM_DBG_CH) ? 1 : -1];
+#endif
 #if defined(USE_DEV_COMMUN_UART)
 #include "dev_commun_uart.h"
 #endif
 #if defined(USE_DEV_COMMUN_CAN)
 #include "dev_commun_can.h"
-#include "main.h" /* HAL_GetTick */
 #endif
+/* ---------------- 公共遥测打包函数(UART/CAN 共用) ---------------- */
 #if defined(USE_DEV_COMMUN_UART) || defined(USE_DEV_COMMUN_CAN)
-#define COMMUN_TELEMETRY_TICK 5u /* 默认上报节拍: 每 5 个通信 tick 发一帧 */
-#endif
-
-/* ---------------- 公共遥测打包函数(UART/CAN 共用) ----------------
- * pack_telemetry: 传输无关, 仅把 mask+feedback 打包成字节流
- * telemetry_tick:  把 period_ms 换算成通信 tick 数 */
-#if defined(USE_DEV_COMMUN_UART) || defined(USE_DEV_COMMUN_CAN)
+/**
+ * @brief 取出一包完整 TRACE 数据，成功时写回载荷长度。
+ * @param body : 输出 TRACE 载荷缓冲。
+ * @param len : 输出载荷字节数。
+ * @return : 1=取得完整包，0=入参无效或暂时无包。
+ */
 static int jm_host_commun_trace_pop(uint8_t *body, uint16_t *len)
 {
 	return (body != NULL && len != NULL && jm_app_trace_pop(body, len) == JM_ERR_OK) ? 1 : 0;
 }
 #endif
 
+/** @brief 按链路发送预算排空 TRACE 队列，UART 存在时优先使用 UART。 */
 static void jm_host_commun_trace_service(void)
 {
 	uint8_t body[MOTOR_OBSERVER_TRACE_PAYLOAD_MAX];
@@ -69,19 +77,23 @@ static void jm_host_commun_trace_service(void)
 #endif
 }
 
-static uint16_t jm_host_commun_telemetry_tick(void)
+/** @brief 按系统毫秒计时，UART 接收事件唤醒和线程延迟都不会累加为额外采样拍。 */
+static uint8_t jm_host_commun_telemetry_due(uint32_t *last_ms, uint32_t now_ms, uint16_t period_ms)
 {
-	uint16_t period_ms = jm_app_telemetry_period_ms();
-	uint16_t tick;
-	if (period_ms == 0u)
-	{
-		return COMMUN_TELEMETRY_TICK;
-	}
-	/* 通信线程周期为 THREAD_DELAY_COMMUN ms, 换算成 tick 数, 至少 1 */
-	tick = (uint16_t)(period_ms / THREAD_DELAY_COMMUN);
-	return (tick == 0u) ? 1u : tick;
+	const uint32_t interval_ms = period_ms != 0u ? period_ms : 5u * THREAD_DELAY_COMMUN;
+	if ((uint32_t)(now_ms - *last_ms) < interval_ms)
+		return 0u;
+	*last_ms = now_ms;
+	return 1u;
 }
 
+/**
+ * @brief 按订阅位序将反馈序列化为小端遥测载荷。
+ * @param mask : 订阅分组位掩码，位序见 jm_telemetry_bit_e。
+ * @param fb : 已采集的反馈，调用方保证非空。
+ * @param o : 输出载荷缓冲，须容纳所选分组和 2 字节掩码。
+ * @return : 已写入的载荷字节数。
+ */
 static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t *fb, uint8_t *o)
 {
 	uint16_t n = 0;
@@ -168,8 +180,24 @@ static uint16_t jm_host_commun_pack_telemetry(uint16_t mask, const jm_feedback_t
 		jm_wr_f32(&o[n], fb->pos_ref);
 		n += 4;
 	}
+	if (mask & JM_TLM_CYCLIC) /* fixed 14B; DEBUG always follows all fixed groups */
+	{
+		const motor_cyclic_link_t *link = &motor_loop_get()->cyclic_link;
+		uint32_t age = motor_cyclic_is_active(link) ? (uint32_t)(HAL_GetTick() - link->last_rx_ms) : 0u;
+		o[n++] = link->state;
+		o[n++] = link->mode;
+		jm_wr_u16(&o[n], (uint16_t)link->rx_count); n += 2u;
+		jm_wr_u16(&o[n], (uint16_t)link->drop_count); n += 2u;
+		jm_wr_u16(&o[n], (uint16_t)link->timeout_count); n += 2u;
+		jm_wr_u16(&o[n], (uint16_t)link->underrun_count); n += 2u;
+		jm_wr_u16(&o[n], (uint16_t)(age > 65535u ? 65535u : age)); n += 2u;
+		jm_wr_u16(&o[n], (uint16_t)link->sync_count); n += 2u;
+	}
 	if (mask & JM_TLM_DEBUG) /* jm_dbg[JM_DBG_CH](f32)  N*4B */
 	{
+#if JM_DEBUG_DWT_ISR_TRACE
+		dev_dwt_isr_trace_export(jm_dbg);
+#endif
 		uint8_t i;
 		for (i = 0; i < JM_DBG_CH; i++)
 		{
@@ -192,6 +220,7 @@ static volatile uint32_t s_rx_notify_count = 0;
 static volatile uint32_t s_rx_wakeup_count = 0;
 static volatile uint32_t s_rx_timeout_count = 0;
 
+/** @brief 按订阅使能及周期推送 UART 遥测。 */
 static void commun_uart_push_telemetry(dev_commun_uart_t *dev)
 {
 	jm_feedback_t fb;
@@ -214,42 +243,46 @@ static void commun_uart_push_telemetry(dev_commun_uart_t *dev)
 }
 
 /* ---------------- 调试通道绑定 ---------------- */
+/** @brief 将控制及通信观测量映射到上位机调试通道。 */
 static void jm_host_commun_update_debug(void)
 {
-	const motor_state_t *st = &usr.motor_state[M1];
-	const motor_param_t *param = &usr.motor_param[M1];
+#if !JM_DEBUG_DWT_ISR_TRACE
+	uint8_t i;
+#if JM_DEBUG_DWT_TIMING
+	/* 控制中断更新各槽位，通信线程逐通道读取最近一次测量。 */
+	const volatile float *duration_us = dwt_timer.duration_us;
+	for (i = 0u; i < SYS_TIMER_RECORD_MAX_INDEX; ++i)
+		jm_dbg[i] = duration_us[i];
+#else
 	motor_observer_snapshot_t obs;
-	int obs_ok = motor_observer_snapshot_read(&obs);
-	const motor_ctrl_t *mc = &motor_loop_get()->sys.motor;
-
-	jm_dbg[0] = (obs_ok == 0) ? obs.id_ref : st->setpoint.current_id;
-	jm_dbg[1] = (obs_ok == 0) ? obs.iq_ref : st->setpoint.current_iq;
-	jm_dbg[2] = mc->ref.torque; /* 转矩参考(力矩/负载模拟等模式的算法输出, 如 0x60 的 -dir(ω)·t_set) */
-	jm_dbg[3] = (obs_ok == 0) ? obs.id : st->electrical.id_meas;
-	jm_dbg[4] = (obs_ok == 0) ? obs.iq : st->electrical.iq_meas;
-	jm_dbg[5] = st->motion.elec_angle_rad;
-	jm_dbg[6] = st->motion.mech_angle_rad * 57.2957795f; /* 机械角(deg) */
-	jm_dbg[7] = (float)param->encoder_param.enc_offset;  /* 编码器机械零位偏移(deg) */
+	/* 保留最近完整帧；重试失败时不能把旧电流与另一拍新电压拼成假关联。 */
+	if (motor_observer_snapshot_read(&obs) != 0)
+		return;
+	jm_dbg[0] = obs.id_ref;
+	jm_dbg[1] = obs.iq_ref;
+	jm_dbg[2] = obs.torque_ref;
+	jm_dbg[3] = obs.id;
+	jm_dbg[4] = obs.iq;
+	jm_dbg[5] = obs.electrical_angle_rad;
+	jm_dbg[6] = obs.mechanical_angle_deg;
+	jm_dbg[7] = obs.encoder_offset_deg;
 
 	/* FOC 补偿诊断(8~15), 单位为 V / rad/s, 由电流环 V 域快照提供。
 	 * [10] 是交叉解耦 d 轴项，[11] 是反电势 q 轴项；
 	 * [12]/[13] 仍是全部补偿叠加后的 ud/uq。
 	 * diag_config: 低4位为 algo/BEMF/deadtime, 高位为 decoupling_gain×1000。 */
-	{
-		const cur_loop_t *cl = &motor_loop_get()->current;
-		jm_dbg[8] = cl->diag_ud_pi;                    /* PI 原始 ud (V) */
-		jm_dbg[9] = cl->diag_uq_pi;                    /* PI 原始 uq (V) */
-		jm_dbg[10] = cl->diag_ud_cross;                /* 交叉解耦 d轴项 (V) */
-		jm_dbg[11] = cl->diag_uq_bemf;                 /* 反电势 q轴项 (V) */
-		jm_dbg[12] = cl->diag_ud;                      /* 补偿后 ud (V) */
-		jm_dbg[13] = cl->diag_uq;                      /* 补偿后 uq (V) */
-		jm_dbg[14] = cl->diag_omega_mech;              /* 实际补偿机械速度 (rad/s) */
-		jm_dbg[15] = cl->diag_config;                  /* 开关编码 + 解耦增益×1000 */
-	}
+	for (i = 0u; i < 8u; ++i)
+		jm_dbg[8u + i] = obs.foc_diag[i];
+	/* Keep raw readings and validity beside the same-frame FOC voltage data. */
+	for (i = 0u; i < 16u; ++i)
+		jm_dbg[16u + i] = obs.sample_diag[i];
+#endif
+#endif
 }
 
 /* ---------------- 对外接口 ---------------- */
 
+/** @brief 初始化关节电机上位机串口通信(UART+DMA空闲中断) */
 void jm_host_commun_init(void)
 {
 	/* 关节电机串口通信(USART+DMA空闲中断): 初始化→注入业务回调→启动接收 */
@@ -266,6 +299,7 @@ void jm_host_commun_init(void)
 	dev_commun_uart.start(&dev_commun_uart);
 }
 
+/** @brief UART RX IDLE 中断唤醒通信线程 */
 void jm_host_commun_notify_rx(void)
 {
 	s_rx_notify_count++;
@@ -275,6 +309,7 @@ void jm_host_commun_notify_rx(void)
 	}
 }
 
+/** @brief 等待通信事件或周期超时 */
 void jm_host_commun_wait(uint32_t timeout_ms)
 {
 	if (s_rx_sem == NULL)
@@ -292,26 +327,28 @@ void jm_host_commun_wait(uint32_t timeout_ms)
 	}
 }
 
+/** @brief 通信周期处理(在通信线程主循环每拍调用) */
 void jm_host_commun_process(void)
 {
-	static uint8_t telemetry_tick = 0; /* 遥测上报分频计数 */
+	static uint32_t telemetry_last_ms;
+	uint32_t now_ms;
 	jm_app_pid_debug_poll();
 	jm_app_soft_reset_poll();
 
-	/* 刷新调试通道: 从 motor_state 快照填充 jm_dbg[] */
+	/* 刷新 jm_dbg[]，供查询与主动遥测共用。 */
 	jm_host_commun_update_debug();
 
 	/* 取空闲突发数据喂协议栈, 自动完成命令分发与应答 */
 	dev_commun_uart.poll(&dev_commun_uart);
 
 	/* LIVE 优先于 TRACE；每个通信周期最多发送一帧各自数据。 */
+	now_ms = HAL_GetTick();
 	if (!jm_app_telemetry_enabled())
 	{
-		telemetry_tick = 0;
+		telemetry_last_ms = now_ms;
 	}
-	else if (++telemetry_tick >= jm_host_commun_telemetry_tick())
+	else if (jm_host_commun_telemetry_due(&telemetry_last_ms, now_ms, jm_app_telemetry_period_ms()))
 	{
-		telemetry_tick = 0;
 		commun_uart_push_telemetry(&dev_commun_uart);
 	}
 	/* TRACE 排空: UART 使能即主走 UART(见 trace_service 注释) */
@@ -327,9 +364,11 @@ void jm_host_commun_process(void)
 #include "dev_commun_can.h"
 #include "main.h" /* HAL_GetTick (降级检查) */
 
-/* 双通道并发: 开发期关闭主控仲裁(JM_DUAL_CHANNEL_ARB_ENABLE=0),
+/**
+ * @brief 双通道并发: 开发期关闭主控仲裁(JM_DUAL_CHANNEL_ARB_ENABLE=0),
  * UART 和 CAN 可同时下发命令, motor_state 临界区(__disable_irq)保证原子性。
- * 两路各自独立 init/process, 互不干扰。*/
+ * 两路各自独立 init/process, 互不干扰。
+ */
 
 void jm_host_commun_can_init(void)
 {
@@ -339,9 +378,12 @@ void jm_host_commun_can_init(void)
 	dev_commun_can.start(&dev_commun_can);
 }
 
+/** @brief CAN 通信周期处理(在通信线程主循环每拍调用) */
 void jm_host_commun_can_process(void)
 {
-	static uint8_t telemetry_tick = 0; /* 遥测上报分频计数 */
+	static uint32_t telemetry_last_ms;
+	static uint32_t cyclic_fb_tick = 0; /* 周期同步反馈节拍 */
+	uint32_t now_ms;
 	jm_app_pid_debug_poll();
 	jm_app_soft_reset_poll();
 	/* CAN 路径也必须刷新通用调试通道；否则 0xC9/0xCA 读到的是
@@ -350,25 +392,46 @@ void jm_host_commun_can_process(void)
 
 	/* 刷新诊断统计(供应用读取总线负载/通信质量) */
 	dev_commun_can.poll(&dev_commun_can);
+#if defined(JM_OTA_CE)
+	jm_ota_app_poll(dev_commun_can.started != 0u);
+#endif
 
 	/* CAN 通信超时检测：结果当前仅作预留，未触发降级动作 */
 	if (dev_commun_can.check_loss(&dev_commun_can, HAL_GetTick()))
 	{
 	}
 
-	/* CAN-DI扫描窗口暂停所有主动数据，避免TRACE/LIVE干扰发现时隙。 */
-	if (dev_commun_can.id_switch_pending || (int32_t)(HAL_GetTick() - dev_commun_can.commissioning_quiet_until) < 0)
+	/* 周期同步会话期间自动推送压缩反馈；FIFO满只丢弃本拍，不阻塞通信线程。 */
+	if (!dev_commun_can.id_switch_pending &&
+	    (int32_t)(HAL_GetTick() - dev_commun_can.commissioning_quiet_until) >= 0 &&
+	    motor_loop_get()->sys.top_state == TOP_FSM_RUN &&
+	    motor_cyclic_is_active(&motor_loop_get()->cyclic_link) &&
+	    (uint32_t)(HAL_GetTick() - cyclic_fb_tick) >= MOTOR_CYCLIC_FB_PERIOD_MS)
 	{
-		telemetry_tick = 0;
+		cyclic_fb_tick = HAL_GetTick();
+		dev_commun_can.tx_nonblocking = 1u;
+		dev_commun_can.report(&dev_commun_can, JM_CMD_READ_FEEDBACK, NULL, 0);
+		dev_commun_can.tx_nonblocking = 0u;
+	}
+	else if (!motor_cyclic_is_active(&motor_loop_get()->cyclic_link))
+	{
+		cyclic_fb_tick = HAL_GetTick();
+	}
+
+	/* CAN-DI扫描窗口暂停所有主动数据，避免TRACE/LIVE干扰发现时隙。 */
+	now_ms = HAL_GetTick();
+	if (dev_commun_can.id_switch_pending || (int32_t)(now_ms - dev_commun_can.commissioning_quiet_until) < 0)
+	{
+		telemetry_last_ms = now_ms;
 		return;
 	}
 
 	/* LIVE 优先于 TRACE；TRACE 只使用剩余的低优先级通信预算。 */
 	if (!jm_app_telemetry_enabled())
 	{
-		telemetry_tick = 0;
+		telemetry_last_ms = now_ms;
 	}
-	else if (++telemetry_tick >= jm_host_commun_telemetry_tick())
+	else if (jm_host_commun_telemetry_due(&telemetry_last_ms, now_ms, jm_app_telemetry_period_ms()))
 	{
 		jm_feedback_t fb;
 		uint8_t o[2 + 96 + JM_DBG_CH * 4]; /* mask(2) + 固定遥测组 + 调试通道 */
@@ -378,7 +441,6 @@ void jm_host_commun_can_process(void)
 			uint16_t n = jm_host_commun_pack_telemetry(mask, &fb, o);
 			dev_commun_can.report(&dev_commun_can, JM_CMD_TELEMETRY, o, n);
 		}
-		telemetry_tick = 0;
 	}
 #if !defined(USE_DEV_COMMUN_UART)
 	/* UART 在位时 TRACE 已由 UART 路径排空, 此处仅 CAN-only 板兜底 */

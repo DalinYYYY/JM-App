@@ -30,6 +30,10 @@ BO_ 2147485185 STOP: 0 Host
 BO_ 2147485441 SOFT_RESET: 4 Host
  SG_ magic : 0|32@1+ (1,0) [0|4294967295] "" Motor
 
+BO_ 2147485697 POSITION_CONFIG: 5 Host
+ SG_ op : 0|8@1+ (1,0) [0|255] "" Motor
+ SG_ value : 8|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
+
 BO_ 2147487745 OPEN_LOOP: 8 Host
  SG_ ud : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
  SG_ uq : 32|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
@@ -137,8 +141,10 @@ BO_ 2147506177 ETHERCAT_CST: 4 Host
  SG_ torque : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
 
 BO_ 2147506433 PP: 8 Host
- SG_ pos : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
- SG_ vel : 32|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
+ SG_ flags : 0|8@1+ (1,0) [0|255] "" Motor
+ SG_ pos : 8|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
+ SG_ profile_rev : 40|16@1+ (1,0) [0|65535] "" Motor
+ SG_ seq : 56|8@1+ (1,0) [0|255] "" Motor
 
 BO_ 2147506689 PV: 8 Host
  SG_ vel : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
@@ -154,6 +160,12 @@ BO_ 2147507201 ELECTRONIC_GEAR: 8 Host
 
 BO_ 2147507457 ELECTRONIC_CAM: 2 Host
  SG_ cam_table_id : 0|16@1+ (1,0) [0|65535] "" Motor
+
+BO_ 2147507969 PROFILE_CONFIG: 8 Host
+ SG_ op : 0|8@1+ (1,0) [0|255] "" Motor
+ SG_ field : 8|8@1+ (1,0) [0|255] "" Motor
+ SG_ token : 16|16@1+ (1,0) [0|65535] "" Motor
+ SG_ value : 32|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
 
 BO_ 2147512321 STEP_DIR: 4 Host
  SG_ pulse_per_rev : 0|32@1+ (1,0) [0|4294967295] "" Motor
@@ -191,7 +203,8 @@ BO_ 2147515137 TEST_VEL_LOOP: 8 Host
  SG_ amp : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
  SG_ freq : 32|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Motor
 
-BO_ 2147516417 SYNC_FRAME: 0 Host
+BO_ 2147516417 SYNC_FRAME: 1 Host
+ SG_ counter : 0|8@1+ (1,0) [0|255] "" Motor
 
 BO_ 2147516673 PRESET_CMD: 0 Host
 
@@ -240,6 +253,13 @@ BO_ 2147525121 PID_SOURCE_ACK: 3 Motor
  SG_ cur_src : 0|8@1+ (1,0) [0|255] "" Host
  SG_ vel_src : 8|8@1+ (1,0) [0|255] "" Host
  SG_ pos_src : 16|8@1+ (1,0) [0|255] "" Host
+
+BO_ 2147525377 SMOOTH_CFG_SET: 5 Host
+ SG_ param_id : 0|8@1+ (1,0) [0|255] "" Motor
+ SG_ value : 8|32@1+ (1,0) [0|4294967295] "" Motor
+
+BO_ 2147525633 SMOOTH_CFG_GET: 1 Host
+ SG_ param_id : 0|8@1+ (1,0) [0|255] "" Motor
 
 BO_ 2147525889 PID_PARAM_WRITE: 6 Host
  SG_ ring : 0|8@1+ (1,0) [0|255] "" Motor
@@ -294,6 +314,8 @@ BO_ 2147533569 DQ_CURRENT_ACK: 8 Motor
  SG_ iq : 32|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Host
 
 BO_ 2147533825 BUS_INFO_ACK: 8 Motor
+ SG_ vbus : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Host
+ SG_ ibus : 32|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Host
 
 BO_ 2147534081 TEMP_ACK: 8 Motor
  SG_ temp_fet : 0|32@1+ (1,0) [-3.4e+38|3.4e+38] "" Host
@@ -399,6 +421,7 @@ CM_ BO_ 2147484673 "上使能 IDLE->READY  CAN_ID=0x04<<8|MotorID";
 CM_ BO_ 2147484929 "下使能 READY/RUN->IDLE  CAN_ID=0x05<<8|MotorID";
 CM_ BO_ 2147485185 "停止运行 RUN->READY  CAN_ID=0x06<<8|MotorID";
 CM_ BO_ 2147485441 "软件复位 magic=0x5E7E7E5E ACK后延迟约200ms复位 广播不开放  CAN_ID=0x07<<8|MotorID";
+CM_ BO_ 2147485697 "关节坐标管理 op0/1请求1B op2/3请求5B;应答8B op/flags/reserved/value  CAN_ID=0x08<<8|MotorID";
 CM_ BO_ 2147487745 "开环电压  CAN_ID=0x10<<8|MotorID";
 CM_ BO_ 2147488001 "电流环  CAN_ID=0x11<<8|MotorID";
 CM_ BO_ 2147488257 "力矩环 Nm  CAN_ID=0x12<<8|MotorID";
@@ -423,20 +446,21 @@ CM_ BO_ 2147497729 "恒力控制 N或Nm  CAN_ID=0x37<<8|MotorID";
 CM_ BO_ 2147497985 "[Multi] 变阻抗 多帧(12B): kp/kd/rate  CAN_ID=0x38<<8|MotorID";
 CM_ BO_ 2147498241 "自适应重力补偿  CAN_ID=0x39<<8|MotorID";
 CM_ BO_ 2147498497 "落地缓冲  CAN_ID=0x3A<<8|MotorID";
-CM_ BO_ 2147504129 "[Multi] PVT插补 多帧(12B): pos/vel/time_ms  CAN_ID=0x50<<8|MotorID";
+CM_ BO_ 2147504129 "[Multi] PVT Hermite 12B: pos:f32/vel:f32/dt_ms:u16/seq:u8/flags:u8;每点ACK;START=1 END=2 PRELOAD=4仅首点;协议1.17收齐END后执行预装载;经典分包 FD单帧  CAN_ID=0x50<<8|MotorID";
 CM_ BO_ 2147504385 "[Multi] 三次样条 多帧(18B): seg_idx/coef[4]  CAN_ID=0x51<<8|MotorID";
 CM_ BO_ 2147504641 "[Multi] 梯形轨迹 多帧(12B): target/vmax/acc  CAN_ID=0x52<<8|MotorID";
 CM_ BO_ 2147504897 "[Multi] S型轨迹 多帧(16B): target/vmax/acc/jerk  CAN_ID=0x53<<8|MotorID";
 CM_ BO_ 2147505153 "回零  CAN_ID=0x54<<8|MotorID";
 CM_ BO_ 2147505409 "CANopen同步 SYNC对象  CAN_ID=0x55<<8|MotorID";
-CM_ BO_ 2147505665 "EtherCAT CSP 周期同步位置  CAN_ID=0x56<<8|MotorID";
-CM_ BO_ 2147505921 "EtherCAT CSV  CAN_ID=0x57<<8|MotorID";
-CM_ BO_ 2147506177 "EtherCAT CST  CAN_ID=0x58<<8|MotorID";
-CM_ BO_ 2147506433 "轮廓位置  CAN_ID=0x59<<8|MotorID";
+CM_ BO_ 2147505665 "CAN CSP 4B或8B(pos+vel_ff);首帧ACK 后续无ACK;20ms断流停机  CAN_ID=0x56<<8|MotorID";
+CM_ BO_ 2147505921 "CAN CSV 4B或8B(vel+acc);首帧ACK 后续无ACK  CAN_ID=0x57<<8|MotorID";
+CM_ BO_ 2147506177 "CAN CST 4B或8B(torque+slope);首帧ACK 后续无ACK  CAN_ID=0x58<<8|MotorID";
+CM_ BO_ 2147506433 "轮廓位置 单帧8B;速度/加减速/jerk由0x5F配置  CAN_ID=0x59<<8|MotorID";
 CM_ BO_ 2147506689 "轮廓速度  CAN_ID=0x5A<<8|MotorID";
 CM_ BO_ 2147506945 "轮廓力矩  CAN_ID=0x5B<<8|MotorID";
 CM_ BO_ 2147507201 "电子齿轮  CAN_ID=0x5C<<8|MotorID";
 CM_ BO_ 2147507457 "电子凸轮  CAN_ID=0x5D<<8|MotorID";
+CM_ BO_ 2147507969 "轮廓参数配置WRITE单帧8B;COMMIT/READ/STATUS/ABORT见协议文档  CAN_ID=0x5F<<8|MotorID";
 CM_ BO_ 2147512321 "脉冲方向  CAN_ID=0x70<<8|MotorID";
 CM_ BO_ 2147512577 "模拟量输入  CAN_ID=0x71<<8|MotorID";
 CM_ BO_ 2147512833 "PWM输入  CAN_ID=0x72<<8|MotorID";
@@ -449,7 +473,7 @@ CM_ BO_ 2147514369 "摩擦测试  CAN_ID=0x78<<8|MotorID";
 CM_ BO_ 2147514625 "惯量测试  CAN_ID=0x79<<8|MotorID";
 CM_ BO_ 2147514881 "电流环测试  CAN_ID=0x7A<<8|MotorID";
 CM_ BO_ 2147515137 "速度环测试  CAN_ID=0x7B<<8|MotorID";
-CM_ BO_ 2147516417 "周期同步帧 预留 回NACK(NOT_SUPPORTED)  CAN_ID=0x80<<8|MotorID";
+CM_ BO_ 2147516417 "周期同步 0或1B计数;广播ID=0;无ACK;缓存模式锁存  CAN_ID=0x80<<8|MotorID";
 CM_ BO_ 2147516673 "预存指令 预留 回NACK(NOT_SUPPORTED)  CAN_ID=0x81<<8|MotorID";
 CM_ BO_ 2147516929 "广播触发 预留 ID=0广播 回NACK(NOT_SUPPORTED)  CAN_ID=0x82<<8|MotorID";
 CM_ BO_ 2147520513 "L1驱动硬件底层校准 submode:1=ADC偏置 2=ADC增益 3=电流传感器 4=温度 5=母线电压 6=死区  CAN_ID=0x90<<8|MotorID";
@@ -464,6 +488,8 @@ CM_ BO_ 2147522561 "标定中止  CAN_ID=0x98<<8|MotorID";
 CM_ BO_ 2147524609 "[Multi] PID理论估计 多帧(13B): ring_mask/cur_bw/vel_bw/pos_bw  CAN_ID=0xA0<<8|MotorID";
 CM_ BO_ 2147524865 "PID来源切换 ring:0=电流 1=速度 2=位置 source:0=默认 1=Flash 2=理论估计 3=调试  CAN_ID=0xA1<<8|MotorID";
 CM_ BO_ 2147525121 "读PID来源应答 0=默认 1=Flash 2=理论估计 3=调试  CAN_ID=0xA2<<8|MotorID";
+CM_ BO_ 2147525377 "缓启动渐变配置写 id:0=enable 1=shape 2=duration 3~6=rate 7~12=thresh 13=模式切换兜底  CAN_ID=0xA3<<8|MotorID";
+CM_ BO_ 2147525633 "缓启动渐变配置读 应答4B单字段/0xFF多帧(52B整块)  CAN_ID=0xA4<<8|MotorID";
 CM_ BO_ 2147525889 "PID参数实时写 ring:0=D轴 1=Q轴 2=速度 3=位置 type:1=kp 2=ki 3=kd 4=output_limit 5=integral_limit 6=alpha 7=flags  CAN_ID=0xA5<<8|MotorID";
 CM_ BO_ 2147526145 "PID参数实时读 应答6B: ring/param_type/value(4B)  CAN_ID=0xA6<<8|MotorID";
 CM_ BO_ 2147528705 "清除故障 FAULT->IDLE  CAN_ID=0xB0<<8|MotorID";
@@ -479,7 +505,7 @@ CM_ BO_ 2147532801 "读实时反馈应答 CAN压缩: pos16+vel16+tq16+tmp8+err8 
 CM_ BO_ 2147533057 "读电机状态应答  CAN_ID=0xC1<<8|MotorID";
 CM_ BO_ 2147533313 "[Multi] 读相电流应答 多帧(12B): ia/ib/ic f32  CAN_ID=0xC2<<8|MotorID";
 CM_ BO_ 2147533569 "读DQ电流应答  CAN_ID=0xC3<<8|MotorID";
-CM_ BO_ 2147533825 "[Multi] 读母线信息应答 多帧(12B): vbus/ibus/power  CAN_ID=0xC4<<8|MotorID";
+CM_ BO_ 2147533825 "读母线信息应答8B单帧 上位机计算功率  CAN_ID=0xC4<<8|MotorID";
 CM_ BO_ 2147534081 "读温度应答  CAN_ID=0xC5<<8|MotorID";
 CM_ BO_ 2147534337 "读位置速度应答  CAN_ID=0xC6<<8|MotorID";
 CM_ BO_ 2147534593 "读多圈位置应答  CAN_ID=0xC7<<8|MotorID";
@@ -516,6 +542,7 @@ CM_ BO_ 2147546369 "按CAN-DI定向设置节点ID  CAN_ID=0xF5<<8|MotorID";
 CM_ BO_ 2147546625 "按CAN-DI触发物理设备指示  CAN_ID=0xF6<<8|MotorID";
 CM_ BO_ 2147548673 "错误应答 err_code见协议文档  CAN_ID=0xFE<<8|MotorID";
 
+SIG_VALTYPE_ 2147485697 value : 1;
 SIG_VALTYPE_ 2147487745 ud : 1;
 SIG_VALTYPE_ 2147487745 uq : 1;
 SIG_VALTYPE_ 2147488001 id_ref : 1;
@@ -545,11 +572,11 @@ SIG_VALTYPE_ 2147505665 pos : 1;
 SIG_VALTYPE_ 2147505921 vel : 1;
 SIG_VALTYPE_ 2147506177 torque : 1;
 SIG_VALTYPE_ 2147506433 pos : 1;
-SIG_VALTYPE_ 2147506433 vel : 1;
 SIG_VALTYPE_ 2147506689 vel : 1;
 SIG_VALTYPE_ 2147506689 acc : 1;
 SIG_VALTYPE_ 2147506945 torque : 1;
 SIG_VALTYPE_ 2147506945 slope : 1;
+SIG_VALTYPE_ 2147507969 value : 1;
 SIG_VALTYPE_ 2147512577 scale : 1;
 SIG_VALTYPE_ 2147513089 speed : 1;
 SIG_VALTYPE_ 2147514881 amp : 1;
@@ -558,6 +585,8 @@ SIG_VALTYPE_ 2147515137 amp : 1;
 SIG_VALTYPE_ 2147515137 freq : 1;
 SIG_VALTYPE_ 2147533569 id : 1;
 SIG_VALTYPE_ 2147533569 iq : 1;
+SIG_VALTYPE_ 2147533825 vbus : 1;
+SIG_VALTYPE_ 2147533825 ibus : 1;
 SIG_VALTYPE_ 2147534081 temp_fet : 1;
 SIG_VALTYPE_ 2147534081 temp_motor : 1;
 SIG_VALTYPE_ 2147534337 pos : 1;

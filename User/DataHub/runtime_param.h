@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "debug_config.h"
 #include "motor_param.h"
 #include "state_define.h"
 
@@ -18,30 +19,12 @@ struct motor_info_storage; /* motor_info_storage.h: motor_info_storage_t    */
 struct dev_power_monitor;  /* dev_power_monitor.h:  dev_power_monitor_t（原具名）*/
 struct dev_commun_uart;    /* dev_commun_uart.h:    dev_commun_uart_t（原具名）*/
 
-#define OFFSET_LUT_NUM 128
-#define DT             (1.0f / 10000.0f)
-
 /************************************* 枚举变量 *************************************/
 typedef enum
 {
 	M1 = 0,
 	MOTOR_MAX,
 } motor_num_e;
-
-typedef enum
-{
-	MOTOR_INFO_CTRL_IDLE = 0,      // 空闲
-	MOTOR_INFO_CTRL_UPDATE = 0x01, // 保存参数
-	MOTOR_INFO_CTRL_AMEND = 0x02,  // 修改参数
-	MOTOR_INFO_CTRL_CLEAR = 0x03,  // 清空参数
-	MOTOR_INFO_CTRL_MAX,
-} motor_info_ctrl_e;
-
-typedef enum
-{
-	ENCODER_DIR_NOCHANGE = 0, // 方向未变化
-	ENCODER_MODE_CHANGE = 1,  // 方向已变化
-} encoder_dir_e;
 
 /* DWT 耗时打点槽位索引(start/stop 区间存入 dwt_timer.duration_us[i])
  * 槽位按电流环 ISR 执行顺序排列; 分频槽位(位置环/速度环)在非执行拍保持上次值,
@@ -62,6 +45,20 @@ typedef enum
 	SYS_TIMER_RECORD_POWER_SYNTH = 11, /* step6: 母线电流合成(仅 SYNTH 通道板型) */
 	SYS_TIMER_RECORD_OBSERVER = 12,    /* 控制后观察者 motor_observer */
 	SYS_TIMER_RECORD_FAULT_DET = 13,   /* 全量电气故障检测(1kHz 错峰拍, NaN发散每拍不在内) */
+#if JM_DEBUG_DWT_TIMING
+	SYS_TIMER_RECORD_IRQ_ADC_CAPTURE = 14, /* 冻结注入采样与检查 PWM 采样窗口 */
+	SYS_TIMER_RECORD_CUR_PHASE_SAMPLE = 15, /* 相电流更新与重建 */
+	SYS_TIMER_RECORD_CUR_CLARKE = 16,
+	SYS_TIMER_RECORD_CUR_PARK = 17,
+	SYS_TIMER_RECORD_CUR_DRIVE_CHECK = 18, /* 电流环快速保护检查 */
+	SYS_TIMER_RECORD_CUR_DQ_PI = 19,       /* d/q 两轴 PI */
+	SYS_TIMER_RECORD_CUR_DECOUPLE = 20,    /* DQ 解耦及前馈补偿 */
+	SYS_TIMER_RECORD_CUR_VOLTAGE_LIMIT = 21, /* 电压矢量限幅及积分保持 */
+	SYS_TIMER_RECORD_CUR_INV_PARK = 22,   /* dq 电压设定与反 Park */
+	SYS_TIMER_RECORD_CUR_SVPWM = 23,
+	SYS_TIMER_RECORD_CUR_PWM_WRITE = 24,  /* 占空比检查、换算和 CCR 写入 */
+#endif
+	SYS_TIMER_RECORD_MAX_INDEX
 } sys_timer_record_index_e;
 
 /************************************* 三级变量 *************************************/
@@ -83,20 +80,6 @@ typedef struct sys_version_
 	base_version_t app;
 	base_version_t hardware;
 } sys_version_t;
-
-typedef struct
-{
-	float zero_ud;
-	float zero_ud_offset;
-	float uq;
-	float iq;
-	float id;
-	float velocity;
-	float pos_rad;
-	float target_pos_rad;
-	float target_velocity;
-	float target_current;
-} sys_control_data_t;
 
 /*****************************************************************************
  * @brief   运行时反馈/遥测量(按功能拆分, 由控制层/采集层周期刷新)
@@ -196,15 +179,6 @@ typedef struct task_count_
 	uint32_t period_cnt;
 	uint32_t display_cnt;
 	uint32_t idle_cnt;
-	uint32_t foc_open_static_cnt;
-	uint32_t foc_open_dynamic_cnt;
-	uint32_t foc_open_velocity_cnt;
-	uint32_t foc_current_cnt;
-	uint32_t foc_velocity_cnt;
-	uint32_t foc_position_cnt;
-	uint32_t foc_position_variable_freq_cnt;
-	uint32_t vofa_update_cnt;
-	uint32_t vofa_default_cnt;
 } system_task_cnt_t;
 
 /* 运行时系统量: 对应 READ_DEV_INFO(0xD0) / HEARTBEAT(0xD2) */
@@ -271,11 +245,13 @@ void user_data_init(void);
  *          上报帧把整块 float 一次性发出, 解析器固定映射到连续槽位, 故:
  *          - 加一个观测量 = 固件写一行 + 上位机加一个数据集(纯 GUI), 解析器不动。
  *          - 通道含义由使用者自行约定(建议在调用处注释), 不固化字段名。
- *          0~7 为历史通道; 8~15 为 FOC 补偿诊断:
+ *          JM_DEBUG_DWT_TIMING 开启时，按 SYS_TIMER_RECORD_ 槽位上报耗时(µs)。
+ *          常规模式下 0~7 为历史通道; 8~15 为 FOC 补偿诊断:
  *          ud_pi, uq_pi, ud_cross, uq_bemf, ud, uq, omega_mech, config。
+ *          16~31 为原始三相、窗口标志、谷底两侧CCR、计数及PI积分。
  *          上位机按实际帧长解析，无需改协议字段。
  */
-#define JM_DBG_CH 16 /* 调试通道数; 0~7兼容旧通道, 8~15为FOC补偿诊断 */
+#define JM_DBG_CH 32 /* 原0~15保留；16~31为采样窗口诊断 */
 extern float jm_dbg[JM_DBG_CH];
 
 /**************************************** 数据接口 ****************************************/

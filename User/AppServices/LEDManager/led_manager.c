@@ -43,6 +43,7 @@ typedef enum
 /* ==================================================================== */
 /*  状态映射表: top_fsm_e → LED 行为                                       */
 /* ==================================================================== */
+/** @brief 将顶层状态映射为故障灯的常亮或闪烁动作。 */
 static led_action_e map_fault_led(top_fsm_e state)
 {
 	switch (state)
@@ -54,6 +55,7 @@ static led_action_e map_fault_led(top_fsm_e state)
 	}
 }
 
+/** @brief 将顶层状态映射为状态灯的常亮或闪烁动作。 */
 static led_action_e map_status_led(top_fsm_e state)
 {
 	switch (state)
@@ -69,6 +71,7 @@ static led_action_e map_status_led(top_fsm_e state)
 	}
 }
 
+/** @brief 仅在动作变化时重设单色灯，随后推进其闪烁计时。 */
 static void apply_action(dev_led_t *led, led_action_e act)
 {
 	switch (act)
@@ -92,6 +95,7 @@ static led_action_e s_last_act_fault = LED_ACT_OFF;
 static led_action_e s_last_act_status = LED_ACT_OFF;
 static uint32_t s_identify_until_ms = 0u;
 
+/** @brief 初始化 LED 管理器（初始化对象池 + 默认常灭） */
 void led_manager_init(void)
 {
 	dev_led_t *led1 = dev_led_get(LED_ID_1);
@@ -111,6 +115,7 @@ void led_manager_init(void)
 	s_identify_until_ms = 0u;
 }
 
+/** @brief CAN-DI物理识别临时覆盖，使用状态灯快闪 */
 void led_manager_identify(uint32_t duration_ms)
 {
 	s_identify_until_ms = (duration_ms == 0u) ? 0u : (HAL_GetTick() + duration_ms);
@@ -119,6 +124,7 @@ void led_manager_identify(uint32_t duration_ms)
 	s_last_act_status = (led_action_e)0xFF;
 }
 
+/** @brief LED 状态周期更新（由 thread_display 10ms 周期调用） */
 void led_manager_update(void)
 {
 	top_fsm_e state = motor_loop_get()->sys.top_state;
@@ -128,7 +134,7 @@ void led_manager_update(void)
 	dev_led_t *led2 = dev_led_get(LED_ID_2);
 	uint32_t now_ms = HAL_GetTick();
 
-	/* 异常级故障活动(降功率运行, 无故障级停机): LED1 慢闪提示 */
+	/* 异常级故障活动：LED1 慢闪提示 */
 	if (act_fault == LED_ACT_OFF)
 	{
 		uint32_t lv = fault_mgr_level_active();
@@ -193,6 +199,7 @@ typedef struct
 	led_action_e act;
 } rgb_pattern_t;
 
+/** @brief 将顶层状态映射为 RGB 灯颜色和闪烁周期。 */
 static rgb_pattern_t map_state_pattern(top_fsm_e state)
 {
 	switch (state)
@@ -206,6 +213,7 @@ static rgb_pattern_t map_state_pattern(top_fsm_e state)
 	}
 }
 
+/** @brief 将 RGB 模式参数写入灯设备，并推进其输出更新。 */
 static void rgb_apply(dev_rgb_led_t *rgb, const rgb_pattern_t *pat)
 {
 	switch (pat->act)
@@ -234,6 +242,7 @@ static void rgb_apply(dev_rgb_led_t *rgb, const rgb_pattern_t *pat)
 static rgb_pattern_t s_last_pat = {RGB_BLACK, LED_ACT_OFF};
 static uint32_t s_identify_until_ms = 0u;
 
+/** @brief 初始化 LED 管理器（初始化对象池 + 默认常灭） */
 void led_manager_init(void)
 {
 	dev_rgb_led_t *rgb = dev_rgb_led_get(RGB_LED_ID_1);
@@ -248,6 +257,7 @@ void led_manager_init(void)
 	s_identify_until_ms = 0u;
 }
 
+/** @brief CAN-DI物理识别临时覆盖，使用状态灯快闪 */
 void led_manager_identify(uint32_t duration_ms)
 {
 	s_identify_until_ms = (duration_ms == 0u) ? 0u : (HAL_GetTick() + duration_ms);
@@ -256,6 +266,7 @@ void led_manager_identify(uint32_t duration_ms)
 	s_last_pat.act = (led_action_e)0xFF;
 }
 
+/** @brief LED 状态周期更新（由 thread_display 10ms 周期调用） */
 void led_manager_update(void)
 {
 	top_fsm_e state = motor_loop_get()->sys.top_state;
@@ -263,7 +274,7 @@ void led_manager_update(void)
 	dev_rgb_led_t *rgb = dev_rgb_led_get(RGB_LED_ID_1);
 	uint32_t now_ms = HAL_GetTick();
 
-	/* 异常级故障活动(降功率运行, 无故障级停机): 黄色慢闪提示 */
+	/* 异常级故障活动：黄色慢闪提示 */
 	if (state != TOP_FSM_FAULT && state != TOP_FSM_SAFETY && state != TOP_FSM_BOOTLOADER)
 	{
 		uint32_t lv = fault_mgr_level_active();

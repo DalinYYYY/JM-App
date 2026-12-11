@@ -20,9 +20,13 @@
  */
 
 #include "system_state.h"
+#if defined(JM_OTA_CE)
+#include "jm_ota_app.h"
+#endif
 #include "calib_mgr.h"
 #include "fault_manager.h"
 #include "motor_mode.h" /* motor_load_sim_reset: 负载模拟模式进入复位 */
+#include "jm_cmd_def.h" /* JM_ENABLE_BODE_SWEEP 编译裁剪开关 */
 #include "dev_dwt_counter.h" /* ISR 分段耗时打点(调试期) */
 #include "runtime_param.h"   /* SYS_TIMER_RECORD_ 打点索引 */
 #include "cogging_comp.h" /* 齿槽表落盘互锁: 本文件包含链不经 dev_config.h,
@@ -81,10 +85,10 @@ static const run_state_e s_ctrl_mode_to_run_state[CONTROL_MODE_MAX] = {
 	[CONTROL_MODE_S_CURVE_TRAJ] = RUN_STATE_S_CURVE_TRAJ,
 	[CONTROL_MODE_HOMING] = RUN_STATE_HOMING,
 	[CONTROL_MODE_CANOPEN_SYNC] = RUN_STATE_POSITION, /* SYNC 同步位置 */
-	[CONTROL_MODE_ETHERCAT_CSP] = RUN_STATE_POSITION, /* CSP = Cyclic Sync Position */
-	[CONTROL_MODE_ETHERCAT_CSV] = RUN_STATE_VELOCITY, /* CSV = Cyclic Sync Velocity */
-	[CONTROL_MODE_ETHERCAT_CST] = RUN_STATE_TORQUE,   /* CST = Cyclic Sync Torque */
-	[CONTROL_MODE_PP] = RUN_STATE_POSITION,           /* Profile Position（前期复用 POSITION）*/
+	[CONTROL_MODE_ETHERCAT_CSP] = RUN_STATE_CYCLIC_POSITION, /* CSP = Cyclic Sync Position */
+	[CONTROL_MODE_ETHERCAT_CSV] = RUN_STATE_CYCLIC_VELOCITY, /* CSV = Cyclic Sync Velocity */
+	[CONTROL_MODE_ETHERCAT_CST] = RUN_STATE_CYCLIC_TORQUE,   /* CST = Cyclic Sync Torque */
+	[CONTROL_MODE_PP] = RUN_STATE_PROFILE_POSITION,
 	[CONTROL_MODE_PV] = RUN_STATE_PROFILE_VELOCITY,   /* Profile Velocity → 独立模式文件 */
 	[CONTROL_MODE_PT] = RUN_STATE_PROFILE_TORQUE,     /* Profile Torque → 独立模式文件 */
 	[CONTROL_MODE_ELECTRONIC_GEAR] = RUN_STATE_ELECTRONIC_GEAR,
@@ -248,6 +252,10 @@ void top_fsm_switch(system_state_t *sys, top_fsm_e new_state)
 			break;
 	}
 
+#if defined(JM_OTA_CE)
+	jm_ota_app_power(new_state == TOP_FSM_READY || new_state == TOP_FSM_RUN ||
+	                 new_state == TOP_FSM_CALIB);
+#endif
 	sys->top_state = new_state;
 }
 
@@ -272,24 +280,16 @@ void run_state_switch(system_state_t *sys, run_state_e new_state, uint32_t trans
 	{
 		return;
 	}
-	/* 扫频带有内部时序和 TRACE 点边界，不能在普通参考平滑过渡期间  */
-	if (new_state == RUN_STATE_TEST_SWEEP_FREQ)
-	{
-		transition_force_complete(&sys->trans_mgr.trans);
-		sys->trans_mgr.target_run_state = new_state;
-		sys->motor.run_state = new_state;
-		return;
-	}
-
 	/* 负载模拟模式: 过渡启动前复位运行时状态(相位/计时/加速度估计) */
 	if (new_state >= RUN_STATE_PASSIVE_TORQUE && new_state <= RUN_STATE_IMPACT_LOAD)
 		motor_load_sim_reset(&sys->motor);
-
-	/* PV 速度轮廓: 复位斜坡状态, 下拍从实测速度无扰起步 */
-	if (new_state == RUN_STATE_PROFILE_VELOCITY)
-		motor_profile_vel_reset(&sys->motor);
-
-	transition_mgr_on_mode_switch(&sys->trans_mgr, new_state, trans_count, &sys->motor.ref);
+	if (new_state == RUN_STATE_PROFILE_POSITION || new_state == RUN_STATE_HOMING)
+		sys->motor.pp.active = 0u;
+	/* 所有跨模式切换统一进入过渡管理器。扫频拥有内部时序，
+	 * 由过渡管理器以零时长策略提交，避免插值改变扫频点边界。 */
+	transition_mgr_on_mode_switch(&sys->trans_mgr, new_state,
+		(new_state == RUN_STATE_TEST_SWEEP_FREQ) ? 0u : trans_count,
+		&sys->motor.ref);
 }
 
 /**
@@ -323,11 +323,17 @@ void motor_control_loop(system_state_t *sys, bool fault_tick)
 
 	// 运行态：所有过渡策略收敛到 transition_mgr_step
 	transition_mgr_step(&sys->trans_mgr, sys);
+	/* 电机过温在 RUN 态先按 STOP 渐变到零；完成切 READY 的本拍立即锁入
+	 * FAULT，避免 READY 态留下重新启动窗口。 */
+	if (sys->top_state == TOP_FSM_READY && fault_mgr_ramp_stop_active() != 0u)
+		top_fsm_switch(sys, TOP_FSM_FAULT);
+#if (JM_ENABLE_BODE_SWEEP == 1)
 	if (sys->motor.run_state == RUN_STATE_TEST_SWEEP_FREQ && motor_sweep_is_complete(&sys->motor) && sys->motor.sweep_finish_pending == 0u)
 	{
 		sys->motor.ref.ctrl_type = REF_CTRL_IDLE;
 		top_fsm_switch(sys, TOP_FSM_READY);
 	}
+#endif
 }
 
 /**
@@ -351,15 +357,25 @@ void fault_check(system_state_t *sys, bool fault_tick)
 
 	if (fault_tick)
 	{
-		dev_dwt_counter_start(SYS_TIMER_RECORD_FAULT_DET); /* 分段耗时: 全量电气检测 */
+		DEV_DWT_MODULE_START(SYS_TIMER_RECORD_FAULT_DET); /* 分段耗时: 全量电气检测 */
 		fault_mgr_poll_fast();
-		dev_dwt_counter_stop(SYS_TIMER_RECORD_FAULT_DET);
+		DEV_DWT_MODULE_STOP(SYS_TIMER_RECORD_FAULT_DET);
 	}
 	fault_mgr_sync_compat(sys);
 
 	if (sys->fault_code != 0u)
 	{
+		/* 仅电机过温故障活动时，复用 CONTROL_MODE_STOP 的缓启动停机路径。
+		 * 其他故障级仍立即进入 FAULT；不支持渐停的运行模式安全回退为立即停机。 */
+		if (fault_mgr_ramp_stop_active() != 0u && sys->top_state == TOP_FSM_RUN)
+		{
+			sys->ctrl_mode = CONTROL_MODE_STOP;
+			if (transition_mgr_on_fault_stop(&sys->trans_mgr, sys))
+				return;
+		}
+#if (JM_ENABLE_BODE_SWEEP == 1)
 		motor_sweep_abort(&sys->motor);
+#endif
 		sys->motor.ref.ctrl_type = REF_CTRL_IDLE;
 		top_fsm_switch(sys, TOP_FSM_FAULT);
 	}
@@ -377,7 +393,8 @@ void fault_check(system_state_t *sys, bool fault_tick)
 static bool cogging_flush_busy(void)
 {
 #if defined(USE_DEV_FLASH)
-	return cogging_comp_get_write_state() == 1u;
+	uint8_t state = cogging_comp_get_write_state();
+	return state == 1u || (cogging_comp_review_write() && (state == 2u || state == 3u));
 #else
 	return false;
 #endif
@@ -393,6 +410,11 @@ static bool cogging_flush_busy(void)
  */
 void process_ctrl_cmd(system_state_t *sys, ctrl_mode_e cmd)
 {
+#if defined(JM_OTA_CE)
+	if (jm_ota_app_holding() && cmd != CONTROL_MODE_ESTOP &&
+	    cmd != CONTROL_MODE_DISABLE && cmd != CONTROL_MODE_IDLE)
+		return;
+#endif
 	if (cmd >= CONTROL_MODE_MAX)
 		return;
 

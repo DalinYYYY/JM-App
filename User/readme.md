@@ -67,11 +67,10 @@ User/
 
 **包含文件**：
 
-- `utils.c/h`：通用数学与信号处理工具（角度归一化、快速三角函数、FFT、滤波、CRC32C 等，面向 M4F 单精度优化）
+- `utils.c/h`：通用数学与信号处理工具（CRC32C 校验及控制算法所需数学常量）
 - `pid_core.c/h`：PID 控制器核心（运行时状态 + 算法配置标志）
 - `crc16.c/h`：CRC16 校验算法（协议帧校验用）
 - `assert_report.c/h`：断言与错误上报
-- `vofa.c/h`：VOFA+ 上位机 JustFloat 数据上送与接收解析
 
 ---
 
@@ -84,7 +83,7 @@ User/
 - `system_config.h`：系统级配置（任务栈/优先级/频率、版本等）
 - `control_config.h`：控制算法参数（环频率、PID 默认值、采样频率等）
 - `protocol_config.h`：通信协议配置（CAN/UART 波特率、设备地址等）
-- `debug_config.h`：调试配置（打印、断言、VOFA 开关等）
+- `debug_config.h`：调试配置（打印、断言等）
 - `motor_profile.c/h`：电机型号参数库（唯一真相源）。集中各电机电气身份参数（R/Ld/Lq/flux/pole_pairs/KT/KE 等），三处消费方 `DataHub/motor_param.c`、`DataHub/motor_info.c`、`MotorCalibration/calib_config.h` 通过 `#include` 引用；型号选择在各板 `Board/<板名>/Config/motor_config_board.h` 的 `MOTOR_PROFILE_BOARD` 宏，未指定的板由 `motor_profile.h` 兜底为 GM4820H
 - `board_select.h`：板级选择器。通过 `JM_BOARD_V1` / `JM_BOARD_SFOC` 宏二选一，引入 `Board/<板名>/Config/dev_config_board.h` 与 `motor_config_board.h`
 

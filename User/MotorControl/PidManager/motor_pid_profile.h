@@ -1,3 +1,7 @@
+/**
+ * @file motor_pid_profile.h
+ * @brief PID 参数配置、运行状态及协议批量事务接口。
+ */
 #ifndef __MOTOR_PID_PROFILE_H__
 #define __MOTOR_PID_PROFILE_H__
 
@@ -47,38 +51,15 @@ void motor_pid_profile_init(const motor_param_t *motor_param);
 const pid_param_t *motor_pid_profile_get(motor_pid_profile_id_e id);
 
 /**
- * @brief 设置指定ID的PID参数
- * @param id 配置文件ID
- * @param param 新的PID参数
- * @return 0成功，-1失败
- */
-int motor_pid_profile_set(motor_pid_profile_id_e id, const pid_param_t *param);
-
-/**
  * @brief 从电机参数加载PID配置
  * @param motor_param 电机参数指针
  */
 void motor_pid_profile_load_from_motor_param(const motor_param_t *motor_param);
 
-/**
- * @brief 保存PID配置到电机参数
- * @param motor_param 电机参数指针
- */
-void motor_pid_profile_save_to_motor_param(motor_param_t *motor_param);
-
 /* ==================== 0xA5/0xA6 单字段读写 API ==================== */
 /* param_type: 1=kp 2=ki 3=kd 4=output_limit 5=integral_limit 6=output_filter_alpha 7=flags
  * value4 为 4 字节小端, float 字段按 memcpy 转换, flags 为 uint32_t 直传。
  * 0xA5(写)仅 DEBUG source 下调用; 0xA6(读)随时可调。 */
-
-/**
- * @brief  按参数类型写入单个 PID 参数 (0xA5 调用)
- * @param  id          profile ID (0=D轴 1=Q轴 2=速度 3=位置)
- * @param  param_type  参数类型 (1~7)
- * @param  value4      4 字节小端值指针
- * @return 0=成功 -1=参数非法
- */
-int motor_pid_profile_set_param(uint8_t id, uint8_t param_type, const uint8_t *value4);
 
 /**
  * @brief  按参数类型读取单个 PID 参数 (0xA6 调用)
@@ -89,16 +70,23 @@ int motor_pid_profile_set_param(uint8_t id, uint8_t param_type, const uint8_t *v
  */
 int motor_pid_profile_get_param(uint8_t id, uint8_t param_type, uint8_t *out_value4);
 
-/* A5 param_type=0 的原子批量写，entries 为 count:u8 + (type:u8,value4)*。 */
+/**
+ * @brief A5 param_type=0 的原子批量写，entries 为 count:u8 + (type:u8,value4)*。
+ * @param id : PID profile ID，须小于 MOTOR_PID_PROFILE_MAX。
+ * @param entries : 批量载荷：count:u8 + count*(type:u8,value4)，value4 为小端。
+ * @param entries_len : 载荷字节数，必须等于 1+count*5；count 为 1~7。
+ * @param output_limit_max : 允许的输出上限，与该环 PID 输出同单位；非正值不限制上限。
+ * @return : 0=整批校验并提交；-1=载荷、字段或配置非法，原配置保持不变。
+ */
 int motor_pid_profile_apply_batch(uint8_t id, const uint8_t *entries,
                                   uint16_t entries_len, float output_limit_max);
-int motor_pid_profile_validate(const pid_param_t *param, float output_limit_max);
-
 /**
- * @brief 恢复指定配置文件的默认值
- * @param id 配置文件ID
+ * @brief 检查 PID 增益、滤波及输出限幅是否满足合法范围。
+ * @param param : 待校验 PID 配置；NULL 返回失败。
+ * @param output_limit_max : 该环允许的输出上限，与 PID 输出使用同一单位。
+ * @return : 0=合法；-1=配置、数值或限幅非法。
  */
-void motor_pid_profile_restore_default(motor_pid_profile_id_e id);
+int motor_pid_profile_validate(const pid_param_t *param, float output_limit_max);
 
 /**
  * @brief 初始化PID运行时状态

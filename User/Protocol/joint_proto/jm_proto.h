@@ -54,8 +54,8 @@ extern "C"
 	/* ---------------- 实时反馈数据(读命令的数据源) ---------------- */
 	typedef struct
 	{
-		float pos;           /* 电机端多圈位置 θ_m rad (带符号, ±∞) */
-		float vel;           /* 电机端机械角速度 rad/s */
+		float pos;           /* 关节位置 rad，相对设备零位；有效性查询 0x08 */
+		float vel;           /* 关节角速度 rad/s */
 		float pos_ref;       /* 位置目标 rad */
 		float vel_ref;       /* 速度目标 rad/s */
 		float torque;        /* 输出端力矩 Nm */
@@ -87,6 +87,24 @@ extern "C"
 		/* 设置控制模式并下发目标(CMD 0x00~0xB8)。payload/len 为该命令的原始载荷,
 		 * 协议层已用小端助手解析的责任留给应用; 也可在此直接按 cmd 解析。*/
 		jm_err_e (*set_mode)(uint8_t cmd, const uint8_t *payload, uint16_t len);
+		/* 周期同步设定值快路径(CMD 0x56/0x57/0x58)。
+		 * CAN RX ISR 传入接收时刻，UART 传 0 由应用读取当前时刻。
+		 * 必须非阻塞、无 Flash/打印/动态内存。
+		 * 返回 1=周期帧已消费（不入普通队列、不应答）；
+		 * 返回 0=首帧或需走 set_mode 完成状态机握手。 */
+		uint8_t (*cyclic_setpoint)(uint8_t cmd, const uint8_t *payload,
+		                           uint16_t len, uint32_t tick_ms);
+		/* Cancel an unqueued first-frame reservation; never performs motion. */
+		void (*cyclic_cancel)(void);
+		/* ISR-safe SYNC latch, shared by 0x80 and 0xF2. No response. */
+		void (*cyclic_sync)(const uint8_t *payload, uint16_t len, uint32_t tick_ms);
+		/* 0x5F 独立轮廓配置事务；应答最多 8B，可在经典 CAN 单帧返回。 */
+		jm_err_e (*profile_config)(const uint8_t *payload, uint16_t len,
+		                           uint8_t out[8], uint16_t *out_len);
+		/* 0x08: op=0 status, 1 save current zero, 2 save old-coordinate zero,
+		 * 3 restore from known joint position. Reply is always 8B. */
+		jm_err_e (*position_config)(const uint8_t *payload, uint16_t len,
+		                           uint8_t out[8]);
 
 		/* Bode 扫频专用分发(CMD 0x76): 成功启动时写入 ACK{session:u16,
 		 * point_count:u16,duration_x100:u32}; 停止命令 ACK 为空。 */
@@ -129,6 +147,8 @@ extern "C"
 		                         uint8_t *out, uint16_t *out_len);
 		/* 通信任务取一批已采样数据; 不在控制ISR内调用。 */
 		jm_err_e (*trace_pop)(uint8_t *out, uint16_t *out_len);
+		jm_err_e (*phase_current_capture)(const uint8_t *payload, uint16_t len,
+		                                  uint8_t *out, uint16_t *out_len);
 
 		/* 批量读参数(CMD 0xE2): 从 start_id 起连续读 count 个, 应答体由实现层组织为
 		 * [start_id:u16][count:u8][[type:u8][value]...] 并写入 out, 写回 *out_len。
@@ -237,6 +257,10 @@ extern "C"
 		 * 安全停机并应答 ACK, 由 jm_app_soft_reset_poll 延迟执行 NVIC_SystemReset,
 		 * 延迟窗口保证 ACK 发送完成与停机电流衰减。可为 NULL(回 NACK)。*/
 		jm_err_e (*soft_reset)(uint32_t magic);
+
+		/* 0x99, optional, appended for ABI evolution. out capacity is 211 bytes. */
+		jm_err_e (*cogging_result)(const uint8_t *payload, uint16_t len,
+			uint8_t *out, uint16_t *out_len);
 	} jm_proto_ops_t;
 
 	/* ---------------- 协议实例 ---------------- */
@@ -244,24 +268,35 @@ extern "C"
 	{
 		const jm_proto_ops_t *ops; /* 业务回调 */
 		uint8_t motor_id;          /* 本机地址(CAN用; 串口可忽略) */
-		/* 异步命令序列号: 0=同步命令(无 seq), 1~255=异步命令递增循环。
-		 * 由 jm_proto_async_alloc_seq() 分配; PENDING 即时 NACK 与最终 ACK/NACK 携带同一 seq。
-		 * 上位机据此匹配请求与最终应答, 防止应答丢失导致重试重复执行(如 Flash 擦写)。*/
-		uint8_t async_seq;
 		/* 应答输出缓冲(由 dispatch 填充, 调用方取走发送) */
 		uint8_t reply[1 + JM_PAYLOAD_MAX]; /* reply[0]=CMD, 其后为载荷 */
 		uint16_t reply_len;                /* 含CMD的总长度; 0 表示无需应答 */
 	} jm_proto_t;
 
 	/* ---------------- 小端编解码助手(串口/CAN共用) ---------------- */
+	/**
+	 * @brief 从两个小端字节读取无符号 16 位值。
+	 * @param p : 输入缓冲，调用方保证非空且至少可读 2 字节。
+	 * @return : 按小端解码的值；本函数不校验长度或数值范围。
+	 */
 	static inline uint16_t jm_rd_u16(const uint8_t *p)
 	{
 		return (uint16_t)(p[0] | (p[1] << 8));
 	}
+	/**
+	 * @brief 从四个小端字节读取无符号 32 位值。
+	 * @param p : 输入缓冲，调用方保证非空且至少可读 4 字节。
+	 * @return : 按小端解码的值；本函数不校验长度或数值范围。
+	 */
 	static inline uint32_t jm_rd_u32(const uint8_t *p)
 	{
 		return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 	}
+	/**
+	 * @brief 按四字节小端位表示读取浮点值。
+	 * @param p : 输入缓冲，调用方保证非空且至少可读 4 字节。
+	 * @return : 按小端解码的值；本函数不校验长度或数值范围。
+	 */
 	static inline float jm_rd_f32(const uint8_t *p)
 	{
 		union
@@ -272,11 +307,21 @@ extern "C"
 		v.u = jm_rd_u32(p);
 		return v.f;
 	}
+	/**
+	 * @brief 将无符号 16 位值写为两个小端字节。
+	 * @param p : 输出缓冲，调用方保证非空且至少可写 2 字节。
+	 * @param v : 待编码值；浮点值按位表示传输。
+	 */
 	static inline void jm_wr_u16(uint8_t *p, uint16_t v)
 	{
 		p[0] = (uint8_t)v;
 		p[1] = (uint8_t)(v >> 8);
 	}
+	/**
+	 * @brief 将无符号 32 位值写为四个小端字节。
+	 * @param p : 输出缓冲，调用方保证非空且至少可写 4 字节。
+	 * @param v : 待编码值；浮点值按位表示传输。
+	 */
 	static inline void jm_wr_u32(uint8_t *p, uint32_t v)
 	{
 		p[0] = (uint8_t)v;
@@ -284,6 +329,11 @@ extern "C"
 		p[2] = (uint8_t)(v >> 16);
 		p[3] = (uint8_t)(v >> 24);
 	}
+	/**
+	 * @brief 将浮点值的位表示写为四个小端字节。
+	 * @param p : 输出缓冲，调用方保证非空且至少可写 4 字节。
+	 * @param f : 待编码值；浮点值按位表示传输。
+	 */
 	static inline void jm_wr_f32(uint8_t *p, float f)
 	{
 		union
@@ -327,65 +377,6 @@ extern "C"
 	 *         reply_len>0 时调用方需把 reply 经各自传输层发回。
 	 */
 	jm_err_e jm_proto_dispatch(jm_proto_t *proto, uint8_t cmd, const uint8_t *payload, uint16_t len);
-
-	/* ---------------- 异步命令序列号机制 ----------------
-	 * 异步命令双时序协议:
-	 *   1. 收到命令立即校验, 失败 -> 即时 NACK(err_code, seq=0)
-	 *   2. 校验通过, 排队异步执行 -> 即时 NACK(PENDING, seq=N)
-	 *   3. 异步任务完成 -> 最终 ACK(seq=N) 或 NACK(err_code, seq=N)
-	 * seq 由 jm_proto_async_alloc_seq() 分配, 1~255 循环(0 保留给同步命令)。
-	 * 上位机通过 seq 匹配 PENDING 与最终应答; 若最终应答丢失, 重试时下位机 seq 已递增,
-	 * 上位机可据此识别"上次已执行"避免重复 Flash 擦写。
-	 *
-	 * 开发期简化: 仅引入 seq 基础设施 + API, 不强制所有耗时命令改异步。
-	 *   - 标定命令(0x90~0x96): 已是异步(切 CALIB 态由状态机 poll), 暂不回 PENDING,
-	 *     保留同步 ACK + 0x97 进度查询机制。
-	 *   - Flash 保存(0xE4/0xEA): 开发期通信负载低, 暂保持同步执行;
-	 *     量产期若性能问题再改异步 flag + PENDING。
-	 *   - 预留命令(0x80~0x82/0xCC~0xCF): 回 NACK(NOT_SUPPORTED, seq=0)。 */
-
-	/**
-	 * @brief  分配新的异步序列号 (1~255 循环, 0 保留给同步命令)
-	 * @param  proto  实例
-	 * @return 新 seq (1~255); 同时写入 proto->async_seq
-	 * @note   线程安全: 仅在通信线程上下文调用; ISR 中不可调用。
-	 *         典型用法: ops 回调排队异步任务时调用, 把返回 seq 存入异步上下文,
-	 *         最终应答时携带同一 seq。
-	 */
-	uint8_t jm_proto_async_alloc_seq(jm_proto_t *proto);
-
-	/**
-	 * @brief  组织异步命令的即时 PENDING 应答 (NACK with err_code=PENDING + seq)
-	 * @param  proto  实例
-	 * @param  cmd    原命令码
-	 * @param  seq    异步序列号(由 jm_proto_async_alloc_seq 分配)
-	 * @return JM_ERR_PENDING (同时填充 proto->reply)
-	 * @note   应答格式: [0xFE][cmd][0x0B][seq] (4B)
-	 */
-	jm_err_e jm_proto_reply_pending(jm_proto_t *proto, uint8_t cmd, uint8_t seq);
-
-	/**
-	 * @brief  组织异步命令的最终 ACK (携带 seq, 由通信线程在异步任务完成后调用)
-	 * @param  proto    实例
-	 * @param  cmd      原命令码
-	 * @param  status   状态字节(0=成功, 其余由命令定义; 写入 ACK 载荷首字节)
-	 * @param  seq      异步序列号(与 PENDING 携带的 seq 一致)
-	 * @return JM_ERR_OK (同时填充 proto->reply)
-	 * @note   应答格式: [cmd][seq][status] (3B); 调用方需主动发送 proto->reply。
-	 *         与同步 ACK(2B: [cmd][status]) 区别: 异步 ACK 多 1 字节 seq。
-	 */
-	jm_err_e jm_proto_reply_ack_async(jm_proto_t *proto, uint8_t cmd, uint8_t status, uint8_t seq);
-
-	/**
-	 * @brief  组织异步命令的最终 NACK (携带 seq, 由通信线程在异步任务完成后调用)
-	 * @param  proto    实例
-	 * @param  cmd      原命令码
-	 * @param  err      错误码(具体失败原因)
-	 * @param  seq      异步序列号(与 PENDING 携带的 seq 一致)
-	 * @return err (同时填充 proto->reply)
-	 * @note   应答格式: [0xFE][cmd][err_code][seq] (4B); 与同步 NACK(3B, seq=0) 区别: 多 1 字节 seq。
-	 */
-	jm_err_e jm_proto_reply_nack_async(jm_proto_t *proto, uint8_t cmd, jm_err_e err, uint8_t seq);
 
 #ifdef __cplusplus
 }

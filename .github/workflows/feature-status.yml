@@ -1,0 +1,97 @@
+name: 功能看板
+
+on:
+  push:
+    paths:
+      - "README.md"
+      - "Board/**"
+      - "User/**"
+      - "UserRead/feature-dashboard/**"
+      - ".github/workflows/feature-status.yml"
+  pull_request:
+    paths:
+      - "README.md"
+      - "Board/**"
+      - "User/**"
+      - "UserRead/feature-dashboard/**"
+      - ".github/workflows/feature-status.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feature-status-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      REPO_SOURCES: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 校验清单并构建交互看板
+        run: |
+          python3 -B UserRead/feature-dashboard/generate.py --validate \
+            --site-dir "$RUNNER_TEMP/feature-site" --repo-url "$REPO_SOURCES"
+      - name: 上传 GitHub Pages 产物
+        if: >-
+          github.event_name != 'pull_request' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          vars.FEATURE_STATUS_PAGES_URL != ''
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/feature-site
+
+  refresh:
+    needs: build
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      PAGES_URL: ${{ vars.FEATURE_STATUS_PAGES_URL }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+      - name: 刷新首页与明细
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            echo "A newer default-branch revision superseded this run."
+            exit 0
+          fi
+          python3 -B UserRead/feature-dashboard/generate.py --pages-url "$PAGES_URL"
+          git add -- README.md UserRead/feature-dashboard/README.md \
+            UserRead/feature-dashboard/coverage.svg UserRead/feature-dashboard/coverage-dark.svg \
+            UserRead/feature-dashboard/dashboard.html
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'docs: 更新关节电机功能看板'
+          git push origin "HEAD:$GITHUB_REF"
+
+  pages:
+    needs: build
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      vars.FEATURE_STATUS_PAGES_URL != ''
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 发布交互看板
+        id: deployment
+        uses: actions/deploy-pages@v4

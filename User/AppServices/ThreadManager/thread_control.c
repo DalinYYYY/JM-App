@@ -19,6 +19,7 @@
 #include "thread_control.h"
 #include "runtime_param.h"
 
+/** @brief 执行控制任务的线程调度和运行计数；三环计算由控制中断驱动。 */
 void control_thread(void const *argument)
 {
 	drv_rtos_delay_ms(INTO_THREAD_DELAY / 20);

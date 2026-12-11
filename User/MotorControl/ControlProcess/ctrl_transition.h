@@ -1,3 +1,7 @@
+/**
+ * @file ctrl_transition.h
+ * @brief 运行参考混合、变化率估算和参考平滑。
+ */
 #ifndef __TRANSITION_H__
 #define __TRANSITION_H__
 
@@ -69,7 +73,7 @@ void transition_start(transition_t *trans, uint32_t duration, const motor_ref_t 
  * @param dt 控制周期(s)，用于把每拍混合斜率换算为加速度(rad/s²)
  * @return true: 过渡完成; false: 过渡进行中
  * @note 过渡进行中 out_ref->accel 为混合速度的解析导数：
- *       LINEAR 恒斜率 Δv/T；SCURVE 按 smoothstep 导数 6r(1-r)·Δv/T。
+ *       固定端点的混合导数加上目标轨迹的 ratio × new_ref->accel。
  *       过渡完成/空闲时 accel 透传目标参考值（由模式生成）。
  */
 bool transition_update(transition_t *trans, const motor_ref_t *new_ref, motor_ref_t *out_ref, float dt);
@@ -128,8 +132,8 @@ typedef struct
  * @note 默认: enable=true, smooth_duration=500,
  *             pos_thresh=0.1rad, vel_thresh=1rad/s, torque_thresh=0.1Nm,
  *             current_thresh=0.5A, voltage_thresh=1V, duty_thresh=0.1,
- *             pos_rate=100rad/s, vel_rate=500rad/s²,
- *             torque_rate=20Nm/s, current_rate=100A/s, shape=LINEAR
+ *             pos_rate=5rad/s, vel_rate=20rad/s²,
+ *             torque_rate=2Nm/s, current_rate=20A/s, shape=SCURVE
  *       （rate 模式默认启用，覆盖 smooth_duration）
  */
 void ref_smooth_cfg_init_defaults(ref_smooth_cfg_t *cfg);

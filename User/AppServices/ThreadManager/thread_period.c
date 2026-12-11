@@ -24,7 +24,11 @@
 #include "thread_config.h"
 #include "dev_power_monitor.h"
 #include "fault_manager.h"
+#if defined(USE_DEV_FLASH)
+#include "motor_info_storage.h"
+#endif
 
+/** @brief 按分频更新电源监控和遥测缓存，每次调用执行慢速故障检测。 */
 void power_monitor_update(void)
 {
 	static uint8_t pmon_div = 0u;
@@ -42,12 +46,14 @@ void power_monitor_update(void)
 		(void)dev_power_monitor.get_ibus(&dev_power_monitor);
 
 		/* 同步电源监控到电机实时参数(usr.motor_state.power)
-		 * 任务层直接写 usr, 与中断 publish_power_thermal 解耦, 100ms 足够遥测 */
+		 * 快速电流保留给故障检测，协议另取平滑电流用于遥测。 */
 		{
 			motor_power_t *p = &usr.motor_state[M1].power;
-			p->v_bus = dev_power_monitor.vbus;
-			p->i_bus = dev_power_monitor.ibus;
-			p->power_elec_w = dev_power_monitor.vbus * dev_power_monitor.ibus;
+			float vbus = dev_power_monitor.vbus;
+			float ibus = dev_power_monitor.ibus;
+			p->v_bus = vbus;
+			p->i_bus = ibus;
+			p->power_elec_w = vbus * ibus;
 		}
 		usr.motor_state[M1].thermal.temp_fet = dev_power_monitor.temp_driver;
 		usr.motor_state[M1].thermal.temp_motor = dev_power_monitor.temp_motor;
@@ -57,6 +63,7 @@ void power_monitor_update(void)
 	fault_mgr_poll_slow();
 }
 
+/** @brief 周期刷新电源、温度和慢速故障检测。 */
 void period_thread(void const *argument)
 {
 
@@ -68,6 +75,11 @@ void period_thread(void const *argument)
 
 		/* 电源监控刷新 */
 		power_monitor_update();
+#if defined(USE_DEV_FLASH)
+		/* 工作时间在5ms线程采样，仅更新RAM，不增加EEPROM/Flash擦写。 */
+		motor_info_storage_poll_runtime(drv_rtos_get_tick_ms(),
+			usr.motor_state[M1].top_state == TOP_FSM_RUN || usr.motor_state[M1].top_state == TOP_FSM_CALIB);
+#endif
 
 		usr.sys.task_cnt.period_cnt++;
 	}

@@ -108,7 +108,7 @@ uint8_t dev_motor_gate_driver_fault(void);
  * @param dir   方向: 1=CW(正向), -1=CCW(反向)
  * @note  通过抽象编码器层 set_dir 设置方向，同步更新 usr.motor_param.encoder_param.enc_direction,
  *        无需重新初始化即可生效; 已刷新的 mechanical_angle 会在下次 update 时按新方向计算。
- *        切换方向后建议同时重新校准 enc_offset(零位), 因方向反转后原零位不再有效。
+ *        enc_offset 保存原始编码器零位，方向切换不改变该零位；换电机/换安装后需重新标定。
  */
 void dev_motor_set_encoder_dir(dev_motor_t *pobj, int8_t dir);
 

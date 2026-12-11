@@ -1,12 +1,18 @@
+/**
+ * @file ctrl_transition.c
+ * @brief 运行参考混合、变化率估算和参考平滑。
+ */
 #include "ctrl_transition.h"
 #include <string.h>
 
+/** @brief 初始化过渡引擎 */
 void transition_init(transition_t *trans)
 {
 	memset(trans, 0, sizeof(transition_t));
 	trans->state = TRANSITION_IDLE;
 }
 
+/** @brief 启动模式切换过渡 */
 void transition_start(transition_t *trans, uint32_t duration, const motor_ref_t *old_ref, transition_shape_e shape)
 {
 	trans->state = TRANSITION_IN_PROGRESS;
@@ -43,20 +49,20 @@ static float shape_ratio(float linear, transition_shape_e shape)
  *          Δv 取当前拍 new_ref 与 old_ref 之差，目标中途变化仍然准确。
  */
 static float blend_vel_accel(const transition_t *t, const motor_ref_t *new_ref,
-                             float ratio, float dt)
+                             float linear, float dt)
 {
 	if (dt <= 0.0f || t->duration == 0u)
 		return 0.0f;
 	float dv = new_ref->vel - t->old_ref.vel;
 	float slope;
 	if (t->shape == TRANSITION_SHAPE_SCURVE)
-		slope = dv * (6.0f * ratio - 6.0f * ratio * ratio) / (float)t->duration;
+		slope = dv * (6.0f * linear - 6.0f * linear * linear) / (float)t->duration;
 	else
 		slope = dv / (float)t->duration;
 	return slope / dt;
 }
 
-/* 状态机参考渐变：按累计调用次数推进混合，量纲变化时数值仍渐变 */
+/** @brief 状态机参考渐变：按累计调用次数推进混合，量纲变化时数值仍渐变 */
 bool transition_update(transition_t *trans, const motor_ref_t *new_ref, motor_ref_t *out_ref, float dt)
 {
 	if (trans->state != TRANSITION_IN_PROGRESS)
@@ -80,7 +86,8 @@ bool transition_update(transition_t *trans, const motor_ref_t *new_ref, motor_re
 		return true;
 	}
 
-	trans->ratio = shape_ratio((float)trans->elapsed / (float)trans->duration, trans->shape);
+	float linear = (float)trans->elapsed / (float)trans->duration;
+	trans->ratio = shape_ratio(linear, trans->shape);
 
 	// 量纲不同（入环层级变化）：ctrl_type 立即切换（环路结构即时生效，
 	// 输出无扰由下游三环检测 ctrl_type 变化后预装载积分实现），
@@ -96,7 +103,10 @@ bool transition_update(transition_t *trans, const motor_ref_t *new_ref, motor_re
 		out_ref->ud = blend(trans->old_ref.ud, new_ref->ud, trans->ratio);
 		out_ref->voltage = blend(trans->old_ref.voltage, new_ref->voltage, trans->ratio);
 		out_ref->duty = blend(trans->old_ref.duty, new_ref->duty, trans->ratio);
-		out_ref->accel = blend_vel_accel(trans, new_ref, trans->ratio, dt);
+		out_ref->vel_ff = blend(trans->old_ref.vel_ff, new_ref->vel_ff, trans->ratio);
+		out_ref->torque_ff = blend(trans->old_ref.torque_ff, new_ref->torque_ff, trans->ratio);
+		out_ref->accel = blend_vel_accel(trans, new_ref, linear, dt) +
+		                 trans->ratio * new_ref->accel;
 		return false;
 	}
 
@@ -110,7 +120,10 @@ bool transition_update(transition_t *trans, const motor_ref_t *new_ref, motor_re
 	out_ref->ud = blend(trans->old_ref.ud, new_ref->ud, trans->ratio);
 	out_ref->voltage = blend(trans->old_ref.voltage, new_ref->voltage, trans->ratio);
 	out_ref->duty = blend(trans->old_ref.duty, new_ref->duty, trans->ratio);
-	out_ref->accel = blend_vel_accel(trans, new_ref, trans->ratio, dt);
+	out_ref->vel_ff = blend(trans->old_ref.vel_ff, new_ref->vel_ff, trans->ratio);
+	out_ref->torque_ff = blend(trans->old_ref.torque_ff, new_ref->torque_ff, trans->ratio);
+	out_ref->accel = blend_vel_accel(trans, new_ref, linear, dt) +
+	                 trans->ratio * new_ref->accel;
 
 	/* PID profile 保留旧值直到过渡完成，避免增益突变+中间参考值导致力矩跳变 */
 	out_ref->pos_profile = trans->old_ref.pos_profile;
@@ -119,6 +132,7 @@ bool transition_update(transition_t *trans, const motor_ref_t *new_ref, motor_re
 	return false;
 }
 
+/** @brief 强制完成过渡 */
 void transition_force_complete(transition_t *trans)
 {
 	trans->state = TRANSITION_COMPLETED;
@@ -127,6 +141,7 @@ void transition_force_complete(transition_t *trans)
 
 /* ===== 同模式目标值渐变 ===== */
 
+/** @brief 用默认值初始化渐变配置 */
 void ref_smooth_cfg_init_defaults(ref_smooth_cfg_t *cfg)
 {
 	/* 总开关：false 时同模式目标渐变完全禁用（目标值直接透传） */
@@ -156,6 +171,7 @@ void ref_smooth_cfg_init_defaults(ref_smooth_cfg_t *cfg)
 	cfg->shape = TRANSITION_SHAPE_SCURVE;
 }
 
+/** @brief 取参考平滑判据使用的浮点绝对值。 */
 static float ref_smooth_absf(float v)
 {
 	return (v < 0.0f) ? -v : v;
@@ -222,6 +238,7 @@ uint32_t transition_calc_duration_by_rate(const motor_ref_t *raw,
  * @brief run_state 白名单：仅纯参考型闭环模式启用同模式渐变
  * @details 排除 MIT（反馈型，ctrl_type 与 TORQUE 相同无法用 ctrl_type 区分）、
  *          HOLD（目标跟随 fb.pos）、OPEN_LOOP/DUTY/VOLTAGE（直控）。
+ *          PASSIVE_TORQUE 的速度反馈及参数更新由模式自身限坡，不能再延迟卸载。
  */
 static bool ref_smooth_run_state_enabled(run_state_e s)
 {
@@ -233,14 +250,13 @@ static bool ref_smooth_run_state_enabled(run_state_e s)
 		case RUN_STATE_VELOCITY:
 		case RUN_STATE_TORQUE:
 		case RUN_STATE_CURRENT:
-		case RUN_STATE_PASSIVE_TORQUE: /* t_set 热更新经 torque blend 平滑 */
 			return true;
 		default:
 			return false;
 	}
 }
 
-/* 同模式目标值渐变检测：单拍突变超阈值则启动参考渐变过渡 */
+/** @brief 同模式目标值渐变检测：单拍突变超阈值则启动参考渐变过渡 */
 bool transition_ref_smooth_check(transition_t *trans,
                                  run_state_e run_state,
                                  const motor_ref_t *raw_ref,
